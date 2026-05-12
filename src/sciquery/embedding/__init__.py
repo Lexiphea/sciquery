@@ -1,0 +1,1 @@
+"""SciQuery embedding subpackage."""
