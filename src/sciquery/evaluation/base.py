@@ -20,7 +20,5 @@ class BaseBenchmark(ABC):
     """Runs a retriever against a benchmark and reports metrics."""
 
     @abstractmethod
-    def run(
-        self, retriever: BaseRetriever, mode: RetrievalMode, k: int = 10
-    ) -> EvalResult:
+    def run(self, retriever: BaseRetriever, mode: RetrievalMode, k: int = 10) -> EvalResult:
         """Evaluate ``retriever`` under ``mode`` and return an :class:`EvalResult`."""

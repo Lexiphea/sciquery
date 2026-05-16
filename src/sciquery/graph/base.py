@@ -15,15 +15,11 @@ class BaseKnowledgeGraph(ABC):
         """Add or update a paper node."""
 
     @abstractmethod
-    def add_citation_edge(
-        self, citing_id: str, cited_id: str, **attrs: object
-    ) -> None:
+    def add_citation_edge(self, citing_id: str, cited_id: str, **attrs: object) -> None:
         """Add a directed citation edge (citing -> cited)."""
 
     @abstractmethod
-    def add_semantic_edge(
-        self, a_id: str, b_id: str, weight: float, **attrs: object
-    ) -> None:
+    def add_semantic_edge(self, a_id: str, b_id: str, weight: float, **attrs: object) -> None:
         """Add an undirected semantic-similarity edge."""
 
     @abstractmethod
