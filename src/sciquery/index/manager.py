@@ -1,0 +1,233 @@
+"""Index namespace manager."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from sciquery.index.hnsw import HnswVectorIndex
+
+MetadataLookup = Callable[[str], dict[str, Any] | None]
+
+NAMESPACES = ("papers", "chunks", "citation_contexts")
+
+
+@dataclass
+class _NamespaceState:
+    index: HnswVectorIndex
+    int_to_entity: dict[int, str] = field(default_factory=dict)
+    entity_to_int: dict[str, int] = field(default_factory=dict)
+    next_id: int = 0
+
+
+class IndexManager:
+    """Manage vector indexes and id maps for SciQuery retrieval namespaces."""
+
+    def __init__(
+        self,
+        dim: int | None = None,
+        *,
+        metadata_lookup: MetadataLookup | None = None,
+        m: int = 16,
+        ef_construction: int = 200,
+        ef_search: int = 100,
+        initial_capacity: int = 1024,
+    ) -> None:
+        self.dim = dim
+        self.metadata_lookup = metadata_lookup
+        self.m = m
+        self.ef_construction = ef_construction
+        self.ef_search = ef_search
+        self.initial_capacity = initial_capacity
+        self.namespaces = {
+            namespace: _NamespaceState(
+                HnswVectorIndex(
+                    dim,
+                    m=m,
+                    ef_construction=ef_construction,
+                    ef_search=ef_search,
+                    initial_capacity=initial_capacity,
+                )
+            )
+            for namespace in NAMESPACES
+        }
+
+    def add_papers(self, ids: list[str], vectors: np.ndarray) -> None:
+        self._add("papers", ids, vectors)
+
+    def add_chunks(self, ids: list[str], vectors: np.ndarray) -> None:
+        self._add("chunks", ids, vectors)
+
+    def add_contexts(self, ids: list[str], vectors: np.ndarray) -> None:
+        self._add("citation_contexts", ids, vectors)
+
+    def search_papers(
+        self,
+        vector: np.ndarray,
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[tuple[str, float]]:
+        return self._search("papers", vector, k, filters)
+
+    def search_chunks(
+        self,
+        vector: np.ndarray,
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[tuple[str, float]]:
+        return self._search("chunks", vector, k, filters)
+
+    def search_contexts(
+        self,
+        vector: np.ndarray,
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[tuple[str, float]]:
+        return self._search("citation_contexts", vector, k, filters)
+
+    def save_all(self, index_dir: Path | str) -> None:
+        root = Path(index_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        for namespace, state in self.namespaces.items():
+            namespace_dir = root / namespace
+            namespace_dir.mkdir(parents=True, exist_ok=True)
+            state.index.save(namespace_dir / "vector")
+            self._save_id_map(state, namespace_dir / "id_map.json")
+
+    def load_all(self, index_dir: Path | str) -> None:
+        root = Path(index_dir)
+        for namespace in NAMESPACES:
+            namespace_dir = root / namespace
+            if not namespace_dir.exists():
+                continue
+            state = self.namespaces[namespace]
+            state.index.load(namespace_dir / "vector")
+            self._load_id_map(state, namespace_dir / "id_map.json")
+            if self.dim is None:
+                self.dim = state.index.dim
+
+    def rebuild(
+        self,
+        namespace: str,
+        ids: list[str] | None = None,
+        vectors: np.ndarray | None = None,
+    ) -> None:
+        state = self._state(namespace)
+        state.index = HnswVectorIndex(
+            self.dim,
+            m=self.m,
+            ef_construction=self.ef_construction,
+            ef_search=self.ef_search,
+            initial_capacity=self.initial_capacity,
+        )
+        state.int_to_entity.clear()
+        state.entity_to_int.clear()
+        state.next_id = 0
+        if ids is not None or vectors is not None:
+            if ids is None or vectors is None:
+                msg = "ids and vectors must be provided together"
+                raise ValueError(msg)
+            self._add(namespace, ids, vectors)
+
+    def _add(self, namespace: str, ids: list[str], vectors: np.ndarray) -> None:
+        state = self._state(namespace)
+        vectors = np.asarray(vectors, dtype=np.float32)
+        if vectors.ndim != 2:
+            msg = "vectors must be a 2D array"
+            raise ValueError(msg)
+        if len(ids) != vectors.shape[0]:
+            msg = "ids and vectors must have the same length"
+            raise ValueError(msg)
+
+        int_ids: list[int] = []
+        new_vectors: list[np.ndarray] = []
+        for offset, entity_id in enumerate(ids):
+            if entity_id in state.entity_to_int:
+                continue
+            int_id = state.next_id
+            state.next_id += 1
+            state.entity_to_int[entity_id] = int_id
+            state.int_to_entity[int_id] = entity_id
+            int_ids.append(int_id)
+            new_vectors.append(vectors[offset])
+
+        if int_ids:
+            state.index.add(int_ids, np.vstack(new_vectors))
+
+    def _search(
+        self,
+        namespace: str,
+        vector: np.ndarray,
+        k: int,
+        filters: dict[str, Any] | None,
+    ) -> list[tuple[str, float]]:
+        if k <= 0:
+            return []
+        state = self._state(namespace)
+        fetch_k = k * 4 if filters else k
+        raw_results = state.index.search(vector, fetch_k)
+        results: list[tuple[str, float]] = []
+        for int_id, score in raw_results:
+            entity_id = state.int_to_entity.get(int_id)
+            if entity_id is None:
+                continue
+            if filters and not self._matches_filters(entity_id, filters):
+                continue
+            results.append((entity_id, score))
+            if len(results) == k:
+                break
+        return results
+
+    def _matches_filters(self, entity_id: str, filters: dict[str, Any]) -> bool:
+        if self.metadata_lookup is None:
+            return False
+        metadata = self.metadata_lookup(entity_id) or {}
+        year = metadata.get("year")
+        if filters.get("year_min") is not None and (year is None or year < filters["year_min"]):
+            return False
+        if filters.get("year_max") is not None and (year is None or year > filters["year_max"]):
+            return False
+        if filters.get("venue") is not None and metadata.get("venue") != filters["venue"]:
+            return False
+        return not (
+            filters.get("source") is not None and metadata.get("source") != filters["source"]
+        )
+
+    def _state(self, namespace: str) -> _NamespaceState:
+        if namespace not in self.namespaces:
+            msg = f"unknown namespace: {namespace}"
+            raise ValueError(msg)
+        return self.namespaces[namespace]
+
+    @staticmethod
+    def _save_id_map(state: _NamespaceState, path: Path) -> None:
+        with path.open("w", encoding="utf-8") as file:
+            json.dump(
+                {
+                    "next_id": state.next_id,
+                    "int_to_entity": {
+                        str(int_id): entity_id
+                        for int_id, entity_id in sorted(state.int_to_entity.items())
+                    },
+                },
+                file,
+                indent=2,
+                sort_keys=True,
+            )
+
+    @staticmethod
+    def _load_id_map(state: _NamespaceState, path: Path) -> None:
+        with path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+        state.next_id = int(data["next_id"])
+        state.int_to_entity = {
+            int(int_id): str(entity_id) for int_id, entity_id in data["int_to_entity"].items()
+        }
+        state.entity_to_int = {
+            entity_id: int_id for int_id, entity_id in state.int_to_entity.items()
+        }

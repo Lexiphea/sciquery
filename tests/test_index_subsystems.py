@@ -1,0 +1,124 @@
+"""Index subsystem tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from sciquery.index.bm25 import Bm25Index
+from sciquery.index.hnsw import HnswVectorIndex
+from sciquery.index.manager import IndexManager
+
+
+def test_hnsw_add_search_persistence_and_growth(tmp_path: Path) -> None:
+    vectors = _normalized(
+        np.asarray(
+            [
+                [1.0, 0.0, 0.0],
+                [0.9, 0.1, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float32,
+        )
+    )
+    index = HnswVectorIndex(dim=3, initial_capacity=2, ef_search=20)
+    index.add([10, 11, 12, 13], vectors)
+
+    assert index.count == 4
+    assert index.max_elements >= 4
+    assert index.search(vectors[0], k=1)[0][0] == 10
+
+    index.save(tmp_path / "hnsw.bin")
+    reloaded = HnswVectorIndex()
+    reloaded.load(tmp_path / "hnsw.bin")
+
+    results = reloaded.search(vectors[0], k=2)
+    assert results[0][0] == 10
+    assert results[0][1] > results[1][1]
+
+
+def test_bm25_ranking_and_persistence(tmp_path: Path) -> None:
+    index = Bm25Index()
+    index.build(
+        ["d1", "d2", "d3"],
+        [
+            "neural retrieval with citations",
+            "graph databases and edges",
+            "statistical parsing for papers",
+        ],
+    )
+
+    assert index.search("citations", k=2)[0][0] == "d1"
+
+    index.save(tmp_path / "bm25")
+    reloaded = Bm25Index()
+    reloaded.load(tmp_path / "bm25")
+
+    assert reloaded.search("citations", k=1)[0][0] == "d1"
+
+
+def test_manager_id_mapping_post_filter_and_persistence(tmp_path: Path) -> None:
+    vectors = _normalized(
+        np.asarray(
+            [
+                [1.0, 0.0, 0.0],
+                [0.98, 0.02, 0.0],
+                [0.96, 0.04, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            dtype=np.float32,
+        )
+    )
+    metadata = {
+        "p-old": {"year": 2019, "venue": "A", "source": "arxiv"},
+        "p-new": {"year": 2025, "venue": "A", "source": "arxiv"},
+        "p-newer": {"year": 2026, "venue": "B", "source": "crossref"},
+        "p-far": {"year": 2024, "venue": "A", "source": "arxiv"},
+    }
+
+    manager = IndexManager(
+        dim=3,
+        metadata_lookup=lambda entity_id: metadata.get(entity_id),
+        initial_capacity=2,
+        ef_search=20,
+    )
+    manager.add_papers(["p-old", "p-new", "p-newer", "p-far"], vectors)
+    manager.add_chunks(["c1"], vectors[:1])
+    manager.add_contexts(["x1"], vectors[1:2])
+
+    unfiltered = manager.search_papers(vectors[0], k=2)
+    filtered = manager.search_papers(vectors[0], k=2, filters={"year_min": 2025})
+
+    assert unfiltered[0][0] == "p-old"
+    assert [entity_id for entity_id, _ in filtered] == ["p-new", "p-newer"]
+    assert manager.search_chunks(vectors[0], k=1)[0][0] == "c1"
+    assert manager.search_contexts(vectors[1], k=1)[0][0] == "x1"
+
+    manager.save_all(tmp_path / "indexes")
+    reloaded = IndexManager(
+        dim=3,
+        metadata_lookup=lambda entity_id: metadata.get(entity_id),
+        initial_capacity=2,
+        ef_search=20,
+    )
+    reloaded.load_all(tmp_path / "indexes")
+
+    assert reloaded.search_papers(vectors[0], k=1)[0][0] == "p-old"
+    assert reloaded.search_chunks(vectors[0], k=1)[0][0] == "c1"
+
+
+def test_manager_rebuild_namespace() -> None:
+    manager = IndexManager(dim=2, initial_capacity=1)
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+
+    manager.add_papers(["p1"], vectors[:1])
+    manager.rebuild("papers", ["p2"], vectors[1:])
+
+    assert manager.search_papers(vectors[0], k=1)[0][0] == "p2"
+
+
+def _normalized(vectors: np.ndarray) -> np.ndarray:
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    return vectors / np.maximum(norms, 1e-12)
