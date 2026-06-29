@@ -17,7 +17,7 @@ from sciquery.synthesis.service import Synthesizer
 
 def test_context_assembly_stable_ids_dedup_and_format() -> None:
     assembler = ContextAssembler(_metadata_lookup)
-    context, sources, id_map = assembler.assemble(
+    context, sources, id_map, source_texts = assembler.assemble(
         [
             _item("p1", "c1", "Lower score but first p1 chunk.", 0.4),
             _item("p2", "c2", "Only p2 chunk.", 0.8),
@@ -27,6 +27,7 @@ def test_context_assembly_stable_ids_dedup_and_format() -> None:
     )
 
     assert id_map == {"S1": "p1", "S2": "p2"}
+    assert set(source_texts) == {"S1", "S2"}
     assert [source.paper_id for source in sources] == ["p1", "p2"]
     assert sources[0].retrieval_score == 0.9
     assert "[S1] Graph Retrieval (Ada Lovelace, 2024) 10.1000/p1" in context
@@ -38,7 +39,7 @@ def test_context_assembly_stable_ids_dedup_and_format() -> None:
 
 def test_context_assembly_token_budget_truncates_lowest_ranked_items() -> None:
     assembler = ContextAssembler(_metadata_lookup, token_budget=35)
-    context, sources, id_map = assembler.assemble(
+    context, sources, id_map, source_texts = assembler.assemble(
         [
             _item("p1", "c1", "Top ranked source text about graph retrieval.", 0.9),
             _item("p2", "c2", "Low ranked source text " * 20, 0.8),
@@ -46,6 +47,7 @@ def test_context_assembly_token_budget_truncates_lowest_ranked_items() -> None:
     )
 
     assert id_map == {"S1": "p1"}
+    assert set(source_texts) == {"S1"}
     assert [source.paper_id for source in sources] == ["p1"]
     assert "Top ranked source text" in context
     assert "Low ranked source text" not in context
@@ -136,6 +138,7 @@ def test_synthesize_happy_path_with_mock_provider() -> None:
     assert result.hallucination_rate == 0.0
     assert [claim.support_status for claim in result.claims] == ["direct"]
     assert result.sources[0].paper_id == "p1"
+    assert result.source_map == {"S1": "p1"}
     assert result.retrieval_debug["retried"] is False
     assert len(provider.calls) == 1
 

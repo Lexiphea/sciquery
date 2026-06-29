@@ -201,9 +201,11 @@ def test_synthesis_eval_and_fleiss_kappa() -> None:
         SynthesisResult(
             answer="answer",
             sources=[SourceRef(paper_id="p1")],
+            source_map={"S1": "p1"},
             claims=[
-                Claim(claim="supported", source_ids=["p1"], support_status="supported"),
+                Claim(claim="supported", source_ids=["S1"], support_status="supported"),
                 Claim(claim="bad source", source_ids=["missing"], support_status="unsupported"),
+                Claim(claim="uncited", source_ids=[], support_status="unsupported"),
             ],
         ),
         SynthesisResult(answer="Cannot answer from the evidence.", claims=[], sources=[]),
@@ -211,12 +213,12 @@ def test_synthesis_eval_and_fleiss_kappa() -> None:
 
     metrics = evaluate_synthesis(results)
 
-    assert metrics["hallucination_rate"] == 0.5
-    assert metrics["citation_validity_rate"] == 0.5
+    assert metrics["hallucination_rate"] == 2 / 3
+    assert metrics["citation_validity_rate"] == 1 / 3
     assert metrics["support_distribution"] == {
-        "direct": 0.5,
+        "direct": 1 / 3,
         "cited_unverified": 0.0,
-        "unsupported": 0.5,
+        "unsupported": 2 / 3,
     }
     assert metrics["answers_refused"] == 1
 

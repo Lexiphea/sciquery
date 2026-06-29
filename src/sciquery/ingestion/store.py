@@ -74,6 +74,8 @@ def _apply_metadata(paper: Paper, meta: PaperMetadata) -> None:
             setattr(paper, field, value)
     if meta.authors:
         paper.authors = meta.authors
+    if meta.external_ids:
+        paper.external_ids = {**(paper.external_ids or {}), **meta.external_ids}
 
 
 def _sha256(path: Path) -> str:

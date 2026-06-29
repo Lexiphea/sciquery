@@ -28,6 +28,10 @@ def _ensure_sqlite_dir(db_url: str) -> None:
 def get_engine(settings: Settings | None = None) -> Engine:
     """Return the process-wide SQLAlchemy engine, creating it on first use."""
     global _engine, _SessionLocal
+    if settings is not None and _engine is not None and str(_engine.url) != settings.db_url:
+        _ensure_sqlite_dir(settings.db_url)
+        connect_args = {"check_same_thread": False} if settings.db_url.startswith("sqlite") else {}
+        return create_engine(settings.db_url, future=True, connect_args=connect_args)
     if _engine is None:
         settings = settings or get_settings()
         _ensure_sqlite_dir(settings.db_url)

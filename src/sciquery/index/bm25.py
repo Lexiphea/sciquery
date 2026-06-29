@@ -35,7 +35,11 @@ class Bm25Index(BaseKeywordIndex):
             return []
         scores = self._index.get_scores(_tokenize(query))
         order = np.argsort(scores)[::-1][:k]
-        return [(self.doc_ids[int(index)], float(scores[int(index)])) for index in order]
+        return [
+            (self.doc_ids[int(index)], float(scores[int(index)]))
+            for index in order
+            if scores[int(index)] > 0.0
+        ]
 
     def save(self, path: Path) -> None:
         index_path = _index_path(path)

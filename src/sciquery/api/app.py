@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from sciquery import __version__
 from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.middleware import MetricsRegistry, RequestLoggingMiddleware
-from sciquery.api.routes import evaluate, ingest, papers, search, status
+from sciquery.api.routes import evaluate, graph, ingest, papers, search, status
 from sciquery.logging import configure_logging
 
 
@@ -37,6 +37,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.include_router(status.router)
     app.include_router(papers.router)
     app.include_router(search.router)
+    app.include_router(graph.router)
     app.include_router(ingest.router)
     app.include_router(evaluate.router)
 

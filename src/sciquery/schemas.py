@@ -83,6 +83,7 @@ class PaperOut(BaseModel):
     arxiv_id: str | None = None
     source: str | None = None
     field_of_study: str | None = None
+    external_ids: dict[str, str] = Field(default_factory=dict)
 
 
 class ChunkOut(BaseModel):

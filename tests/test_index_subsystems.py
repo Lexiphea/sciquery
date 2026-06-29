@@ -51,12 +51,21 @@ def test_bm25_ranking_and_persistence(tmp_path: Path) -> None:
     )
 
     assert index.search("citations", k=2)[0][0] == "d1"
+    assert index.search("no-overlap-token", k=2) == []
 
     index.save(tmp_path / "bm25")
     reloaded = Bm25Index()
     reloaded.load(tmp_path / "bm25")
 
     assert reloaded.search("citations", k=1)[0][0] == "d1"
+
+
+def test_manager_filters_without_metadata_lookup_pass_through() -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+    manager = IndexManager(dim=2, initial_capacity=2, ef_search=20)
+    manager.add_papers(["p1", "p2"], vectors)
+
+    assert manager.search_papers(vectors[0], k=1, filters={"year_min": 2024}) == [("p1", 1.0)]
 
 
 def test_manager_id_mapping_post_filter_and_persistence(tmp_path: Path) -> None:

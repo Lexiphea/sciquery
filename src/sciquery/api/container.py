@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sciquery.config import Settings, get_settings
 from sciquery.db import get_engine
-from sciquery.embedding import SentenceTransformerEmbedder
-from sciquery.graph import NetworkXKnowledgeGraph
+from sciquery.embedding import EmbeddingRegistry, SentenceTransformerEmbedder
+from sciquery.graph import NetworkXKnowledgeGraph, build_graph, persist_edges
 from sciquery.index import Bm25Index, IndexManager
 from sciquery.ingestion import (
     ArxivAdapter,
@@ -106,9 +106,11 @@ class AppState:
             )
             index_dir = Path(self.settings.index_dir)
             if index_dir.exists():
+                self._validate_embedding_registry(index_dir)
                 try:
                     manager.load_all(index_dir)
-                except (FileNotFoundError, ValueError, RuntimeError):
+                    self._validate_loaded_index_registry(manager, index_dir)
+                except (FileNotFoundError, ValueError):
                     pass
             self._index_manager = manager
         return self._index_manager  # type: ignore[return-value]
@@ -204,6 +206,7 @@ class AppState:
                 "year": paper.year,
                 "doi": paper.doi,
                 "arxiv_id": paper.arxiv_id,
+                "external_ids": paper.external_ids or {},
                 "source": paper.source,
                 "field_of_study": paper.field_of_study,
             }
@@ -211,10 +214,9 @@ class AppState:
     def chunk_lookup(self, chunk_id: str) -> dict[str, Any] | None:
         with self.session_factory() as session:
             chunk = session.get(Chunk, chunk_id)
-            if chunk is None:
-                chunk = session.scalar(
-                    select(Chunk).where(Chunk.embedding_id == _int_or_none(chunk_id))
-                )
+            embedding_id = _int_or_none(chunk_id)
+            if chunk is None and embedding_id is not None:
+                chunk = session.scalar(select(Chunk).where(Chunk.embedding_id == embedding_id))
             if chunk is None:
                 return None
             return {
@@ -241,7 +243,7 @@ class AppState:
             return CrossrefAdapter()
         if source == "openalex":
             return OpenAlexAdapter()
-        if source == "local":
+        if source in {"local", "local_pdf"}:
             return LocalPdfAdapter(Path(self.settings.data_dir))
         msg = f"Unsupported ingestion source: {source}"
         raise ValueError(msg)
@@ -259,6 +261,56 @@ class AppState:
     def graph_status(self) -> dict[str, int]:
         graph = self.graph.graph
         return {"nodes": graph.number_of_nodes(), "edges": graph.number_of_edges()}
+
+    def refresh_retrieval(self) -> None:
+        self._retriever = _UNSET
+
+    def set_bm25(self, bm25: Bm25Index | None) -> None:
+        self._bm25 = bm25
+        self.refresh_retrieval()
+
+    def set_graph(self, graph: NetworkXKnowledgeGraph | None) -> None:
+        self._graph = graph
+        self.refresh_retrieval()
+
+    def rebuild_graph(self) -> NetworkXKnowledgeGraph:
+        with self.session_factory() as session:
+            graph = build_graph(
+                session,
+                confidence_threshold=self.settings.citation_confidence_threshold,
+            )
+            persist_edges(session, graph)
+            session.commit()
+        path = Path(self.settings.index_dir) / "graph.json"
+        graph.save(path)
+        self.set_graph(graph)
+        return graph
+
+    def _validate_embedding_registry(self, index_dir: Path) -> None:
+        registry = EmbeddingRegistry(index_dir)
+        expected_model = getattr(self.embedder, "model_name", self.settings.paper_embedding_model)
+        for namespace in ("papers", "chunks", "citation_contexts"):
+            entry = registry.entries.get(namespace)
+            namespace_dir = index_dir / namespace
+            if entry is None or not namespace_dir.exists():
+                continue
+            if entry["model_name"] != expected_model:
+                raise ComponentUnavailable(
+                    f"Persisted {namespace} embeddings use model {entry['model_name']!r}; "
+                    f"configured model is {expected_model!r}. Rebuild the index before search."
+                )
+
+    def _validate_loaded_index_registry(self, manager: IndexManager, index_dir: Path) -> None:
+        registry = EmbeddingRegistry(index_dir)
+        for namespace, state in manager.namespaces.items():
+            entry = registry.entries.get(namespace)
+            if entry is None or state.index.count == 0:
+                continue
+            if entry["dim"] != state.index.dim:
+                raise ComponentUnavailable(
+                    f"Persisted {namespace} registry dim {entry['dim']} does not match "
+                    f"index dim {state.index.dim}. Rebuild the index before search."
+                )
 
 
 def _int_or_none(value: str) -> int | None:

@@ -10,19 +10,21 @@ import fitz
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from sciquery.api.app import create_app
-from sciquery.api.container import AppState
+from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
+from sciquery.evaluation import generate_citation_pairs
 from sciquery.graph import NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
 from sciquery.ingestion import IngestionJobRunner
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.models import Base, Chunk, Citation, Paper
+from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
 from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider
@@ -182,6 +184,22 @@ def test_query_text_is_hashed_not_logged(
     assert any(getattr(record, "query_sha256", None) for record in caplog.records)
 
 
+def test_chunk_lookup_unknown_id_returns_none(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Chunk(
+                chunk_id="null-embedding",
+                paper_id="p1",
+                section_name="extra",
+                chunk_index=99,
+                text="extra chunk",
+            )
+        )
+        session.commit()
+
+    assert api_world.state.chunk_lookup("does-not-exist") is None
+
+
 def test_neighbors_empty_graph_returns_empty(api_world: ApiWorld) -> None:
     empty_state = AppState(
         settings=api_world.state.settings,
@@ -216,6 +234,102 @@ def test_upload_rejects_non_pdf_and_accepts_tiny_pdf(api_world: ApiWorld, tmp_pa
     assert payload["indexed"] is True
 
 
+def test_upload_resolves_citation_rebuilds_graph_and_refreshes_retriever(
+    api_world: ApiWorld,
+    tmp_path: Path,
+) -> None:
+    parsed = iter(
+        [
+            ParsedPaper(sections=[Section(name="Abstract", text="Target citation graph paper.")]),
+            ParsedPaper(
+                sections=[Section(name="Introduction", text="Neural retrieval cites graph work.")],
+                references=[
+                    RawReference(
+                        raw_text="Target citation graph paper. doi:10.999/target",
+                        title="Target Citation Graph Paper",
+                        year=2024,
+                        doi="10.999/target",
+                        marker="1",
+                        extraction_confidence=0.8,
+                    )
+                ],
+                citation_contexts=[
+                    CitationContext(
+                        marker="1",
+                        sentence="Neural retrieval cites graph work [1].",
+                        section_name="Introduction",
+                    )
+                ],
+            ),
+        ]
+    )
+    api_world.state.parser = lambda _path: next(parsed)
+    target_pdf = tmp_path / "target.pdf"
+    citing_pdf = tmp_path / "citing.pdf"
+    _write_pdf(target_pdf, "Target citation graph paper.")
+    _write_pdf(citing_pdf, "Neural retrieval cites graph work.")
+
+    with target_pdf.open("rb") as handle:
+        target = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "Target Citation Graph Paper", "year": "2024", "doi": "10.999/target"},
+            files={"file": ("target.pdf", handle.read(), "application/pdf")},
+        ).json()
+    with citing_pdf.open("rb") as handle:
+        citing = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "Citing Neural Retrieval", "year": "2025"},
+            files={"file": ("citing.pdf", handle.read(), "application/pdf")},
+        ).json()
+
+    neighbors = api_world.client.get(f"/papers/{citing['paper_id']}/neighbors").json()
+    assert [neighbor["paper_id"] for neighbor in neighbors] == [target["paper_id"]]
+
+    with api_world.session_factory() as session:
+        citation = session.scalar(
+            select(Citation).where(Citation.citing_paper_id == citing["paper_id"])
+        )
+        pairs = generate_citation_pairs(session)
+
+    assert citation is not None
+    assert citation.cited_paper_id == target["paper_id"]
+    assert citation.resolution_confidence == 0.95
+    assert any(pair["relevant_paper_ids"] == [target["paper_id"]] for pair in pairs)
+
+    refreshed = api_world.client.post(
+        "/retrieve",
+        json={
+            "query": "Target citation graph paper",
+            "retrieval_mode": "baseline_bm25",
+            "top_k": 1,
+        },
+    ).json()
+    assert refreshed[0]["paper_id"] == target["paper_id"]
+
+
+def test_reupload_same_pdf_replaces_chunks(api_world: ApiWorld, tmp_path: Path) -> None:
+    parsed = ParsedPaper(sections=[Section(name="Abstract", text="Duplicate upload text.")])
+    api_world.state.parser = lambda _path: parsed
+    pdf_path = tmp_path / "duplicate.pdf"
+    _write_pdf(pdf_path, "Duplicate upload text.")
+
+    for _ in range(2):
+        with pdf_path.open("rb") as handle:
+            response = api_world.client.post(
+                "/ingest/upload",
+                data={"title": "Duplicate Upload", "doi": "10.999/duplicate"},
+                files={"file": ("duplicate.pdf", handle.read(), "application/pdf")},
+            )
+        assert response.status_code == 200
+
+    with api_world.session_factory() as session:
+        paper = session.scalar(select(Paper).where(Paper.doi == "10.999/duplicate"))
+        assert paper is not None
+        chunks = session.scalars(select(Chunk).where(Chunk.paper_id == paper.paper_id)).all()
+
+    assert len(chunks) == 1
+
+
 def test_ingest_source_and_job_status(api_world: ApiWorld) -> None:
     created = api_world.client.post(
         "/ingest/source",
@@ -224,6 +338,42 @@ def test_ingest_source_and_job_status(api_world: ApiWorld) -> None:
     status = api_world.client.get(f"/jobs/{created['job_id']}").json()
     assert status["status"] == "completed"
     assert status["papers_processed"] == 1
+
+
+def test_search_semantic_only_does_not_expand_graph(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/search",
+        json={"query": "neural retrieval", "retrieval_mode": "semantic_only", "top_k": 2},
+    ).json()
+
+    assert response["mode"] == "semantic_only"
+    assert response["results"]
+    assert all("graph" not in item["score_breakdown"] for item in response["results"])
+
+
+def test_index_registry_mismatch_raises_clear_error(api_world: ApiWorld, tmp_path: Path) -> None:
+    api_world.state.index_manager.save_all(tmp_path / "stale-index")
+    (tmp_path / "stale-index" / "embedding_registry.json").write_text(
+        json.dumps(
+            {"chunks": {"model_name": "old-model", "dim": len(TERMS), "version": 1, "count": 4}}
+        ),
+        encoding="utf-8",
+    )
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "stale-index"),
+            llm_provider="mock",
+            paper_embedding_model="new-model",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+
+    with pytest.raises(ComponentUnavailable, match="old-model"):
+        _ = state.index_manager
 
 
 def test_evaluate_endpoints(api_world: ApiWorld, tmp_path: Path) -> None:
@@ -239,6 +389,7 @@ def test_evaluate_endpoints(api_world: ApiWorld, tmp_path: Path) -> None:
     ).json()
     assert result["benchmark_name"] == tmp_path.name
     assert result["metrics"]["num_queries"] == 1.0
+    assert result["metrics"]["recall_at_k"] > 0.0
 
     citations = api_world.client.post(
         "/evaluate/citations",
@@ -267,6 +418,7 @@ def _seed_db(factory: sessionmaker[Session]) -> None:
                     authors=["Ada"],
                     year=2024,
                     source="arxiv",
+                    external_ids={"beir_id": "beir-neural-retrieval"},
                 ),
                 Paper(
                     paper_id="p2",
@@ -407,13 +559,13 @@ def _chunk(factory: sessionmaker[Session], chunk_id: str) -> dict[str, object] |
         }
 
 
-def _write_pdf(path: Path) -> None:
+def _write_pdf(
+    path: Path,
+    text: str = "Abstract\nUploaded retrieval paper text.\nIntroduction\nNeural retrieval content.",
+) -> None:
     doc = fitz.open()
     page = doc.new_page()
-    page.insert_text(
-        (72, 72),
-        "Abstract\nUploaded retrieval paper text.\nIntroduction\nNeural retrieval content.",
-    )
+    page.insert_text((72, 72), text)
     doc.save(path)
     doc.close()
 
@@ -421,7 +573,13 @@ def _write_pdf(path: Path) -> None:
 def _write_beir_fixture(path: Path) -> None:
     (path / "qrels").mkdir()
     (path / "corpus.jsonl").write_text(
-        json.dumps({"_id": "p1", "title": "Neural Retrieval", "text": "neural retrieval"}),
+        json.dumps(
+            {
+                "_id": "beir-neural-retrieval",
+                "title": "Neural Retrieval",
+                "text": "neural retrieval",
+            }
+        ),
         encoding="utf-8",
     )
     (path / "queries.jsonl").write_text(
@@ -435,4 +593,4 @@ def _write_beir_fixture(path: Path) -> None:
             delimiter="\t",
         )
         writer.writeheader()
-        writer.writerow({"query-id": "q1", "corpus-id": "p1", "score": "1"})
+        writer.writerow({"query-id": "q1", "corpus-id": "beir-neural-retrieval", "score": "1"})
