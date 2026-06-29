@@ -10,7 +10,8 @@ import numpy as np
 
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.graph.base import BaseKnowledgeGraph
-from sciquery.graph.queries import expand_cited, expand_citing, find_bridges
+from sciquery.graph.knowledge_graph import CITES
+from sciquery.graph.queries import find_bridges
 from sciquery.graph.ranking import GraphRankingSignals
 from sciquery.index.base import BaseKeywordIndex
 from sciquery.index.manager import IndexManager
@@ -349,10 +350,9 @@ class Retriever(BaseRetriever):
     def _citation_candidates(self, seed_ids: list[str], *, max_hops: int) -> list[str]:
         if self.graph is None or max_hops <= 0:
             return []
-        cited = expand_cited(self.graph, seed_ids)  # type: ignore[arg-type]
-        candidates = list(cited)
-        if max_hops >= 2:
-            candidates.extend(expand_citing(self.graph, seed_ids))  # type: ignore[arg-type]
+        candidates: list[str] = []
+        for seed_id in seed_ids:
+            candidates.extend(self.graph.neighbors(seed_id, edge_types=[CITES], depth=max_hops))
         return [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
 
     def _graph_expansion(self, seed_ids: list[str], *, max_hops: int) -> list[str]:

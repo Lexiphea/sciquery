@@ -13,6 +13,10 @@ def _relevant_docs(qrels: Mapping[str, int]) -> set[str]:
     return {doc_id for doc_id, relevance in qrels.items() if relevance > 0}
 
 
+def _dedupe_ranked(ranked_doc_ids: Sequence[str]) -> list[str]:
+    return list(dict.fromkeys(ranked_doc_ids))
+
+
 def precision_at_k(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int) -> float:
     if k <= 0:
         return 0.0
@@ -29,7 +33,7 @@ def recall_at_k(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int)
     relevant = _relevant_docs(qrels)
     if not relevant:
         return 0.0
-    hits = sum(1 for doc_id in ranked_doc_ids[:k] if doc_id in relevant)
+    hits = sum(1 for doc_id in _dedupe_ranked(ranked_doc_ids)[:k] if doc_id in relevant)
     return hits / len(relevant)
 
 
@@ -40,7 +44,8 @@ def ndcg_at_k(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int) -
     def gain(relevance: int, rank: int) -> float:
         return (2**relevance - 1) / math.log2(rank + 1)
 
-    dcg = sum(gain(qrels.get(doc_id, 0), rank) for rank, doc_id in enumerate(ranked_doc_ids[:k], 1))
+    deduped = _dedupe_ranked(ranked_doc_ids)
+    dcg = sum(gain(qrels.get(doc_id, 0), rank) for rank, doc_id in enumerate(deduped[:k], 1))
     ideal_relevances = sorted((rel for rel in qrels.values() if rel > 0), reverse=True)[:k]
     ideal_dcg = sum(gain(relevance, rank) for rank, relevance in enumerate(ideal_relevances, 1))
     if ideal_dcg == 0:

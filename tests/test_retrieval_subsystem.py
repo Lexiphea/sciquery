@@ -231,21 +231,75 @@ def test_graph_expanded_adds_cited_paper_and_respects_hops(world: RetrievalWorld
     hop1 = world.retriever.retrieve(
         "modern neural retrieval",
         RetrievalMode.graph_expanded,
-        top_k=4,
+        top_k=6,
         max_hops=1,
     )
     hop2 = world.retriever.retrieve(
         "modern neural retrieval",
         RetrievalMode.graph_expanded,
-        top_k=4,
+        top_k=6,
         max_hops=2,
     )
 
     hop1_ids = {item.paper_id for item in hop1}
     hop2_ids = {item.paper_id for item in hop2}
     assert "p2" in hop1_ids
-    assert "p5" not in hop1_ids
+    assert "p5" in hop1_ids
     assert "p5" in hop2_ids
+
+
+def test_graph_expanded_walks_citation_chains_to_max_hops() -> None:
+    papers: dict[str, dict[str, object]] = {
+        "a": {"title": "Modern Neural Retrieval", "year": 2024, "abstract": "seed paper"},
+        "b": {"title": "Intermediate Citation", "year": 2023, "abstract": "middle paper"},
+        "c": {"title": "Second Hop Citation", "year": 2022, "abstract": "target paper"},
+    }
+    chunks: dict[str, dict[str, object]] = {
+        "ca": {
+            "paper_id": "a",
+            "section_name": "abstract",
+            "text": "modern neural retrieval",
+        }
+    }
+    embedder = KeywordEmbedder()
+    manager = IndexManager(dim=len(TERMS), initial_capacity=3, ef_search=20)
+    manager.add_chunks(["ca"], embedder.embed_texts(["modern neural retrieval"]))
+    graph = NetworkXKnowledgeGraph()
+    for paper_id, metadata in papers.items():
+        graph.add_paper_node(paper_id, citation_count=0, **metadata)
+    graph.add_citation_edge("a", "b")
+    graph.add_citation_edge("b", "c")
+    retriever = Retriever(
+        embedder=embedder,
+        index_manager=manager,
+        graph=graph,
+        metadata_lookup=papers.get,
+        chunk_lookup=chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    hop1_ids = {
+        item.paper_id
+        for item in retriever.retrieve(
+            "modern neural retrieval",
+            RetrievalMode.graph_expanded,
+            top_k=3,
+            max_hops=1,
+        )
+    }
+    hop2_ids = {
+        item.paper_id
+        for item in retriever.retrieve(
+            "modern neural retrieval",
+            RetrievalMode.graph_expanded,
+            top_k=3,
+            max_hops=2,
+        )
+    }
+
+    assert "c" not in hop1_ids
+    assert "c" in hop2_ids
 
 
 def test_graph_expanded_includes_bridge_paper(world: RetrievalWorld) -> None:

@@ -113,6 +113,7 @@ def test_validate_statuses_invalid_ids_and_overlap_thresholds() -> None:
     ]
     assert report.invalid_citation_ids == ["S9"]
     assert report.hallucination_rate == pytest.approx(0.5)
+    assert report.unverified_rate == pytest.approx(0.25)
 
 
 def test_synthesize_happy_path_with_mock_provider() -> None:
@@ -136,6 +137,7 @@ def test_synthesize_happy_path_with_mock_provider() -> None:
 
     assert result.answer.startswith("Graph retrieval improves")
     assert result.hallucination_rate == 0.0
+    assert result.unverified_rate == 0.0
     assert [claim.support_status for claim in result.claims] == ["direct"]
     assert result.sources[0].paper_id == "p1"
     assert result.source_map == {"S1": "p1"}
@@ -169,6 +171,36 @@ def test_synthesize_retries_once_after_uncited_answer() -> None:
     assert result.retrieval_debug["retried"] is True
     assert len(provider.calls) == 2
     assert "Every sentence must carry a valid [S#] citation" in str(provider.calls[1]["prompt"])
+
+
+def test_synthesize_retries_and_refuses_all_cited_unverified_answer() -> None:
+    provider = MockLLMProvider(
+        [
+            "Transformers cure cancer [S1].",
+            "Transformers cure cancer [S1].",
+        ]
+    )
+    synthesizer = Synthesizer(provider, _metadata_lookup)
+
+    result = synthesizer.synthesize(
+        "How does graph retrieval help?",
+        [
+            _item(
+                "p1",
+                "c1",
+                "Graph retrieval improves citation recommendation using graph edges.",
+                0.9,
+            )
+        ],
+        "direct_answer",
+    )
+
+    assert result.answer == "insufficient grounded evidence in the retrieved sources"
+    assert result.hallucination_rate == 0.0
+    assert result.unverified_rate == 1.0
+    assert result.retrieval_debug["retried"] is True
+    assert all(claim.support_status == "cited_unverified" for claim in result.claims)
+    assert len(provider.calls) == 2
 
 
 def test_synthesize_refusal_paths() -> None:

@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import sciquery.ingestion.store as store
 from sciquery.ingestion import IngestionJobRunner, find_duplicate, upsert_paper
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.models import Base, IngestionJob, Paper
@@ -80,6 +81,50 @@ def test_upsert_paper_inserts_then_updates_duplicate(tmp_path: Path) -> None:
         assert second.pdf_hash is not None
         assert second.pdf_path == str(pdf)
         assert second.metadata_confidence > first_confidence
+
+
+def test_upsert_paper_recovers_from_unique_doi_insert_race(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    real_find_duplicate = store.find_duplicate
+    race_inserted = False
+
+    def racing_find_duplicate(session: Session, metadata: object) -> Paper | None:
+        nonlocal race_inserted
+        duplicate = real_find_duplicate(session, metadata)
+        if duplicate is None and not race_inserted:
+            race_inserted = True
+            with factory() as other:
+                other.add(Paper(title="Race winner", doi="10.1/race"))
+                other.commit()
+        return duplicate
+
+    monkeypatch.setattr(store, "find_duplicate", racing_find_duplicate)
+
+    with factory() as session:
+        paper = upsert_paper(
+            session,
+            PaperMetadata(
+                title="Recovered update",
+                abstract="Updated after conflict",
+                doi="10.1/race",
+                source="test",
+            ),
+        )
+        session.commit()
+
+    with factory() as session:
+        papers = session.scalars(select(Paper).where(Paper.doi == "10.1/race")).all()
+
+    assert race_inserted is True
+    assert len(papers) == 1
+    assert paper.paper_id == papers[0].paper_id
+    assert papers[0].title == "Recovered update"
+    assert papers[0].abstract == "Updated after conflict"
 
 
 class RetryAdapter(BaseSourceAdapter):

@@ -94,6 +94,8 @@ class IndexManager:
         root = Path(index_dir)
         root.mkdir(parents=True, exist_ok=True)
         for namespace, state in self.namespaces.items():
+            if state.index.count == 0:
+                continue
             namespace_dir = root / namespace
             namespace_dir.mkdir(parents=True, exist_ok=True)
             state.index.save(namespace_dir / "vector")
@@ -104,6 +106,11 @@ class IndexManager:
         for namespace in NAMESPACES:
             namespace_dir = root / namespace
             if not namespace_dir.exists():
+                continue
+            if (
+                not (namespace_dir / "vector" / "index.json").exists()
+                or not (namespace_dir / "id_map.json").exists()
+            ):
                 continue
             state = self.namespaces[namespace]
             state.index.load(namespace_dir / "vector")
@@ -145,19 +152,21 @@ class IndexManager:
             raise ValueError(msg)
 
         int_ids: list[int] = []
-        new_vectors: list[np.ndarray] = []
+        vector_by_int_id: dict[int, np.ndarray] = {}
         for offset, entity_id in enumerate(ids):
             if entity_id in state.entity_to_int:
-                continue
-            int_id = state.next_id
-            state.next_id += 1
-            state.entity_to_int[entity_id] = int_id
-            state.int_to_entity[int_id] = entity_id
-            int_ids.append(int_id)
-            new_vectors.append(vectors[offset])
+                int_id = state.entity_to_int[entity_id]
+            else:
+                int_id = state.next_id
+                state.next_id += 1
+                state.entity_to_int[entity_id] = int_id
+                state.int_to_entity[int_id] = entity_id
+            if int_id not in vector_by_int_id:
+                int_ids.append(int_id)
+            vector_by_int_id[int_id] = vectors[offset]
 
         if int_ids:
-            state.index.add(int_ids, np.vstack(new_vectors))
+            state.index.add(int_ids, np.vstack([vector_by_int_id[int_id] for int_id in int_ids]))
 
     def _search(
         self,
