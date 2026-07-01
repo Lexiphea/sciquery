@@ -1,5 +1,3 @@
-"""Local PDF source adapter."""
-
 from __future__ import annotations
 
 import shutil

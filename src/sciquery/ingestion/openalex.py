@@ -1,5 +1,3 @@
-"""OpenAlex source adapter."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.schemas import PaperMetadata
 
@@ -32,7 +31,7 @@ class OpenAlexAdapter(BaseSourceAdapter):
             return None
         dest_dir.mkdir(parents=True, exist_ok=True)
         filename = meta.doi or meta.external_ids.get("openalex_id", meta.title)
-        path = dest_dir / f"{_safe_filename(filename)}.pdf"
+        path = dest_dir / f"{safe_filename(filename)}.pdf"
         response = self.client.get(meta.pdf_url)
         response.raise_for_status()
         path.write_bytes(response.content)
@@ -80,8 +79,3 @@ def _clean_doi(value: str | None) -> str | None:
     if not value:
         return None
     return value.removeprefix("https://doi.org/").removeprefix("http://doi.org/")
-
-
-def _safe_filename(value: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in ".-_" else "_" for char in value)
-    return cleaned.strip("_") or "paper"

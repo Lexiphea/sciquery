@@ -1,5 +1,3 @@
-"""Build and persist knowledge graphs."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable

@@ -1,5 +1,3 @@
-"""SentenceTransformers embedding backend."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -10,8 +8,6 @@ from sciquery.embedding.base import BaseEmbedder
 
 
 class SentenceTransformerEmbedder(BaseEmbedder):
-    """Lazy-loading SentenceTransformer embedder."""
-
     def __init__(
         self,
         model_name: str,

@@ -1,5 +1,3 @@
-"""Query helpers for paper knowledge graphs."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

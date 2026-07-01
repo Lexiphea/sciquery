@@ -1,5 +1,3 @@
-"""Ablation runner for retrieval modes."""
-
 from __future__ import annotations
 
 from sciquery.evaluation.base import BaseBenchmark

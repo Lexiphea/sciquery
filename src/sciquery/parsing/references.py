@@ -1,5 +1,3 @@
-"""Reference and in-text citation extraction helpers."""
-
 from __future__ import annotations
 
 import re

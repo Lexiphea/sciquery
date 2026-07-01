@@ -1,5 +1,3 @@
-"""SciQuery ingestion subpackage."""
-
 from __future__ import annotations
 
 from sciquery.ingestion.arxiv import ArxivAdapter

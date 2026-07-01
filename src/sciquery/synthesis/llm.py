@@ -1,5 +1,3 @@
-"""LLM providers for synthesis."""
-
 from __future__ import annotations
 
 from collections import deque

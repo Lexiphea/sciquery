@@ -1,5 +1,3 @@
-"""HNSW vector index."""
-
 from __future__ import annotations
 
 import json
@@ -12,8 +10,6 @@ from sciquery.index.base import BaseVectorIndex
 
 
 class HnswVectorIndex(BaseVectorIndex):
-    """Cosine HNSW index over integer ids."""
-
     def __init__(
         self,
         dim: int | None = None,

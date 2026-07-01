@@ -1,5 +1,3 @@
-"""BM25 keyword index."""
-
 from __future__ import annotations
 
 import pickle
@@ -15,8 +13,6 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 class Bm25Index(BaseKeywordIndex):
-    """BM25Okapi wrapper over string ids."""
-
     def __init__(self) -> None:
         self.doc_ids: list[str] = []
         self.tokenized_corpus: list[list[str]] = []

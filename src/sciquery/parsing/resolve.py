@@ -1,5 +1,3 @@
-"""Reference resolution against bibliographic APIs."""
-
 from __future__ import annotations
 
 import re

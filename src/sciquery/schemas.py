@@ -1,10 +1,3 @@
-"""Pydantic domain and API schemas.
-
-Subpackage-specific schemas (ParsedPaper, RetrievedItem, SynthesisResult, ...)
-live in the corresponding ``base.py`` modules. This module holds the normalized
-ingest form and the HTTP request/response contracts.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -16,8 +9,6 @@ from sciquery.synthesis.base import SynthesisResult
 
 
 class PaperMetadata(BaseModel):
-    """Normalized paper metadata produced by source adapters during ingestion."""
-
     title: str
     abstract: str | None = None
     authors: list[str] = Field(default_factory=list)
@@ -29,9 +20,6 @@ class PaperMetadata(BaseModel):
     source_url: str | None = None
     pdf_url: str | None = None
     external_ids: dict[str, str] = Field(default_factory=dict)
-
-
-# --- API requests ---------------------------------------------------------
 
 
 class SearchRequest(BaseModel):
@@ -52,11 +40,8 @@ class SynthesizeRequest(BaseModel):
     output_format: str = "markdown"
 
 
-# --- API responses --------------------------------------------------------
-
-
 class SynthesizeResponse(SynthesisResult):
-    """API response mirroring :class:`SynthesisResult`."""
+    pass
 
 
 class JobStatus(BaseModel):

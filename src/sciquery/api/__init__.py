@@ -1,1 +1,0 @@
-"""SciQuery api subpackage."""

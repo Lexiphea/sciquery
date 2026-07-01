@@ -10,6 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
@@ -17,6 +18,7 @@ from sciquery.embedding import EmbeddingRegistry
 from sciquery.embedding.chunker import chunk_sections
 from sciquery.index import Bm25Index
 from sciquery.ingestion import upsert_paper
+from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.dedup import normalize_title
 from sciquery.models import Chunk, Citation, IngestionJob, Paper
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference
@@ -60,7 +62,7 @@ def upload_pdf(
 
     upload_dir = Path(state.settings.data_dir) / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid.uuid4()}-{_safe_filename(file.filename or 'paper.pdf')}"
+    filename = f"{uuid.uuid4()}-{safe_filename(file.filename or 'paper.pdf', default='paper.pdf')}"
     pdf_path = upload_dir / filename
     pdf_path.write_bytes(content)
 
@@ -203,7 +205,7 @@ def _metadata_from_upload(
     )
 
 
-def _store_citations(session: object, paper_id: str, parsed: ParsedPaper) -> None:
+def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> None:
     contexts = _citation_contexts(parsed.citation_contexts)
     for reference in parsed.references:
         context = _context_for_reference(contexts, reference)
@@ -306,12 +308,10 @@ def _context_for_reference(
 
 
 def _resolve_reference(
-    session: object,
+    session: Session,
     citing_paper_id: str,
     reference: RawReference,
 ) -> tuple[str | None, float | None]:
-    if not hasattr(session, "scalars"):
-        return None, None
     papers = [
         paper for paper in session.scalars(select(Paper)).all() if paper.paper_id != citing_paper_id
     ]
@@ -386,8 +386,3 @@ def _split_authors(authors: str | None) -> list[str]:
 
 def _context_field(context: CitationContext | None, field: str) -> str | None:
     return getattr(context, field) if context is not None else None
-
-
-def _safe_filename(value: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in ".-_" else "_" for char in value)
-    return cleaned.strip("_") or "paper.pdf"

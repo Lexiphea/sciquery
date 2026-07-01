@@ -1,5 +1,3 @@
-"""Embedding namespace registry."""
-
 from __future__ import annotations
 
 import json
@@ -15,8 +13,6 @@ class RegistryEntry(TypedDict):
 
 
 class EmbeddingRegistry:
-    """Persist embedding metadata by namespace."""
-
     def __init__(self, index_dir: Path | str, filename: str = "embedding_registry.json") -> None:
         self.path = Path(index_dir) / filename
         self.entries: dict[str, RegistryEntry] = {}

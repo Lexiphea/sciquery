@@ -1,5 +1,3 @@
-"""Foundation smoke tests: config, DB, API, and interface imports."""
-
 from __future__ import annotations
 
 import importlib
