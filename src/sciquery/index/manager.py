@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,7 +13,7 @@ from sciquery.index.hnsw import HnswVectorIndex
 
 MetadataLookup = Callable[[str], dict[str, Any] | None]
 
-NAMESPACES = ("papers", "chunks", "citation_contexts")
+NAMESPACES = ("papers", "chunks", "citation_contexts", "general_papers")
 
 
 @dataclass
@@ -56,6 +57,9 @@ class IndexManager:
     def add_papers(self, ids: list[str], vectors: np.ndarray) -> None:
         self._add("papers", ids, vectors)
 
+    def add_general_papers(self, ids: list[str], vectors: np.ndarray) -> None:
+        self._add("general_papers", ids, vectors)
+
     def add_chunks(self, ids: list[str], vectors: np.ndarray) -> None:
         self._add("chunks", ids, vectors)
 
@@ -69,6 +73,14 @@ class IndexManager:
         filters: dict[str, Any] | None = None,
     ) -> list[tuple[str, float]]:
         return self._search("papers", vector, k, filters)
+
+    def search_general_papers(
+        self,
+        vector: np.ndarray,
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[tuple[str, float]]:
+        return self._search("general_papers", vector, k, filters)
 
     def search_chunks(
         self,
@@ -86,13 +98,34 @@ class IndexManager:
     ) -> list[tuple[str, float]]:
         return self._search("citation_contexts", vector, k, filters)
 
+    def get_vector(self, namespace: str, entity_id: str) -> np.ndarray | None:
+        return self.get_vectors(namespace, [entity_id]).get(entity_id)
+
+    def get_vectors(self, namespace: str, ids: list[str]) -> dict[str, np.ndarray]:
+        state = self._state(namespace)
+        int_ids = [
+            state.entity_to_int[entity_id]
+            for entity_id in ids
+            if entity_id in state.entity_to_int
+        ]
+        if not int_ids:
+            return {}
+        vectors_by_int_id = state.index.get_vectors(int_ids)
+        return {
+            state.int_to_entity[int_id]: vector
+            for int_id, vector in vectors_by_int_id.items()
+            if int_id in state.int_to_entity
+        }
+
     def save_all(self, index_dir: Path | str) -> None:
         root = Path(index_dir)
         root.mkdir(parents=True, exist_ok=True)
         for namespace, state in self.namespaces.items():
-            if state.index.count == 0:
-                continue
             namespace_dir = root / namespace
+            if state.index.count == 0:
+                if namespace_dir.exists():
+                    shutil.rmtree(namespace_dir)
+                continue
             namespace_dir.mkdir(parents=True, exist_ok=True)
             state.index.save(namespace_dir / "vector")
             self._save_id_map(state, namespace_dir / "id_map.json")
@@ -111,8 +144,6 @@ class IndexManager:
             state = self.namespaces[namespace]
             state.index.load(namespace_dir / "vector")
             self._load_id_map(state, namespace_dir / "id_map.json")
-            if self.dim is None:
-                self.dim = state.index.dim
 
     def rebuild(
         self,
@@ -122,7 +153,7 @@ class IndexManager:
     ) -> None:
         state = self._state(namespace)
         state.index = HnswVectorIndex(
-            self.dim,
+            None,
             m=self.m,
             ef_construction=self.ef_construction,
             ef_search=self.ef_search,

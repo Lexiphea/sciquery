@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from sciquery.parsing.base import ParsedPaper, RawReference, Section
@@ -7,6 +8,8 @@ from sciquery.parsing.contexts import extract_citation_contexts
 from sciquery.parsing.pymupdf_parser import PyMuPdfParser
 from sciquery.parsing.references import detect_markers, extract_references, link_markers
 from sciquery.parsing.resolve import ReferenceResolver
+
+logger = logging.getLogger(__name__)
 
 
 def parse_and_extract(pdf_path: Path, resolver: ReferenceResolver | None = None) -> ParsedPaper:
@@ -42,10 +45,15 @@ def _body_text(sections: list[Section]) -> str:
 
 
 def _resolve_reference(reference: RawReference, resolver: ReferenceResolver) -> RawReference:
-    resolved = resolver.resolve(reference)
+    try:
+        resolved = resolver.resolve(reference)
+    except Exception as exc:
+        logger.warning("reference resolution failed: %s", exc)
+        return reference
     update = {
         "doi": resolved.get("doi") or reference.doi,
         "title": resolved.get("title") or reference.title,
+        "venue": resolved.get("venue") or reference.venue,
         "year": resolved.get("year") or reference.year,
         "resolution_confidence": resolved.get("resolution_confidence", 0.0),
     }

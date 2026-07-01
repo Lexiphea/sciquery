@@ -1,0 +1,24 @@
+{
+  "papers": [
+    {
+      "paper_id": "example-paper-001",
+      "pdf_path": "data/pdfs/example-paper-001.pdf",
+      "references": [
+        {
+          "author": "Smith",
+          "title": "Neural Methods for Scientific Retrieval",
+          "venue": "Journal of Scientific Search",
+          "year": 2024,
+          "doi": "10.1000/example.1"
+        },
+        {
+          "author": "Chen",
+          "title": "Citation Graphs for Literature Discovery",
+          "venue": "Proceedings of ExampleIR",
+          "year": 2023,
+          "doi": null
+        }
+      ]
+    }
+  ]
+}

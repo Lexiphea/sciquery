@@ -105,6 +105,7 @@ def test_reference_splitting_numbered_and_author_year_styles() -> None:
     assert numbered[0].year == 2020
     assert numbered[0].doi == "10.1234/deep.query"
     assert numbered[0].title == "Deep Query Systems"
+    assert numbered[0].venue == "Journal"
     assert numbered[0].extraction_confidence > 0.8
     assert len(author_year) == 2
     assert author_year[1].authors[0].startswith("Smith")
@@ -185,6 +186,7 @@ def test_resolver_accepts_crossref_high_similarity() -> None:
                         {
                             "title": ["Deep Query Systems"],
                             "DOI": "10.1234/deep.query",
+                            "container-title": ["Journal of Tests"],
                             "issued": {"date-parts": [[2020]]},
                         }
                     ]
@@ -196,6 +198,7 @@ def test_resolver_accepts_crossref_high_similarity() -> None:
     result = resolver.resolve(RawReference(raw_text="x", title="Deep Query Systems", year=2020))
 
     assert result["doi"] == "10.1234/deep.query"
+    assert result["venue"] == "Journal of Tests"
     assert result["resolution_confidence"] == 1.0
 
 

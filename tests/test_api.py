@@ -10,22 +10,26 @@ import fitz
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import sciquery.api.container as container_module
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState, ComponentUnavailable
+from sciquery.api.routes.search import RetrieveRequest, SearchApiRequest, _mode
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
+from sciquery.embedding.registry import EmbeddingRegistry
 from sciquery.evaluation import generate_citation_pairs
-from sciquery.graph import NetworkXKnowledgeGraph
+from sciquery.graph import SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
 from sciquery.ingestion import IngestionJobRunner
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.models import Base, Chunk, Citation, Paper
+from sciquery.models import Base, Chunk, Citation, GraphEdge, Paper
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
+from sciquery.retrieval.base import RetrievalMode
 from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider
 
@@ -47,6 +51,15 @@ class FakeEmbedder(BaseEmbedder):
             vector[0] = 1.0
             return vector
         return vector / norm
+
+
+class RecordingEmbedder(FakeEmbedder):
+    def __init__(self) -> None:
+        self.embed_text_calls: list[list[str]] = []
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        self.embed_text_calls.append(list(texts))
+        return super().embed_texts(texts)
 
 
 class StubAdapter(BaseSourceAdapter):
@@ -85,6 +98,7 @@ def api_world(tmp_path: Path) -> ApiWorld:
         data_dir=str(tmp_path),
         index_dir=str(tmp_path / "index"),
         llm_provider="mock",
+        enable_general_baseline_index=True,
     )
     embedder = FakeEmbedder()
     manager, bm25, graph = _seed_indexes(factory, embedder)
@@ -110,6 +124,7 @@ def api_world(tmp_path: Path) -> ApiWorld:
         settings=settings,
         session_factory=factory,
         embedder=embedder,
+        general_embedder=embedder,
         index_manager=manager,
         bm25=bm25,
         graph=graph,
@@ -121,6 +136,21 @@ def api_world(tmp_path: Path) -> ApiWorld:
     return ApiWorld(TestClient(create_app(state)), state, factory, tmp_path)
 
 
+def test_app_lifespan_initializes_database(tmp_path: Path) -> None:
+    settings = Settings(
+        db_url=f"sqlite:///{tmp_path / 'app.db'}",
+        data_dir=str(tmp_path),
+        index_dir=str(tmp_path / "index"),
+        llm_provider="mock",
+    )
+    state = AppState(settings=settings)
+
+    with TestClient(create_app(state)):
+        pass
+
+    assert "ingestion_jobs" in inspect(state.engine).get_table_names()
+
+
 def test_health_papers_and_404(api_world: ApiWorld) -> None:
     health = api_world.client.get("/health").json()
     assert health["status"] == "ok"
@@ -130,10 +160,21 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     papers = api_world.client.get("/papers", params={"query": "academic"}).json()
     assert [paper["paper_id"] for paper in papers] == ["p1"]
     assert api_world.client.get("/papers/p1").json()["title"] == "Neural Retrieval"
+    assert "version" in api_world.client.get("/papers/p1").json()
+    assert "content_hash" in api_world.client.get("/papers/p1").json()
     assert len(api_world.client.get("/papers/p1/chunks").json()) == 2
     assert api_world.client.get("/papers/p1/citations").json()[0]["cited_paper_id"] == "p2"
     assert api_world.client.get("/papers/p1/cited-by").json()[0]["citing_paper_id"] == "p3"
     assert api_world.client.get("/papers/missing").status_code == 404
+
+
+def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:
+    response = api_world.client.get("/")
+
+    assert response.status_code == 200
+    assert 'id="pdf-drop-zone"' in response.text
+    assert 'id="pdf-file"' in response.text
+    assert 'fetch("/ingest/upload"' in response.text
 
 
 def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:
@@ -232,6 +273,81 @@ def test_upload_rejects_non_pdf_and_accepts_tiny_pdf(api_world: ApiWorld, tmp_pa
     assert payload["paper_id"]
     assert payload["chunks"] >= 1
     assert payload["indexed"] is True
+    assert api_world.state.tfidf is not None
+    assert api_world.state.tfidf.search("uploaded retrieval paper", k=1)
+    assert api_world.state.index_manager.namespaces["general_papers"].index.count > 0
+    assert EmbeddingRegistry(api_world.state.settings.index_dir).entries["general_papers"][
+        "count"
+    ] > 0
+
+
+def test_upload_skips_reference_resolution_by_default(
+    api_world: ApiWorld,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver_calls: list[str] = []
+
+    class FakeResolver:
+        def resolve(self, reference: RawReference) -> RawReference:
+            resolver_calls.append(reference.raw_text)
+            return reference
+
+    def fake_parse(pdf_path: Path, resolver: object | None = None) -> ParsedPaper:
+        del pdf_path
+        if resolver is not None:
+            resolver.resolve(RawReference(raw_text="External Reference"))
+        return ParsedPaper(sections=[Section(name="Abstract", text="Uploaded retrieval paper.")])
+
+    monkeypatch.setattr(container_module, "ReferenceResolver", FakeResolver)
+    monkeypatch.setattr(container_module, "parse_and_extract", fake_parse)
+    pdf_path = tmp_path / "skip-resolution.pdf"
+    _write_pdf(pdf_path)
+
+    with pdf_path.open("rb") as handle:
+        response = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "No Upload Resolution"},
+            files={"file": ("skip-resolution.pdf", handle.read(), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert resolver_calls == []
+
+
+def test_upload_resolves_references_when_enabled(
+    api_world: ApiWorld,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver_calls: list[str] = []
+
+    class FakeResolver:
+        def resolve(self, reference: RawReference) -> RawReference:
+            resolver_calls.append(reference.raw_text)
+            return reference
+
+    def fake_parse(pdf_path: Path, resolver: object | None = None) -> ParsedPaper:
+        del pdf_path
+        if resolver is not None:
+            resolver.resolve(RawReference(raw_text="External Reference"))
+        return ParsedPaper(sections=[Section(name="Abstract", text="Uploaded retrieval paper.")])
+
+    monkeypatch.setattr(container_module, "ReferenceResolver", FakeResolver)
+    monkeypatch.setattr(container_module, "parse_and_extract", fake_parse)
+    api_world.state.settings.resolve_references_on_upload = True
+    pdf_path = tmp_path / "resolve-references.pdf"
+    _write_pdf(pdf_path)
+
+    with pdf_path.open("rb") as handle:
+        response = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "Upload Resolution Enabled"},
+            files={"file": ("resolve-references.pdf", handle.read(), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert resolver_calls == ["External Reference"]
 
 
 def test_upload_resolves_citation_rebuilds_graph_and_refreshes_retriever(
@@ -247,6 +363,7 @@ def test_upload_resolves_citation_rebuilds_graph_and_refreshes_retriever(
                     RawReference(
                         raw_text="Target citation graph paper. doi:10.999/target",
                         title="Target Citation Graph Paper",
+                        venue="GraphConf",
                         year=2024,
                         doi="10.999/target",
                         marker="1",
@@ -282,7 +399,10 @@ def test_upload_resolves_citation_rebuilds_graph_and_refreshes_retriever(
             files={"file": ("citing.pdf", handle.read(), "application/pdf")},
         ).json()
 
-    neighbors = api_world.client.get(f"/papers/{citing['paper_id']}/neighbors").json()
+    neighbors = api_world.client.get(
+        f"/papers/{citing['paper_id']}/neighbors",
+        params={"edge_types": "CITES"},
+    ).json()
     assert [neighbor["paper_id"] for neighbor in neighbors] == [target["paper_id"]]
 
     with api_world.session_factory() as session:
@@ -293,8 +413,11 @@ def test_upload_resolves_citation_rebuilds_graph_and_refreshes_retriever(
 
     assert citation is not None
     assert citation.cited_paper_id == target["paper_id"]
+    assert citation.venue == "GraphConf"
     assert citation.resolution_confidence == 0.95
     assert any(pair["relevant_paper_ids"] == [target["paper_id"]] for pair in pairs)
+    assert api_world.state.index_status()["papers"]["count"] >= 2
+    assert api_world.state.index_status()["citation_contexts"]["count"] >= 1
 
     refreshed = api_world.client.post(
         "/retrieve",
@@ -339,6 +462,36 @@ def test_ingest_source_and_job_status(api_world: ApiWorld) -> None:
     assert status["status"] == "completed"
     assert status["papers_processed"] == 1
 
+    with api_world.session_factory() as session:
+        paper = session.scalar(select(Paper).where(Paper.doi == "10.1/stub"))
+        assert paper is not None
+        chunk = session.scalar(select(Chunk).where(Chunk.paper_id == paper.paper_id))
+
+    assert chunk is not None
+    assert chunk.section_name == "Metadata"
+    assert "Stub Paper" in chunk.text
+    assert api_world.state.index_status()["papers"]["count"] >= 1
+
+
+def test_ingestion_schedule_crud(api_world: ApiWorld) -> None:
+    created = api_world.client.post(
+        "/ingest/schedules",
+        json={"source": "arxiv", "query": "graph rag", "max_results": 2, "interval_hours": 6},
+    )
+
+    assert created.status_code == 200
+    schedule = created.json()
+    assert schedule["source"] == "arxiv"
+    assert schedule["query"] == "graph rag"
+    assert schedule["interval_hours"] == 6
+
+    listed = api_world.client.get("/ingest/schedules").json()
+    assert [item["id"] for item in listed] == [schedule["id"]]
+
+    deleted = api_world.client.delete(f"/ingest/schedules/{schedule['id']}")
+    assert deleted.status_code == 200
+    assert api_world.client.get("/ingest/schedules").json() == []
+
 
 def test_search_semantic_only_does_not_expand_graph(api_world: ApiWorld) -> None:
     response = api_world.client.post(
@@ -349,6 +502,94 @@ def test_search_semantic_only_does_not_expand_graph(api_world: ApiWorld) -> None
     assert response["mode"] == "semantic_only"
     assert response["results"]
     assert all("graph" not in item["score_breakdown"] for item in response["results"])
+
+
+def test_expand_citations_only_downgrades_hybrid_default_mode() -> None:
+    assert SearchApiRequest(query="neural retrieval").expand_citations is True
+    assert RetrieveRequest(query="neural retrieval").expand_citations is True
+    assert _mode(RetrievalMode.hybrid, expand_citations=True) == RetrievalMode.hybrid
+    assert (
+        _mode(RetrievalMode.hybrid, expand_citations=False)
+        == RetrievalMode.ablation_no_graph
+    )
+    assert (
+        _mode(RetrievalMode.graph_expanded, expand_citations=False)
+        == RetrievalMode.graph_expanded
+    )
+    assert (
+        _mode(RetrievalMode.citation_only, expand_citations=False)
+        == RetrievalMode.citation_only
+    )
+    assert (
+        _mode(RetrievalMode.semantic_only, expand_citations=True)
+        == RetrievalMode.semantic_only
+    )
+
+
+def test_co_citing_endpoint(api_world: ApiWorld) -> None:
+    response = api_world.client.get("/graph/co-citing", params={"papers": "p1,p2"}).json()
+
+    assert response == [
+        {
+            "paper_id": "p3",
+            "metadata": {
+                "paper_id": "p3",
+                "title": "Survey of Retrieval",
+                "abstract": "Survey citing neural retrieval.",
+                "authors": ["Alan"],
+                "venue": None,
+                "year": 2025,
+                "doi": None,
+                "arxiv_id": None,
+                "external_ids": {},
+                "keywords": [],
+                "source": "openalex",
+                "field_of_study": None,
+            },
+        }
+    ]
+
+
+def test_rebuild_graph_adds_semantic_edges_from_paper_index(api_world: ApiWorld) -> None:
+    api_world.state.settings.semantic_edge_threshold = 0.75
+
+    graph = api_world.state.rebuild_graph()
+
+    assert any(
+        attrs.get("edge_type") == SEMANTICALLY_SIMILAR_TO
+        for _, _, attrs in graph.graph.edges(data=True)
+    )
+    with api_world.session_factory() as session:
+        assert session.scalar(
+            select(GraphEdge).where(GraphEdge.edge_type == SEMANTICALLY_SIMILAR_TO)
+        )
+
+
+def test_semantic_similarity_pairs_reuse_stored_paper_vectors(api_world: ApiWorld) -> None:
+    embedder = RecordingEmbedder()
+    api_world.state._embedder = embedder
+
+    with api_world.session_factory() as session:
+        pairs = api_world.state._semantic_similarity_pairs(session)
+
+    assert pairs
+    assert embedder.embed_text_calls == []
+
+
+def test_semantic_similarity_pairs_embed_only_missing_paper_vectors(api_world: ApiWorld) -> None:
+    namespace = api_world.state.index_manager.namespaces["papers"]
+    missing_int_id = namespace.entity_to_int.pop("p4")
+    namespace.int_to_entity.pop(missing_int_id)
+    embedder = RecordingEmbedder()
+    api_world.state._embedder = embedder
+
+    with api_world.session_factory() as session:
+        pairs = api_world.state._semantic_similarity_pairs(session)
+
+    assert pairs
+    assert len(embedder.embed_text_calls) == 1
+    assert len(embedder.embed_text_calls[0]) == 1
+    assert "Bayesian Statistics" in embedder.embed_text_calls[0][0]
 
 
 def test_index_registry_mismatch_raises_clear_error(api_world: ApiWorld, tmp_path: Path) -> None:
@@ -374,6 +615,32 @@ def test_index_registry_mismatch_raises_clear_error(api_world: ApiWorld, tmp_pat
 
     with pytest.raises(ComponentUnavailable, match="old-model"):
         _ = state.index_manager
+
+
+def test_openai_provider_requires_key_but_compatible_provider_does_not(tmp_path: Path) -> None:
+    openai_state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "index"),
+            llm_provider="openai",
+            openai_api_key=None,
+        )
+    )
+    compatible_state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "index"),
+            llm_provider="openai-compatible",
+            openai_api_key=None,
+            openai_base_url="http://localhost:11434/v1",
+        )
+    )
+
+    with pytest.raises(ComponentUnavailable, match="SCIQUERY_OPENAI_API_KEY"):
+        _ = openai_state.llm_provider
+    assert compatible_state.llm_provider.model == "gpt-4o-mini"
 
 
 def test_evaluate_endpoints(api_world: ApiWorld, tmp_path: Path) -> None:
@@ -405,6 +672,64 @@ def test_evaluate_endpoints(api_world: ApiWorld, tmp_path: Path) -> None:
         json={"results": [{"answer": "Cannot answer.", "claims": [], "sources": []}]},
     ).json()
     assert synthesis["answers_refused"] == 1
+
+    context = api_world.client.post(
+        "/evaluate/context-relevance",
+        json={
+            "records": [
+                {
+                    "context_sentence": "Neural retrieval improves academic search.",
+                    "cited_abstract": "Neural retrieval improves academic search.",
+                }
+            ]
+        },
+    ).json()
+    assert context["num_pairs"] == 1
+    assert context["mean_context_relevance"] == pytest.approx(1.0)
+
+    consistency = api_world.client.post(
+        "/evaluate/self-consistency",
+        json={"sample_size": 2, "mode": "semantic_only", "k": 2},
+    ).json()
+    assert consistency["metrics"]["num_queries"] == 2
+    assert {"top_1_rate", "top_5_rate", "top_10_rate", "mrr"} <= set(
+        consistency["metrics"]
+    )
+
+
+def test_evaluate_citations_rejects_empty_gold(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/citations",
+        json={"predicted": [], "gold": []},
+    )
+
+    assert response.status_code == 422
+    assert "gold citations must not be empty" in response.json()["detail"]
+
+
+def test_evaluate_context_relevance_rejects_no_valid_pairs(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/context-relevance",
+        json={"records": [{"context_sentence": "present", "cited_abstract": ""}]},
+    )
+
+    assert response.status_code == 422
+    assert "at least one context_sentence and cited_abstract pair" in response.json()["detail"]
+
+
+def test_evaluate_self_consistency_rejects_zero_usable_papers(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        for paper in session.scalars(select(Paper)).all():
+            paper.abstract = None
+        session.commit()
+
+    response = api_world.client.post(
+        "/evaluate/self-consistency",
+        json={"sample_size": 2, "mode": "semantic_only", "k": 2},
+    )
+
+    assert response.status_code == 422
+    assert "at least one paper with an abstract" in response.json()["detail"]
 
 
 def _seed_db(factory: sessionmaker[Session]) -> None:
@@ -529,6 +854,7 @@ def _seed_indexes(
         graph.add_paper_node(paper.paper_id, title=paper.title, year=paper.year)
     graph.add_citation_edge("p1", "p2")
     graph.add_citation_edge("p3", "p1")
+    graph.add_citation_edge("p3", "p2")
     graph.add_semantic_edge("p1", "p3", 0.9)
     return manager, bm25, graph
 

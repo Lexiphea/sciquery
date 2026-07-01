@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from sciquery.config import Settings, get_settings
@@ -12,6 +12,11 @@ from sciquery.models import Base
 
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
+
+_SQLITE_ADDITIVE_COLUMNS = (
+    ("papers", "keywords", "JSON"),
+    ("citations", "venue", "VARCHAR"),
+)
 
 
 def _ensure_sqlite_dir(db_url: str) -> None:
@@ -57,7 +62,24 @@ def session_scope() -> Iterator[Session]:
         session.close()
 
 
+def _add_missing_sqlite_columns(engine: Engine) -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    with engine.begin() as conn:
+        for table_name, column_name, ddl_type in _SQLITE_ADDITIVE_COLUMNS:
+            columns = {
+                row[1]
+                for row in conn.execute(text(f"PRAGMA table_info({table_name})")).all()
+            }
+            if columns and column_name not in columns:
+                conn.execute(
+                    text(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {ddl_type}")
+                )
+
+
 def init_db(settings: Settings | None = None) -> Engine:
     engine = get_engine(settings)
     Base.metadata.create_all(engine)
+    _add_missing_sqlite_columns(engine)
     return engine

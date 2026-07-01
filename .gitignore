@@ -13,8 +13,13 @@ data/*.db
 data/*.db-*
 data/index/
 data/*.pdf
+data/pdfs/
 reports/*
 !reports/.gitkeep
 !reports/feature_gap_matrix.csv
 !data/.gitkeep
 !data/benchmarks/.gitkeep
+
+# Agents
+.claude/
+.codex

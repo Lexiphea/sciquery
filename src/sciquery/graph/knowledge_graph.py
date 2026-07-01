@@ -92,6 +92,20 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
                 bridges.append(node)
         return sorted(bridges)
 
+    def co_citing_papers(self, paper_ids: Sequence[str]) -> list[str]:
+        inputs = set(paper_ids)
+        if not inputs:
+            return []
+
+        matches = []
+        for node in self.graph.nodes:
+            if node in inputs:
+                continue
+            cited = set(self.cites(node))
+            if inputs <= cited:
+                matches.append(node)
+        return sorted(matches)
+
     def citation_path(self, a: str, b: str) -> list[str]:
         if a not in self.graph or b not in self.graph:
             return []

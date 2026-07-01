@@ -7,9 +7,11 @@ import numpy as np
 import pytest
 
 from sciquery.embedding.base import BaseEmbedder
+from sciquery.errors import ComponentUnavailable
 from sciquery.graph import NetworkXKnowledgeGraph
 from sciquery.index.bm25 import Bm25Index
 from sciquery.index.manager import IndexManager
+from sciquery.index.tfidf import TfidfKeywordIndex
 from sciquery.retrieval import (
     CrossEncoderReranker,
     RetrievalMode,
@@ -156,9 +158,19 @@ def world() -> RetrievalWorld:
             [f"{papers[key]['title']} {papers[key]['abstract']}" for key in paper_ids]
         ),
     )
+    manager.add_general_papers(
+        paper_ids,
+        embedder.embed_texts(
+            [f"{papers[key]['title']} {papers[key]['abstract']}" for key in paper_ids]
+        ),
+    )
+    contexts = {"x1": {"citing_paper_id": "p1", "cited_paper_id": "p2"}}
+    manager.add_contexts(["x1"], embedder.embed_texts(["citation graph expansion"]))
 
     bm25 = Bm25Index()
     bm25.build(chunk_ids, [str(chunks[key]["text"]) for key in chunk_ids])
+    tfidf = TfidfKeywordIndex()
+    tfidf.build(chunk_ids, [str(chunks[key]["text"]) for key in chunk_ids])
 
     graph = NetworkXKnowledgeGraph()
     for paper_id, metadata in papers.items():
@@ -172,9 +184,12 @@ def world() -> RetrievalWorld:
         embedder=embedder,
         index_manager=manager,
         bm25=bm25,
+        tfidf=tfidf,
+        general_embedder=embedder,
         graph=graph,
         metadata_lookup=papers.get,
         chunk_lookup=chunks.get,
+        citation_context_lookup=contexts.get,
         overfetch_factor=1,
         max_per_paper=2,
         current_year=2026,
@@ -206,6 +221,61 @@ def test_baseline_bm25(world: RetrievalWorld) -> None:
     assert results[0].chunk_id == "c7"
     assert "bm25" in results[0].score_breakdown
     assert results[0].explanation == "keyword match on primer"
+
+
+def test_baseline_tfidf(world: RetrievalWorld) -> None:
+    results = world.retriever.retrieve(
+        "bayesian statistics",
+        RetrievalMode.baseline_tfidf,
+        top_k=2,
+    )
+
+    assert results[0].paper_id == "p6"
+    assert results[0].chunk_id == "c7"
+    assert "tfidf" in results[0].score_breakdown
+
+
+def test_baseline_tfidf_missing_index_raises(world: RetrievalWorld) -> None:
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        tfidf=None,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    with pytest.raises(ComponentUnavailable, match="TF-IDF baseline index"):
+        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_tfidf, top_k=2)
+
+
+def test_baseline_dense_general(world: RetrievalWorld) -> None:
+    results = world.retriever.retrieve(
+        "bayesian statistics",
+        RetrievalMode.baseline_dense_general,
+        top_k=2,
+    )
+
+    assert results[0].paper_id == "p6"
+    assert results[0].chunk_id is None
+    assert "general_dense" in results[0].score_breakdown
+
+
+def test_baseline_dense_general_empty_index_raises(world: RetrievalWorld) -> None:
+    manager = IndexManager(dim=len(TERMS), initial_capacity=1, ef_search=20)
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=manager,
+        general_embedder=world.embedder,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    with pytest.raises(ComponentUnavailable, match="General dense baseline index"):
+        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_dense_general, top_k=2)
 
 
 def test_citation_only_returns_only_graph_connected_papers(world: RetrievalWorld) -> None:
@@ -244,6 +314,13 @@ def test_graph_expanded_adds_cited_paper_and_respects_hops(world: RetrievalWorld
     assert "p2" in hop1_ids
     assert "p5" in hop1_ids
     assert "p5" in hop2_ids
+
+
+def test_graph_ranking_uses_citation_context_scores(world: RetrievalWorld) -> None:
+    scores = world.retriever._citation_context_scores("citation graph expansion", ["p2", "p5"])
+
+    assert scores["p2"] > 0.9
+    assert "p5" not in scores
 
 
 def test_graph_expanded_walks_citation_chains_to_max_hops() -> None:

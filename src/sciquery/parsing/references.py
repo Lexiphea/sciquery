@@ -133,15 +133,18 @@ def _parse_reference(raw_text: str) -> RawReference:
 
     authors: list[str] = []
     title: str | None = None
+    venue: str | None = None
     if year_match:
         authors_text = body[: year_match.start()].strip(" .(),")
         authors = _extract_authors(authors_text)
         title = _extract_title(body[year_match.end() :])
+        venue = _extract_venue(body[year_match.end() :], title)
 
     ref = RawReference(
         raw_text=raw,
         title=title,
         authors=authors,
+        venue=venue,
         year=year,
         doi=doi,
         marker=marker,
@@ -178,6 +181,27 @@ def _extract_title(after_year: str) -> str | None:
     title = match.group(1) if match else text.split(".")[0]
     title = title.strip(" .")
     return title or None
+
+
+def _extract_venue(after_year: str, title: str | None) -> str | None:
+    text = DOI_RE.sub("", after_year).strip(" .()")
+    if not text:
+        return None
+    proceeding = re.search(
+        r"\bIn\s+(Proceedings\s+of\s+.+?)(?:\.|,\s*pp\.|\s+\d{4}\b|$)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if proceeding:
+        return proceeding.group(1).strip(" .,")
+    if title and text.lower().startswith(title.lower()):
+        text = text[len(title) :].strip(" .")
+    parts = [part.strip(" .") for part in text.split(".") if part.strip(" .")]
+    if len(parts) >= 2:
+        return parts[1]
+    if parts:
+        return parts[0]
+    return None
 
 
 def _expand_numeric_marker(body: str) -> list[int]:

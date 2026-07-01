@@ -37,9 +37,9 @@ class ArxivAdapter(BaseSourceAdapter):
     def __init__(
         self,
         client: httpx.Client | None = None,
-        api_url: str = "http://export.arxiv.org/api/query",
+        api_url: str = "https://export.arxiv.org/api/query",
     ) -> None:
-        self.client = client or httpx.Client(timeout=30)
+        self.client = client or httpx.Client(timeout=30, follow_redirects=True)
         self.api_url = api_url
 
     def search(self, query: str, max_results: int) -> list[PaperMetadata]:
@@ -67,6 +67,11 @@ class ArxivAdapter(BaseSourceAdapter):
                 for name in entry.findall("atom:author/atom:name", namespaces=ATOM_NS)
                 if name.text
             ]
+            categories = [
+                category.attrib["term"]
+                for category in entry.findall("atom:category", namespaces=ATOM_NS)
+                if category.attrib.get("term")
+            ]
             papers.append(
                 PaperMetadata(
                     arxiv_id=arxiv_id,
@@ -78,6 +83,7 @@ class ArxivAdapter(BaseSourceAdapter):
                     source="arxiv",
                     source_url=entry_id,
                     external_ids={"arxiv_id": arxiv_id},
+                    keywords=categories,
                 )
             )
         return papers

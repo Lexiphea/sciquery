@@ -24,7 +24,7 @@ def find_duplicate(
     year = _get(meta_or_hashes, "year")
 
     if doi:
-        paper = session.scalar(select(Paper).where(Paper.doi == _normalize_doi(doi)))
+        paper = session.scalar(select(Paper).where(Paper.doi == normalize_doi(doi)))
         if paper:
             return paper
         paper = session.scalar(select(Paper).where(Paper.doi == doi))
@@ -60,5 +60,5 @@ def _get(meta_or_hashes: PaperMetadata | Mapping[str, Any], key: str) -> Any:
     return meta_or_hashes.get(key)
 
 
-def _normalize_doi(doi: str) -> str:
+def normalize_doi(doi: str) -> str:
     return doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/").lower()

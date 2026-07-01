@@ -67,6 +67,7 @@ class CrossrefAdapter(BaseSourceAdapter):
             source_url=item.get("URL"),
             pdf_url=pdf_url,
             external_ids={"doi": doi} if doi else {},
+            keywords=[str(subject) for subject in item.get("subject", []) if subject],
         )
 
 

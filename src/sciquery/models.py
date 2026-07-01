@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Float,
     ForeignKey,
     Index,
@@ -43,6 +44,7 @@ class Paper(Base):
     source_url: Mapped[str | None] = mapped_column(String)
     pdf_url: Mapped[str | None] = mapped_column(String)
     external_ids: Mapped[dict | None] = mapped_column(JSON)
+    keywords: Mapped[list | None] = mapped_column(JSON)
     pdf_path: Mapped[str | None] = mapped_column(String)
     pdf_hash: Mapped[str | None] = mapped_column(String)
     language: Mapped[str | None] = mapped_column(String)
@@ -61,6 +63,16 @@ class Paper(Base):
         Index("ix_papers_pdf_hash", "pdf_hash"),
         Index("ix_papers_content_hash", "content_hash"),
     )
+
+
+class PaperVersion(Base):
+    __tablename__ = "paper_versions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    version: Mapped[str] = mapped_column(String)
+    changed_fields: Mapped[list | None] = mapped_column(JSON)
+    recorded_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 
 class Chunk(Base):
@@ -90,6 +102,7 @@ class Citation(Base):
     normalized_authors: Mapped[list | None] = mapped_column(JSON)
     year: Mapped[int | None] = mapped_column(Integer)
     doi: Mapped[str | None] = mapped_column(String)
+    venue: Mapped[str | None] = mapped_column(String)
     citation_marker: Mapped[str | None] = mapped_column(String)
     context_sentence: Mapped[str | None] = mapped_column(Text)
     context_paragraph: Mapped[str | None] = mapped_column(Text)
@@ -127,6 +140,19 @@ class IngestionJob(Base):
     papers_processed: Mapped[int] = mapped_column(Integer, default=0)
     papers_failed: Mapped[int] = mapped_column(Integer, default=0)
     error_log: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class ScheduledQuery(Base):
+    __tablename__ = "scheduled_queries"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    source: Mapped[str] = mapped_column(String)
+    query: Mapped[str] = mapped_column(Text)
+    max_results: Mapped[int] = mapped_column(Integer, default=20)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=24)
+    last_run_at: Mapped[datetime | None] = mapped_column()
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 

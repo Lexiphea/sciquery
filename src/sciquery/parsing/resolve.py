@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import string
 from difflib import SequenceMatcher
@@ -7,6 +8,8 @@ from difflib import SequenceMatcher
 import httpx
 
 from sciquery.parsing.base import RawReference
+
+logger = logging.getLogger(__name__)
 
 
 class ReferenceResolver:
@@ -19,6 +22,7 @@ class ReferenceResolver:
             return {
                 "doi": ref.doi,
                 "title": ref.title,
+                "venue": ref.venue,
                 "year": ref.year,
                 "resolution_confidence": 0.0,
             }
@@ -31,7 +35,8 @@ class ReferenceResolver:
                 params={"query.bibliographic": ref.raw_text, "rows": "1"},
             )
             response.raise_for_status()
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("crossref reference resolution failed: %s", exc)
             return None
 
         items = response.json().get("message", {}).get("items", [])
@@ -41,7 +46,8 @@ class ReferenceResolver:
         title = _first(item.get("title"))
         year = _crossref_year(item)
         doi = item.get("DOI") or item.get("doi")
-        return self._accepted(ref, title, year, doi)
+        venue = _first(item.get("container-title"))
+        return self._accepted(ref, title, year, doi, venue)
 
     def _query_openalex(self, ref: RawReference) -> dict[str, object] | None:
         try:
@@ -50,7 +56,8 @@ class ReferenceResolver:
                 params={"search": ref.raw_text, "per-page": "1"},
             )
             response.raise_for_status()
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            logger.warning("openalex reference resolution failed: %s", exc)
             return None
 
         results = response.json().get("results", [])
@@ -60,10 +67,14 @@ class ReferenceResolver:
         doi = item.get("doi")
         if isinstance(doi, str):
             doi = doi.removeprefix("https://doi.org/")
-        return self._accepted(ref, item.get("title"), item.get("publication_year"), doi)
+        source = (item.get("primary_location") or {}).get("source") or {}
+        if not source:
+            source = item.get("host_venue") or {}
+        venue = source.get("display_name") if isinstance(source, dict) else None
+        return self._accepted(ref, item.get("title"), item.get("publication_year"), doi, venue)
 
     def _accepted(
-        self, ref: RawReference, title: object, year: object, doi: object
+        self, ref: RawReference, title: object, year: object, doi: object, venue: object = None
     ) -> dict[str, object] | None:
         if not isinstance(title, str) or not _title_matches(ref.title, title):
             return None
@@ -72,6 +83,7 @@ class ReferenceResolver:
         return {
             "doi": doi if isinstance(doi, str) else ref.doi,
             "title": title,
+            "venue": venue if isinstance(venue, str) else ref.venue,
             "year": resolved_year,
             "resolution_confidence": min(confidence, 1.0),
         }

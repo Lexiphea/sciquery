@@ -28,6 +28,10 @@ def find_bridges(graph: NetworkXKnowledgeGraph, paper_ids: Sequence[str]) -> lis
     return graph.bridge_papers(paper_ids)
 
 
+def co_citing_papers(graph: NetworkXKnowledgeGraph, paper_ids: Sequence[str]) -> list[str]:
+    return graph.co_citing_papers(paper_ids)
+
+
 def influential_papers(
     graph: NetworkXKnowledgeGraph, paper_ids: Sequence[str], top_n: int = 10
 ) -> list[str]:

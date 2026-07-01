@@ -10,6 +10,10 @@ from sciquery.ingestion import (
 )
 
 
+def test_arxiv_adapter_uses_https_query_endpoint() -> None:
+    assert ArxivAdapter().api_url == "https://export.arxiv.org/api/query"
+
+
 def test_arxiv_adapter_parses_atom_fixture() -> None:
     xml = """<?xml version="1.0" encoding="UTF-8"?>
     <feed xmlns="http://www.w3.org/2005/Atom">
@@ -55,6 +59,7 @@ def test_semantic_scholar_adapter_parses_json_fixture() -> None:
                 "externalIds": {"DOI": "10.1/s2", "ArXiv": "2301.1"},
                 "openAccessPdf": {"url": "https://example.test/s2.pdf"},
                 "url": "https://semanticscholar.org/paper/S2-1",
+                "fieldsOfStudy": None,
             }
         ]
     }
@@ -77,6 +82,7 @@ def test_semantic_scholar_adapter_parses_json_fixture() -> None:
     assert paper.venue == "ACL"
     assert paper.pdf_url == "https://example.test/s2.pdf"
     assert paper.external_ids["semantic_scholar_id"] == "S2-1"
+    assert paper.keywords == []
 
 
 def test_crossref_adapter_parses_json_fixture() -> None:

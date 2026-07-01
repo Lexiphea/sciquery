@@ -1,14 +1,11 @@
-# Evaluation runbook
+# Evaluation Runbook
 
 SciQuery ships an evaluation framework covering retrieval quality, citation
-extraction quality, and synthesis fidelity, plus a load-test harness and a
-multi-hop query bank. This document explains how to run each piece through the
-HTTP API and through the Python API in `sciquery.evaluation`.
+extraction quality, synthesis fidelity, context relevance, self-consistency,
+load testing, and index memory profiling. These harnesses report measured
+results; the targets below are goals, not claims of current performance.
 
-## Metric targets
-
-These are the targets the framework is designed to validate. They are goals to
-measure against, not achieved results.
+## Metric Targets
 
 | Metric | Target |
 |---|---|
@@ -16,38 +13,41 @@ measure against, not achieved results.
 | Recall@10 | > 0.85 |
 | Citation F1 | >= 0.85 |
 | Hallucination rate | < 5% |
-| Retrieval latency | < 1s |
+| Retrieval latency | < 100ms |
+| End-to-end cited synthesis latency | < 1s |
 
-The retrieval benchmarks report `precision_at_k`, `recall_at_k`, `ndcg_at_k`,
-`mrr`, and `mean_latency_sec` per run; the citation evaluator reports
-`edge_f1`; the synthesis evaluator reports `hallucination_rate`.
+Retrieval benchmarks report `precision_at_k`, `recall_at_k`, `ndcg_at_k`,
+`mrr`, `mean_latency_sec`, plus bootstrap `ndcg_ci95` and `mrr_ci95`.
+Citation extraction reports edge-level precision/recall/F1, DOI resolution,
+per-field accuracy, and per-field precision/recall/F1.
 
-## Retrieval benchmarks
+The original spec's Elasticsearch baseline is deliberately represented here by
+in-process pure-Python keyword indexes, TF-IDF and BM25, which are better suited
+to single-node evaluation while using the same ranking families.
 
-Both retrieval benchmarks implement `BaseBenchmark.run(retriever, mode, k)` and
-return an `EvalResult` with aggregate `metrics` and a `per_query` breakdown.
-Metrics are computed by `sciquery.evaluation.metrics`
-(`retrieval_metrics_at_k`, `mean_aggregate`).
+## Retrieval Benchmarks
 
-### BEIR
+`BeirBenchmark` evaluates a BEIR-format dataset directory:
 
-`BeirBenchmark` (`evaluation/beir_benchmark.py`) evaluates against a BEIR-format
-dataset directory. Expected layout (loaders in `ingestion/beir.py`):
-
-```
+```text
 <dataset_dir>/
-  corpus.jsonl        # one JSON object per line: {"_id", "title", "text", ...}
-  queries.jsonl       # one JSON object per line: {"_id", "text"}
+  corpus.jsonl
+  queries.jsonl
   qrels/
-    test.tsv          # columns: query-id, corpus-id, score (split defaults to "test")
+    test.tsv
 ```
 
-Corpus documents carry their BEIR id in `external_ids["beir_id"]` when ingested.
-The benchmark maps retrieved `paper_id`s back to BEIR corpus ids through an
-`id_mapper`. The `/evaluate/retrieval` route builds this mapper from papers that
-were ingested with a `beir_id`.
+Known dataset names are registered in `evaluation/beir_benchmark.py`:
+`scifact` and `trec-covid`. Use `scripts/download_beir.py` to fetch them.
 
-Run via the API:
+`CitationPairsBenchmark` builds query/relevance pairs from resolved citation
+links already stored in the database. It uses `Citation.context_sentence` first.
+When no context sentence exists, it extracts key phrases from the citing paper's
+abstract rather than using the full raw abstract. `generate_citation_pairs`
+also supports `require_introduction=True` to keep only citations whose
+`section_name` indicates an introduction section.
+
+Run either benchmark through the API:
 
 ```bash
 curl -X POST http://localhost:8000/evaluate/retrieval \
@@ -55,90 +55,49 @@ curl -X POST http://localhost:8000/evaluate/retrieval \
   -d '{"benchmark": "beir", "dataset_dir": "data/benchmarks/scifact", "mode": "hybrid", "k": 10}'
 ```
 
-`dataset_dir` is required for BEIR; omitting it returns HTTP 422.
-
-Run via Python:
-
-```python
-from pathlib import Path
-from sciquery.evaluation import BeirBenchmark
-from sciquery.retrieval.base import RetrievalMode
-
-benchmark = BeirBenchmark(Path("data/benchmarks/scifact"))
-result = benchmark.run(retriever, mode=RetrievalMode.hybrid, k=10)
-print(result.metrics)
-```
-
-### Citation-derived pairs
-
-`CitationPairsBenchmark` (`evaluation/citation_pairs.py`) builds queries from
-resolved citation links in the database. Each pair uses the citation context
-sentence (falling back to the citing paper's abstract) as the query and the
-cited paper as the single relevant document. `generate_citation_pairs(session,
-max_pairs=200)` produces the pairs; the benchmark can also be constructed
-directly from a `pairs` sequence.
-
-Run via the API (no dataset directory needed):
-
 ```bash
 curl -X POST http://localhost:8000/evaluate/retrieval \
   -H 'content-type: application/json' \
   -d '{"benchmark": "citation_pairs", "mode": "hybrid", "k": 10}'
 ```
 
-## Retrieval modes and ablations
+## Retrieval Modes and Ablations
 
 Retrieval modes are defined in `retrieval/base.py`:
 
-- `semantic_only` - dense vector retrieval over chunks (falls back to papers).
-- `baseline_bm25` - keyword retrieval only.
-- `citation_only` - citation-graph neighbors of semantic seeds.
-- `graph_expanded` - semantic seeds plus graph expansion, then reranking.
-- `hybrid` - semantic + BM25 + graph fusion with reranking (default).
-- `ablation_no_graph` - hybrid without the graph signal.
-- `ablation_no_reranker` - hybrid without the cross-encoder reranker.
+- `semantic_only`: dense vector retrieval over chunks, falling back to papers.
+- `baseline_bm25`: BM25 keyword retrieval.
+- `baseline_tfidf`: TF-IDF keyword retrieval.
+- `baseline_dense_general`: dense retrieval over the `general_papers` namespace
+  using `Settings.general_embedding_model`.
+- `citation_only`: citation-graph neighbors of semantic seeds.
+- `graph_expanded`: semantic seeds plus graph expansion, then reranking.
+- `hybrid`: semantic + BM25 + graph fusion with reranking.
+- `ablation_no_graph`: hybrid without graph signal.
+- `ablation_no_reranker`: hybrid without cross-encoder reranking.
 
-`run_ablation(retriever, benchmark, modes, k)` (`evaluation/ablation.py`) runs a
-benchmark across several modes and compares each against the `hybrid` baseline.
-For every mode it reports per-metric deltas versus hybrid and a paired t-test on
-per-query nDCG (`ndcg_t_stat`, `ndcg_p_value`); the t-test uses the Student-t
-distribution, switching to a normal approximation at n >= 30
-(`metrics.paired_t_test`).
+`run_ablation(retriever, benchmark, modes, k)` runs a benchmark across modes and
+compares each mode against `hybrid`. It reports deltas, paired t-tests for
+`precision_at_k`, `recall_at_k`, `ndcg_at_k`, and `mrr`, plus a `ci95` map for
+each mode's per-query retrieval metrics.
 
-```python
-from sciquery.evaluation import run_ablation
-from sciquery.retrieval.base import RetrievalMode
+`run_no_synthesis_ablation` compares full RAG against retrieval-only scoring for
+the same query set, so retrieval quality can be separated from cited synthesis
+quality.
 
-modes = [
-    RetrievalMode.hybrid,
-    RetrievalMode.ablation_no_graph,
-    RetrievalMode.ablation_no_reranker,
-    RetrievalMode.semantic_only,
-    RetrievalMode.baseline_bm25,
-]
-report = run_ablation(retriever, benchmark, modes=modes, k=10)
-# report["results"][mode] -> EvalResult; report["comparison"][mode] -> deltas + t-test
-```
+## Citation Extraction Gold Set
 
-To run a single mode over the API, set `"mode"` in the `/evaluate/retrieval`
-request body.
+Gold-set tooling lives in `evaluation/citation_quality.py` and
+`data/benchmarks/citation_gold/`.
 
-## Citation-extraction quality
+Use `load_citation_gold(path)` to read a JSON file of manually verified papers.
+Each paper entry must include `paper_id` or `pdf_path` and a `references` list.
+Each reference must include `author`, `title`, `venue`, `year`, and `doi`; use
+`null` when a value is genuinely unavailable. See
+`data/benchmarks/citation_gold/README.md` and `example.json` for the annotation
+shape.
 
-`evaluate_citation_extraction(predicted, gold)`
-(`evaluation/citation_quality.py`) scores extracted citation records. Records
-are matched by (citing, cited) edge, with a positional fallback. It returns:
-
-- `field_accuracy` for `author`, `title`, `venue`, `year`, `doi`.
-- `edge_precision`, `edge_recall`, `edge_f1` over citation edges.
-- `doi_resolution_accuracy`.
-- a `failure_taxonomy` counting `missing_author`, `wrong_year`,
-  `unresolved_doi`, `malformed`, and `wrong_link`.
-
-`bootstrap_ci(values, n_boot, alpha, seed)` provides a bootstrap confidence
-interval for any metric sampled per query.
-
-Run via the API:
+Run citation scoring through the API:
 
 ```bash
 curl -X POST http://localhost:8000/evaluate/citations \
@@ -146,88 +105,123 @@ curl -X POST http://localhost:8000/evaluate/citations \
   -d '{"predicted": [...], "gold": [...]}'
 ```
 
-## Synthesis fidelity
+## Synthesis, Context, and Consistency
 
-`evaluate_synthesis(results)` (`evaluation/synthesis_eval.py`) aggregates
-fidelity over a list of `SynthesisResult` objects:
+`evaluate_synthesis(results)` reports hallucination rate, citation validity,
+support distribution, and refusal count for `SynthesisResult` objects.
 
-- `hallucination_rate` - mean per-answer unsupported-claim rate (uses each
-  result's own `hallucination_rate` when present, otherwise the unsupported
-  fraction of its claims).
-- `citation_validity_rate` - fraction of claims whose `[S#]` source ids all
-  resolve to real sources.
-- `support_distribution` over `direct`, `cited_unverified`, and `unsupported`.
-- `answers_refused` - count of refusals or empty answers.
-
-Claim-level support is produced upstream by the synthesis `CitationEnforcer`
-(`synthesis/enforcement.py`), which splits the answer into sentences, requires a
-valid `[S#]` citation on each, and marks a claim `direct` only when its content
-words overlap the cited source text above a threshold, otherwise
-`cited_unverified` or `unsupported`. `fleiss_kappa(ratings_matrix)` is available
-for inter-rater agreement on human-labeled ratings.
-
-Run via the API:
+`POST /evaluate/context-relevance` embeds citation context sentences and cited
+abstracts, then reports mean context relevance and a bootstrap CI:
 
 ```bash
-curl -X POST http://localhost:8000/evaluate/synthesis \
+curl -X POST http://localhost:8000/evaluate/context-relevance \
   -H 'content-type: application/json' \
-  -d '{"results": [ ... SynthesisResult objects ... ]}'
+  -d '{"records": [{"context_sentence": "Neural retrieval improves search.", "cited_abstract": "Neural retrieval improves search."}]}'
 ```
 
-## Load test
+`POST /evaluate/self-consistency` samples papers, synthesizes or falls back to
+queries from abstracts, and measures whether the original paper is retrieved:
 
-`run_load_test(request_fn, queries, concurrency=100)`
-(`evaluation/load_test.py`) drives `request_fn` over the query list with a
-thread pool and returns latency percentiles (`p50_latency`, `p95_latency`,
-`p99_latency`), `throughput_qps`, `failure_rate`, queue-delay statistics, and
-totals. It is a Python-only harness (no HTTP route); point `request_fn` at the
-retrieval or synthesis call you want to profile.
+```bash
+curl -X POST http://localhost:8000/evaluate/self-consistency \
+  -H 'content-type: application/json' \
+  -d '{"sample_size": 50, "mode": "hybrid", "k": 10, "seed": 13, "use_llm": false}'
+```
 
-```python
-from sciquery.evaluation import run_load_test
+The CLI equivalent is `scripts/run_self_consistency.py`.
 
+## Load and Memory Profiling
+
+`run_load_test(request_fn, queries, concurrency=100)` is a Python harness. It
+returns latency percentiles, throughput, failure rate, queue-delay metrics, and
+RSS memory before/peak/after.
+
+`scripts/profile_index_memory.py` builds synthetic HNSW indexes at fixed corpus
+sizes and writes an RSS profile report.
+
+## How to Produce Measured Results
+
+Download BEIR data:
+
+```bash
+uv run python scripts/download_beir.py scifact
+uv run python scripts/download_beir.py trec-covid
+```
+
+Optional download root:
+
+```bash
+uv run python scripts/download_beir.py scifact --root data/benchmarks
+```
+
+Run BEIR evaluation:
+
+```bash
+uv run python scripts/run_beir_eval.py scifact
+uv run python scripts/run_beir_eval.py trec-covid --mode hybrid --k 10 --reports-dir reports
+```
+
+BEIR evaluation runs in an isolated workdir by default:
+`data/benchmarks/<dataset>/workdir/`. The script points SciQuery at a dedicated
+`data/`, `index/`, and SQLite database under that directory so benchmark corpus
+upserts and HNSW indexes do not touch the production database or index. If the
+existing isolated index or database directory is non-empty, the script fails
+fast; pass `--reuse` only when you explicitly want to reuse those benchmark
+artifacts.
+
+Run self-consistency:
+
+```bash
+uv run python scripts/run_self_consistency.py
+uv run python scripts/run_self_consistency.py --sample-size 50 --mode hybrid --k 10 --seed 13 --reports-dir reports
+```
+
+Add `--use-llm` when the configured LLM provider should generate queries instead
+of using abstract-derived fallback queries.
+
+Profile index memory:
+
+```bash
+uv run python scripts/profile_index_memory.py
+uv run python scripts/profile_index_memory.py --dim 768 --seed 13 --reports-dir reports
+```
+
+Run the load-test harness:
+
+```bash
+uv run python - <<'PY'
+from sciquery.api.container import AppState
+from sciquery.evaluation import load_multihop_queries, run_load_test
+from sciquery.retrieval import RetrievalMode
+
+state = AppState()
+queries = [record["query"] for record in load_multihop_queries()]
 stats = run_load_test(
-    lambda q: retriever.retrieve(q, mode=RetrievalMode.hybrid, top_k=10),
-    queries=my_queries,
+    lambda query: state.retriever.retrieve(query, mode=RetrievalMode.hybrid, top_k=10),
+    queries,
     concurrency=100,
 )
+print(stats)
+PY
 ```
 
-## Multi-hop query bank
+Call the context-relevance endpoint after the API is running:
 
-`data/benchmarks/multihop_queries.json` holds 20 compositional,
-lineage-oriented research questions (`mh-001` through `mh-020`). Each record has
-`id`, `query`, `topic`, `difficulty` (`easy` / `medium` / `hard`),
-`expected_capabilities`, and `notes`. Every item declares the same capability
-profile: `semantic_search`, `citation_traversal`, `multi_hop`, `synthesis`, and
-`citation_attribution`.
-
-Load and validate the bank with `load_multihop_queries(path)`
-(`evaluation/multihop.py`), which enforces required fields, valid difficulties,
-and valid capabilities.
-
-```python
-from sciquery.evaluation import load_multihop_queries
-
-queries = load_multihop_queries()  # defaults to data/benchmarks/multihop_queries.json
+```bash
+curl -X POST http://localhost:8000/evaluate/context-relevance \
+  -H 'content-type: application/json' \
+  -d '{"records": [{"context_sentence": "A citation context sentence.", "cited_abstract": "The cited paper abstract."}]}'
 ```
 
-The expected per-capability behavior of external baselines on this bank is
-analyzed in `docs/baseline_comparison.md`, with the capability matrix in
-`reports/feature_gap_matrix.csv` (capabilities as rows; `google_scholar`,
-`semantic_scholar`, `consensus_ai`, and `sciquery_target` as columns). Those are
-analytic predictions, not measured results.
+## Persisting and Reporting
 
-## Persisting and reporting results
-
-`save_run(session, result, ...)` (`evaluation/report.py`) writes an
-`EvaluationRun` row to the database (`evaluation_runs` table) capturing
+`save_run(session, result, ...)` writes an `EvaluationRun` row with
 `benchmark_name`, `retrieval_mode`, `embedding_model`, `index_version`, and the
-`metrics` dict. The `/evaluate/retrieval` route calls `save_run` automatically
-after each benchmark, recording the active embedding model.
+metrics dict. `/evaluate/retrieval` calls it automatically.
 
-For offline reporting over a collection of results:
+For offline reporting:
 
 - `render_report(results)` produces a Markdown metrics table.
-- `export_csv(results, path)` writes the same rows to CSV (used for outputs
-  under `reports/`).
+- `export_csv(results, path)` writes the same rows to CSV.
+- BEIR and self-consistency scripts write Markdown reports under `reports/` by
+  default.

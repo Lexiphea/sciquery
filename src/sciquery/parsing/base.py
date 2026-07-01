@@ -19,6 +19,7 @@ class RawReference(BaseModel):
     raw_text: str
     title: str | None = None
     authors: list[str] = Field(default_factory=list)
+    venue: str | None = None
     year: int | None = None
     doi: str | None = None
     arxiv_id: str | None = None

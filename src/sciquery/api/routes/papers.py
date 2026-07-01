@@ -129,6 +129,9 @@ def _paper_out(paper: Paper) -> PaperOut:
         source=paper.source,
         field_of_study=paper.field_of_study,
         external_ids=paper.external_ids or {},
+        keywords=paper.keywords or [],
+        version=paper.version,
+        content_hash=paper.content_hash,
     )
 
 
@@ -154,6 +157,7 @@ def _citation_out(citation: Citation) -> CitationOut:
         normalized_title=citation.normalized_title,
         year=citation.year,
         doi=citation.doi,
+        venue=citation.venue,
         citation_marker=citation.citation_marker,
         context_sentence=citation.context_sentence,
         section_name=citation.section_name,

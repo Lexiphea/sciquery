@@ -31,7 +31,9 @@ class SemanticScholarAdapter(BaseSourceAdapter):
             params={
                 "query": query,
                 "limit": max_results,
-                "fields": "title,abstract,authors,year,venue,externalIds,openAccessPdf,url",
+                "fields": (
+                    "title,abstract,authors,year,venue,externalIds,openAccessPdf,url,fieldsOfStudy"
+                ),
             },
             headers=headers,
         )
@@ -62,6 +64,7 @@ class SemanticScholarAdapter(BaseSourceAdapter):
                     pdf_url=open_pdf.get("url"),
                     external_ids=external_ids
                     | {"semantic_scholar_id": str(item.get("paperId", ""))},
+                    keywords=[str(field) for field in item.get("fieldsOfStudy") or [] if field],
                 )
             )
         return papers

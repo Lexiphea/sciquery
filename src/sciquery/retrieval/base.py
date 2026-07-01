@@ -14,6 +14,8 @@ class RetrievalMode(StrEnum):
     graph_expanded = "graph_expanded"
     hybrid = "hybrid"
     baseline_bm25 = "baseline_bm25"
+    baseline_tfidf = "baseline_tfidf"
+    baseline_dense_general = "baseline_dense_general"
     ablation_no_graph = "ablation_no_graph"
     ablation_no_reranker = "ablation_no_reranker"
 

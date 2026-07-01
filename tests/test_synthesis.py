@@ -8,7 +8,12 @@ import pytest
 from sciquery.retrieval.base import RetrievedItem
 from sciquery.synthesis.context import ContextAssembler
 from sciquery.synthesis.enforcement import CitationEnforcer
-from sciquery.synthesis.llm import AnthropicProvider, MockLLMProvider, get_provider
+from sciquery.synthesis.llm import (
+    AnthropicProvider,
+    MockLLMProvider,
+    OpenAICompatibleProvider,
+    get_provider,
+)
 from sciquery.synthesis.prompts import SYSTEM_PROMPT, build_prompt
 from sciquery.synthesis.service import Synthesizer
 
@@ -232,6 +237,26 @@ def test_get_provider_factory() -> None:
     assert provider.complete("", "", 1, 0.0) == "ok"
 
 
+def test_get_provider_factory_openai_compatible() -> None:
+    settings = SimpleNamespace(
+        llm_provider="openai-compatible",
+        anthropic_model="configured-model",
+        anthropic_api_key="key",
+        openai_model="openai-model",
+        openai_base_url="http://localhost:11434/v1/",
+        openai_api_key=None,
+        openai_timeout_seconds=12.5,
+    )
+
+    provider = get_provider(settings)
+
+    assert isinstance(provider, OpenAICompatibleProvider)
+    assert provider.model == "openai-model"
+    assert provider.base_url == "http://localhost:11434/v1"
+    assert provider.api_key is None
+    assert provider.timeout_seconds == 12.5
+
+
 def test_anthropic_provider_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
 
@@ -287,6 +312,80 @@ def test_anthropic_provider_retries_without_temperature(
     assert answer == "fallback answer"
     assert calls[0]["temperature"] == 0.0
     assert "temperature" not in calls[1]
+
+
+def test_openai_compatible_provider_request_shape() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"choices": [{"message": {"content": "grounded answer"}}]}
+
+    class FakeClient:
+        def post(self, url: str, **kwargs: Any) -> FakeResponse:
+            calls.append({"url": url, **kwargs})
+            return FakeResponse()
+
+    provider = OpenAICompatibleProvider(
+        model="configured-model",
+        api_key="test-key",
+        base_url="https://example.test/v1/",
+        client=FakeClient(),  # type: ignore[arg-type]
+    )
+
+    answer = provider.complete("system text", "prompt text", max_tokens=123, temperature=0.0)
+
+    assert answer == "grounded answer"
+    assert calls == [
+        {
+            "url": "https://example.test/v1/chat/completions",
+            "headers": {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer test-key",
+            },
+            "json": {
+                "model": "configured-model",
+                "messages": [
+                    {"role": "system", "content": "system text"},
+                    {"role": "user", "content": "prompt text"},
+                ],
+                "max_tokens": 123,
+                "temperature": 0.0,
+            },
+        }
+    ]
+
+
+def test_openai_compatible_provider_allows_missing_key() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {
+                "choices": [
+                    {"message": {"content": [{"type": "text", "text": "local answer"}]}}
+                ]
+            }
+
+    class FakeClient:
+        def post(self, url: str, **kwargs: Any) -> FakeResponse:
+            calls.append({"url": url, **kwargs})
+            return FakeResponse()
+
+    provider = OpenAICompatibleProvider(
+        model="local-model",
+        base_url="http://localhost:11434/v1",
+        client=FakeClient(),  # type: ignore[arg-type]
+    )
+
+    assert provider.complete("system", "prompt", max_tokens=10, temperature=0.0) == "local answer"
+    assert calls[0]["headers"] == {"Content-Type": "application/json"}
 
 
 def _item(paper_id: str, chunk_id: str, text: str, score: float) -> RetrievedItem:
