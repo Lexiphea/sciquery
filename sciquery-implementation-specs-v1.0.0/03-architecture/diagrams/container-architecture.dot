@@ -1,0 +1,28 @@
+digraph G {
+  graph [rankdir=LR, bgcolor="transparent", pad=0.2, nodesep=0.45, ranksep=0.7];
+  node [shape=box, style="rounded", fontname="Arial", fontsize=10];
+  ui [label="Minimal Web UI"];
+  api [label="FastAPI modular monolith\nREST + application services"];
+  workers [label="Dramatiq workers\ningestion / model / projection / evaluation"];
+  agent [label="Node Agent Gateway\nACP client, permission-denying"];
+  piacp [label="pi-acp → Pi RPC"];
+  pg [label="PostgreSQL + pgvector\ncanonical"];
+  redis [label="Redis\nqueue"];
+  obj [label="S3-compatible storage\nprivate artifacts"];
+  grobid [label="GROBID"];
+  os [label="OpenSearch\noptional projection"];
+  neo [label="Neo4j\noptional projection"];
+  arxiv [label="arXiv"];
+  ui -> api [label="HTTPS/JSON"];
+  api -> pg;
+  api -> redis;
+  api -> agent [label="private synthesis"];
+  agent -> piacp [label="ACP stdio"];
+  workers -> pg;
+  workers -> redis;
+  workers -> obj;
+  workers -> grobid;
+  workers -> os [style=dashed];
+  workers -> neo [style=dashed];
+  workers -> arxiv [label="globally throttled"];
+}

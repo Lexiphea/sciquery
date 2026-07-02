@@ -1,0 +1,32 @@
+digraph G {
+  graph [rankdir=TB, bgcolor="transparent", pad=0.2];
+  node [shape=box, style="rounded", fontname="Arial", fontsize=10];
+  subgraph cluster_host {
+    label="Trusted capstone host/private network";
+    api [label="API + UI"];
+    workers [label="Worker processes"];
+    model [label="GPU model worker"];
+    gateway [label="Agent gateway"];
+    pi [label="pi-acp + Pi credentials"];
+    pg [label="PostgreSQL/pgvector"];
+    redis [label="Redis"];
+    minio [label="Private object store"];
+    grobid [label="GROBID"];
+    neo [label="Neo4j optional"];
+    os [label="OpenSearch optional"];
+    gateway -> pi;
+    api -> gateway;
+    api -> pg;
+    workers -> pg;
+    workers -> redis;
+    workers -> minio;
+    workers -> grobid;
+    workers -> neo [style=dashed];
+    workers -> os [style=dashed];
+    workers -> model;
+  }
+  arxiv [label="arXiv", shape=cloud];
+  chatgpt [label="OpenAI/Codex entitlement", shape=cloud];
+  workers -> arxiv [label="single connection, ≥3 s"];
+  pi -> chatgpt [label="interactive subscription auth"];
+}

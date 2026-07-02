@@ -1,0 +1,19 @@
+{
+  "status": "UNVERIFIED_TEMPLATE",
+  "captured_at": null,
+  "node": ">=22",
+  "pi_package": "@earendil-works/pi-coding-agent",
+  "pi_version": null,
+  "pi_acp_version": null,
+  "acp_protocol_version": null,
+  "provider_login": "ChatGPT/Codex subscription via Pi interactive login",
+  "tests": {
+    "initialize": false,
+    "session_new": false,
+    "session_prompt": false,
+    "stream_updates": false,
+    "permission_denial": false,
+    "timeout_cancel_cleanup": false
+  },
+  "notes": "Copy to compatibility.json only after tests pass on the deployment machine."
+}

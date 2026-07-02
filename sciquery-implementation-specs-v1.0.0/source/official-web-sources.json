@@ -1,0 +1,70 @@
+{
+  "generated_at": "2026-07-14",
+  "purpose": "Current official sources used to resolve implementation details not fixed by the proposal.",
+  "sources": [
+    {
+      "id": "SRC-PI-README",
+      "title": "Pi coding agent README",
+      "url": "https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent",
+      "authority": "upstream project repository",
+      "used_for": [
+        "package name",
+        "interactive login",
+        "subscription provider support",
+        "RPC/SDK integration modes"
+      ],
+      "retrieved": "2026-07-14"
+    },
+    {
+      "id": "SRC-PI-ACP",
+      "title": "pi-acp README",
+      "url": "https://github.com/svkozak/pi-acp",
+      "authority": "adapter project repository",
+      "used_for": [
+        "ACP-to-Pi RPC bridge",
+        "Node runtime prerequisite",
+        "separate Pi configuration",
+        "compatibility warning"
+      ],
+      "retrieved": "2026-07-14"
+    },
+    {
+      "id": "SRC-ACP",
+      "title": "Agent Client Protocol repository",
+      "url": "https://github.com/agentclientprotocol/agent-client-protocol",
+      "authority": "protocol repository",
+      "used_for": [
+        "ACP purpose",
+        "JSON-RPC client-agent boundary",
+        "versioned schemas"
+      ],
+      "retrieved": "2026-07-14"
+    },
+    {
+      "id": "SRC-OPENAI-CODEX-AUTH",
+      "title": "OpenAI Codex authentication documentation",
+      "url": "https://developers.openai.com/codex/auth/",
+      "authority": "official OpenAI documentation",
+      "used_for": [
+        "ChatGPT subscription sign-in profile",
+        "API-key profile distinction",
+        "untrusted-environment restriction"
+      ],
+      "retrieved": "2026-07-14"
+    },
+    {
+      "id": "SRC-ARXIV-API-TERMS",
+      "title": "arXiv API Terms of Use",
+      "url": "https://info.arxiv.org/help/api/tou.html",
+      "authority": "official arXiv documentation",
+      "used_for": [
+        "three-second request spacing",
+        "single connection",
+        "metadata license",
+        "private processing",
+        "PDF redistribution boundary"
+      ],
+      "retrieved": "2026-07-14"
+    }
+  ]
+}

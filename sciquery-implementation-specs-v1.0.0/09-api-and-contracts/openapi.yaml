@@ -1,0 +1,703 @@
+
+openapi: 3.1.0
+info:
+  title: SciQuery API
+  version: 1.0.0
+  description: >-
+    API for arXiv corpus ingestion, semantic/citation-aware search, attributed
+    synthesis, and evaluation. Search is non-generative; synthesis is asynchronous.
+servers:
+  - url: http://localhost:8000
+security:
+  - bearerAuth: []
+tags:
+  - name: health
+  - name: system
+  - name: search
+  - name: papers
+  - name: synthesis
+  - name: ingestion
+  - name: jobs
+  - name: corpus
+  - name: evaluation
+paths:
+  /health/live:
+    get:
+      tags: [health]
+      security: []
+      operationId: live
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthResponse'}
+  /health/ready:
+    get:
+      tags: [health]
+      security: []
+      operationId: ready
+      responses:
+        '200':
+          description: Required dependencies ready.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReadinessResponse'}
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReadinessResponse'}
+  /v1/system/capabilities:
+    get:
+      tags: [system]
+      operationId: getCapabilities
+      responses:
+        '200':
+          description: Enabled features and bounded limits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Capabilities'}
+  /v1/search:
+    post:
+      tags: [search]
+      operationId: search
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SearchRequest'}
+      responses:
+        '200':
+          description: Ranked paper results. Synthesis is not included.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationId'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SearchResponse'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+        '504': {$ref: '#/components/responses/Problem'}
+  /v1/search-runs/{searchRunId}:
+    get:
+      tags: [search]
+      operationId: getSearchRun
+      parameters:
+        - $ref: '#/components/parameters/SearchRunId'
+      responses:
+        '200':
+          description: Search run and results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SearchResponse'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /v1/papers/{paperId}:
+    get:
+      tags: [papers]
+      operationId: getPaper
+      parameters:
+        - $ref: '#/components/parameters/PaperId'
+      responses:
+        '200':
+          description: Canonical paper details.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaperDetail'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /v1/papers/{paperId}/graph:
+    get:
+      tags: [papers]
+      operationId: getPaperGraph
+      parameters:
+        - $ref: '#/components/parameters/PaperId'
+        - name: depth
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 2, default: 1}
+        - name: direction
+          in: query
+          schema: {type: string, enum: [in, out, both], default: both}
+        - name: edge_types
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 2
+            items: {type: string, enum: [citation, semantic]}
+            default: [citation]
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        '200':
+          description: Bounded graph neighborhood.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GraphResponse'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /v1/syntheses:
+    post:
+      tags: [synthesis]
+      operationId: createSynthesis
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SynthesisCreateRequest'}
+      responses:
+        '202':
+          description: Synthesis accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SynthesisResource'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /v1/syntheses/{synthesisId}:
+    get:
+      tags: [synthesis]
+      operationId: getSynthesis
+      parameters:
+        - $ref: '#/components/parameters/SynthesisId'
+      responses:
+        '200':
+          description: Synthesis status/result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SynthesisResource'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /v1/syntheses/{synthesisId}/cancel:
+    post:
+      tags: [synthesis]
+      operationId: cancelSynthesis
+      parameters:
+        - $ref: '#/components/parameters/SynthesisId'
+      responses:
+        '202':
+          description: Cancellation requested.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SynthesisResource'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /v1/ingestions/arxiv:
+    post:
+      tags: [ingestion]
+      operationId: createArxivIngestion
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArxivIngestionRequest'}
+      responses:
+        '202':
+          description: Ingestion accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobResource'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+  /v1/jobs/{jobId}:
+    get:
+      tags: [jobs]
+      operationId: getJob
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Job status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobResource'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /v1/jobs/{jobId}/retry:
+    post:
+      tags: [jobs]
+      operationId: retryJob
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Retry accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobResource'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /v1/corpus-snapshots:
+    post:
+      tags: [corpus]
+      operationId: createCorpusSnapshot
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CorpusSnapshotCreateRequest'}
+      responses:
+        '202':
+          description: Snapshot materialization accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorpusSnapshot'}
+  /v1/corpus-snapshots/{snapshotId}/seal:
+    post:
+      tags: [corpus]
+      operationId: sealCorpusSnapshot
+      parameters:
+        - $ref: '#/components/parameters/SnapshotId'
+      responses:
+        '200':
+          description: Snapshot sealed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CorpusSnapshot'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /v1/evaluations:
+    post:
+      tags: [evaluation]
+      operationId: createEvaluation
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EvaluationCreateRequest'}
+      responses:
+        '202':
+          description: Evaluation accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EvaluationResource'}
+  /v1/evaluations/{evaluationId}:
+    get:
+      tags: [evaluation]
+      operationId: getEvaluation
+      parameters:
+        - $ref: '#/components/parameters/EvaluationId'
+      responses:
+        '200':
+          description: Evaluation status and summary.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EvaluationResource'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /v1/evaluations/{evaluationId}/metrics:
+    get:
+      tags: [evaluation]
+      operationId: getEvaluationMetrics
+      parameters:
+        - $ref: '#/components/parameters/EvaluationId'
+      responses:
+        '200':
+          description: Evaluation metrics.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/MetricObservation'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+  headers:
+    CorrelationId:
+      schema: {type: string, maxLength: 128}
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      schema: {type: string, maxLength: 128}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 16, maxLength: 200}
+    SearchRunId:
+      name: searchRunId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    PaperId:
+      name: paperId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    SynthesisId:
+      name: synthesisId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    SnapshotId:
+      name: snapshotId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    EvaluationId:
+      name: evaluationId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Problem:
+      description: Problem response.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok]}
+        version: {type: string}
+    ReadinessResponse:
+      type: object
+      additionalProperties: false
+      required: [status, components]
+      properties:
+        status: {type: string, enum: [ready, not_ready, degraded]}
+        components:
+          type: object
+          additionalProperties:
+            type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [ready, not_ready, disabled, degraded]}
+              detail: {type: string, maxLength: 500}
+    Capabilities:
+      type: object
+      additionalProperties: false
+      required: [profiles, search_modes, limits, synthesis]
+      properties:
+        profiles: {type: array, items: {type: string}}
+        search_modes: {type: array, items: {type: string, enum: [fast, balanced, deep]}}
+        limits: {type: object, additionalProperties: true}
+        synthesis:
+          type: object
+          required: [enabled, provider, healthy]
+          properties:
+            enabled: {type: boolean}
+            provider: {type: [string, 'null']}
+            healthy: {type: boolean}
+    SearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: {type: string, minLength: 3, maxLength: 2000}
+        mode: {type: string, enum: [fast, balanced, deep], default: balanced}
+        snapshot_id: {type: [string, 'null'], format: uuid}
+        limit: {type: integer, minimum: 1, maximum: 50, default: 10}
+        filters: {$ref: '#/components/schemas/SearchFilters'}
+        graph:
+          type: object
+          additionalProperties: false
+          properties:
+            enabled: {type: boolean}
+            depth: {type: integer, minimum: 0, maximum: 2}
+        include_passages: {type: boolean, default: true}
+        client_timeout_ms: {type: integer, minimum: 100, maximum: 10000}
+    SearchFilters:
+      type: object
+      additionalProperties: false
+      properties:
+        categories:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: {type: string, maxLength: 32}
+        year_from: {type: integer, minimum: 1991, maximum: 2100}
+        year_to: {type: integer, minimum: 1991, maximum: 2100}
+        ready_only: {type: boolean, default: true}
+        full_text_required: {type: boolean, default: false}
+    SearchResponse:
+      type: object
+      additionalProperties: false
+      required: [search_run_id, query, mode, snapshot_id, results, timing_ms, diagnostics]
+      properties:
+        search_run_id: {type: string, format: uuid}
+        query: {type: string}
+        mode: {type: string, enum: [fast, balanced, deep]}
+        snapshot_id: {type: string, format: uuid}
+        results:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/SearchResult'}
+        timing_ms: {type: object, additionalProperties: {type: number, minimum: 0}}
+        diagnostics: {$ref: '#/components/schemas/SearchDiagnostics'}
+    SearchResult:
+      type: object
+      additionalProperties: false
+      required: [rank, paper, final_score, score_components, matched_passages, graph_paths]
+      properties:
+        rank: {type: integer, minimum: 1}
+        paper: {$ref: '#/components/schemas/PaperSummary'}
+        final_score: {type: number}
+        score_components: {type: object, additionalProperties: {type: [number, 'null']}}
+        matched_passages:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/Passage'}
+        graph_paths:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/GraphPath'}
+        explanation: {type: string, maxLength: 2000}
+    PaperSummary:
+      type: object
+      additionalProperties: false
+      required: [paper_id, paper_version_id, arxiv_id, title, authors, categories, links]
+      properties:
+        paper_id: {type: string, format: uuid}
+        paper_version_id: {type: string, format: uuid}
+        arxiv_id: {type: string}
+        title: {type: string}
+        authors: {type: array, items: {type: string}}
+        abstract: {type: [string, 'null']}
+        submitted_at: {type: [string, 'null'], format: date-time}
+        updated_at: {type: [string, 'null'], format: date-time}
+        categories: {type: array, items: {type: string}}
+        links:
+          type: object
+          required: [abstract]
+          properties:
+            abstract: {type: string, format: uri}
+            pdf: {type: string, format: uri}
+    PaperDetail:
+      allOf:
+        - $ref: '#/components/schemas/PaperSummary'
+        - type: object
+          properties:
+            versions: {type: array, items: {type: object, additionalProperties: true}}
+            processing: {type: object, additionalProperties: true}
+            references_summary: {type: object, additionalProperties: true}
+    Passage:
+      type: object
+      additionalProperties: false
+      required: [chunk_id, text, score]
+      properties:
+        chunk_id: {type: string, format: uuid}
+        section: {type: [string, 'null']}
+        page_start: {type: [integer, 'null']}
+        page_end: {type: [integer, 'null']}
+        text: {type: string, maxLength: 4000}
+        score: {type: number}
+    GraphPath:
+      type: object
+      additionalProperties: false
+      required: [edge_type, direction, from_paper_id, to_paper_id]
+      properties:
+        edge_type: {type: string, enum: [citation, semantic]}
+        direction: {type: string, enum: [in, out]}
+        from_paper_id: {type: string, format: uuid}
+        to_paper_id: {type: string, format: uuid}
+        confidence: {type: [number, 'null'], minimum: 0, maximum: 1}
+        path_length: {type: integer, minimum: 1, maximum: 2}
+    SearchDiagnostics:
+      type: object
+      additionalProperties: false
+      required: [degraded_components, index_builds, projection_watermarks]
+      properties:
+        degraded_components: {type: array, items: {type: string}}
+        index_builds: {type: object, additionalProperties: {type: string}}
+        projection_watermarks: {type: object, additionalProperties: true}
+        warnings: {type: array, items: {type: string}}
+    SynthesisCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        search_run_id: {type: [string, 'null'], format: uuid}
+        query: {type: [string, 'null'], minLength: 3, maxLength: 2000}
+        selected_paper_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, format: uuid}
+        intent: {type: string, enum: [overview, compare, lineage, evidence], default: overview}
+        max_sources: {type: integer, minimum: 1, maximum: 20, default: 10}
+      anyOf:
+        - required: [search_run_id]
+        - required: [query]
+    SynthesisResource:
+      type: object
+      additionalProperties: false
+      required: [synthesis_id, status, created_at]
+      properties:
+        synthesis_id: {type: string, format: uuid}
+        status:
+          type: string
+          enum: [QUEUED, ASSEMBLING_EVIDENCE, PROVIDER_RUNNING, VALIDATING_SCHEMA, VERIFYING_CLAIMS, VERIFIED, PARTIAL, FAILED, CANCELLED, EXPIRED]
+        evidence_package_id: {type: [string, 'null'], format: uuid}
+        answer: {type: [string, 'null']}
+        claims:
+          type: array
+          items: {$ref: '#/components/schemas/VerifiedClaim'}
+        limitations: {type: array, items: {type: string}}
+        verification: {type: object, additionalProperties: true}
+        error: {oneOf: [{$ref: '#/components/schemas/Problem'}, {type: 'null'}]}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: [string, 'null'], format: date-time}
+    VerifiedClaim:
+      type: object
+      additionalProperties: false
+      required: [claim_id, text, support_status, citations]
+      properties:
+        claim_id: {type: string}
+        text: {type: string}
+        support_status: {type: string, enum: [DIRECT, INDIRECT, CONFLICTING, UNSUPPORTED, REMOVED]}
+        citations:
+          type: array
+          items:
+            type: object
+            required: [source_id, span_ids]
+            properties:
+              source_id: {type: string}
+              span_ids: {type: array, items: {type: string}}
+    ArxivIngestionRequest:
+      type: object
+      additionalProperties: false
+      required: [categories]
+      properties:
+        categories:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: {type: string, pattern: '^[a-z-]+\.[A-Z]{2}$'}
+        date_from: {type: [string, 'null'], format: date}
+        date_to: {type: [string, 'null'], format: date}
+        query: {type: [string, 'null'], maxLength: 1000}
+        max_records: {type: integer, minimum: 1, maximum: 100000, default: 1000}
+        max_pdfs: {type: integer, minimum: 0, maximum: 20000, default: 1000}
+        version_policy: {type: string, enum: [latest, all_observed], default: latest}
+        dry_run: {type: boolean, default: false}
+    JobResource:
+      type: object
+      additionalProperties: false
+      required: [job_id, job_type, status, progress, created_at]
+      properties:
+        job_id: {type: string, format: uuid}
+        parent_job_id: {type: [string, 'null'], format: uuid}
+        job_type: {type: string}
+        status: {type: string, enum: [QUEUED, RUNNING, RETRY_WAIT, SUCCEEDED, PARTIAL, FAILED, CANCELLED]}
+        progress: {type: object, additionalProperties: true}
+        stage: {type: [string, 'null']}
+        attempt_count: {type: integer, minimum: 0}
+        max_attempts: {type: integer, minimum: 1}
+        next_run_at: {type: [string, 'null'], format: date-time}
+        error_code: {type: [string, 'null']}
+        error_detail: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: [string, 'null'], format: date-time}
+    CorpusSnapshotCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, policy_id]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        policy_id: {type: string, format: uuid}
+        readiness_policy_version: {type: string}
+    CorpusSnapshot:
+      type: object
+      required: [snapshot_id, name, status, counts]
+      properties:
+        snapshot_id: {type: string, format: uuid}
+        name: {type: string}
+        status: {type: string, enum: [DRAFT, MATERIALIZING, SEALED, FAILED, RETIRED]}
+        counts: {type: object, additionalProperties: {type: integer}}
+        manifest_sha256: {type: [string, 'null']}
+        sealed_at: {type: [string, 'null'], format: date-time}
+    EvaluationCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [dataset, variants]
+      properties:
+        dataset: {type: string, enum: [scifact, trec-covid, arxiv-citation-context, citation-gold, synthesis-audit]}
+        dataset_version: {type: string}
+        snapshot_id: {type: [string, 'null'], format: uuid}
+        variants:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: {type: string}
+        final_run: {type: boolean, default: false}
+        seed: {type: integer, default: 42}
+    EvaluationResource:
+      type: object
+      required: [evaluation_id, status, dataset, variants]
+      properties:
+        evaluation_id: {type: string, format: uuid}
+        status: {type: string, enum: [QUEUED, RUNNING, RETRY_WAIT, SUCCEEDED, PARTIAL, FAILED, CANCELLED]}
+        dataset: {type: string}
+        variants: {type: array, items: {type: string}}
+        summary: {type: object, additionalProperties: true}
+        report_links: {type: object, additionalProperties: {type: string, format: uri}}
+    MetricObservation:
+      type: object
+      required: [metric_name, slice_name, value]
+      properties:
+        metric_name: {type: string}
+        slice_name: {type: string}
+        value: {type: number}
+        ci_low: {type: [number, 'null']}
+        ci_high: {type: [number, 'null']}
+        sample_count: {type: [integer, 'null']}
+        details: {type: object, additionalProperties: true}
+    GraphResponse:
+      type: object
+      required: [root_paper_id, nodes, edges, diagnostics]
+      properties:
+        root_paper_id: {type: string, format: uuid}
+        nodes: {type: array, maxItems: 501, items: {$ref: '#/components/schemas/PaperSummary'}}
+        edges:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            required: [edge_id, edge_type, from_paper_id, to_paper_id]
+            properties:
+              edge_id: {type: string, format: uuid}
+              edge_type: {type: string, enum: [citation, semantic]}
+              from_paper_id: {type: string, format: uuid}
+              to_paper_id: {type: string, format: uuid}
+              confidence_or_similarity: {type: number}
+        diagnostics: {type: object, additionalProperties: true}
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code, correlation_id]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer, minimum: 400, maximum: 599}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        code: {type: string}
+        correlation_id: {type: string}
+        retryable: {type: boolean, default: false}
+        retry_after_seconds: {type: [integer, 'null'], minimum: 0}
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              path: {type: string}
+              message: {type: string}
+              code: {type: string}

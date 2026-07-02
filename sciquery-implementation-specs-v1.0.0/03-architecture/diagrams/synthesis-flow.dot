@@ -1,0 +1,12 @@
+digraph G {
+  graph [rankdir=LR, bgcolor="transparent", pad=0.2];
+  node [shape=box, style="rounded", fontname="Arial", fontsize=10];
+  sr [label="Search run / selected papers"];
+  ev [label="Freeze evidence package"];
+  prompt [label="Versioned prompt + schema"];
+  pi [label="Pi via ACP\nprivate local gateway"];
+  parse [label="Schema + source ID validation"];
+  verify [label="Claim/evidence verification"];
+  publish [label="Verified / Partial / Failed"];
+  sr -> ev -> prompt -> pi -> parse -> verify -> publish;
+}
