@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import time
 from collections import deque
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -56,24 +57,47 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         paper_id: str,
         edge_types: Sequence[str] | None = None,
         depth: int = 1,
+        *,
+        fan_out: int | None = None,
+        node_budget: int | None = None,
+        time_budget_s: float | None = None,
+        min_edge_confidence: float = 0.0,
+        budget_report: dict[str, bool] | None = None,
     ) -> list[str]:
+        """Bounded breadth-first expansion.
+
+        Beyond ``depth``, traversal is capped by ``fan_out`` (max neighbours
+        expanded per node, chosen by descending edge confidence then id),
+        ``node_budget`` (max total discovered nodes), ``time_budget_s`` (wall
+        clock), and ``min_edge_confidence`` (edges below the threshold are not
+        followed). When a limit truncates the walk, ``budget_report`` records it.
+        """
         if paper_id not in self.graph or depth < 1:
             return []
 
         allowed = set(edge_types) if edge_types is not None else None
+        deadline = time.monotonic() + time_budget_s if time_budget_s is not None else None
         seen = {paper_id}
         found: set[str] = set()
         queue: deque[tuple[str, int]] = deque([(paper_id, 0)])
 
         while queue:
+            if deadline is not None and time.monotonic() >= deadline:
+                _mark(budget_report, "time_budget_exceeded")
+                break
             node, distance = queue.popleft()
             if distance == depth:
                 continue
-            for neighbor in self._adjacent_nodes(node, allowed):
+            for neighbor, _confidence in self._ranked_neighbors(
+                node, allowed, min_edge_confidence, fan_out
+            ):
                 if neighbor in seen:
                     continue
                 seen.add(neighbor)
                 found.add(neighbor)
+                if node_budget is not None and len(found) >= node_budget:
+                    _mark(budget_report, "node_budget_reached")
+                    return sorted(found)
                 queue.append((neighbor, distance + 1))
 
         return sorted(found)
@@ -181,6 +205,55 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
             if edge_types is None or key in edge_types:
                 neighbors.add(source)
         return neighbors
+
+    def _ranked_neighbors(
+        self,
+        node: str,
+        edge_types: set[str] | None,
+        min_edge_confidence: float,
+        fan_out: int | None,
+    ) -> list[tuple[str, float]]:
+        confidences: dict[str, float] = {}
+        for _, target, key, attrs in self.graph.out_edges(node, keys=True, data=True):
+            self._collect_confidence(confidences, target, key, attrs, edge_types)
+        for source, _, key, attrs in self.graph.in_edges(node, keys=True, data=True):
+            self._collect_confidence(confidences, source, key, attrs, edge_types)
+        ranked = [
+            (neighbor, confidence)
+            for neighbor, confidence in confidences.items()
+            if confidence >= min_edge_confidence
+        ]
+        ranked.sort(key=lambda pair: (-pair[1], pair[0]))
+        if fan_out is not None:
+            ranked = ranked[:fan_out]
+        return ranked
+
+    @staticmethod
+    def _collect_confidence(
+        confidences: dict[str, float],
+        neighbor: str,
+        key: str,
+        attrs: dict[str, object],
+        edge_types: set[str] | None,
+    ) -> None:
+        if edge_types is not None and key not in edge_types:
+            return
+        confidence = _edge_confidence(attrs)
+        if neighbor not in confidences or confidence > confidences[neighbor]:
+            confidences[neighbor] = confidence
+
+
+def _edge_confidence(attrs: dict[str, object]) -> float:
+    for key in ("confidence", "weight", "score"):
+        value = attrs.get(key)
+        if isinstance(value, int | float):
+            return float(value)
+    return 1.0
+
+
+def _mark(report: dict[str, bool] | None, reason: str) -> None:
+    if report is not None:
+        report[reason] = True
 
 
 def _merge_context_sentences(

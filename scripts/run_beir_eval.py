@@ -9,11 +9,11 @@ from sciquery.api.container import AppState
 from sciquery.config import Settings
 from sciquery.db import init_db
 from sciquery.embedding import EmbeddingRegistry
-from sciquery.evaluation import BeirBenchmark, render_report, save_run
+from sciquery.evaluation import BeirBenchmark, config_hash, export_html, render_report, save_run
 from sciquery.evaluation.beir_benchmark import beir_id_mapper, resolve_beir_dataset
 from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import load_corpus, upsert_paper
-from sciquery.models import Paper
+from sciquery.models import Paper, compute_corpus_manifest
 from sciquery.retrieval import RetrievalMode
 
 
@@ -118,24 +118,32 @@ def run_beir_eval(
     *,
     reuse: bool = False,
     workdir: Path | None = None,
+    seed: int = 42,
 ) -> Path:
     dataset_dir = resolve_beir_dataset(name)
     settings = build_isolated_settings(name, dataset_dir=dataset_dir, workdir=workdir, reuse=reuse)
     engine = init_db(settings)
     state = AppState(settings=settings, engine=engine)
-    ingest_beir_corpus(state, dataset_dir)
-    benchmark = BeirBenchmark(dataset_dir, id_mapper=beir_id_mapper(state.session_factory))
+    mapping = ingest_beir_corpus(state, dataset_dir)
+    dataset_hash, _ = compute_corpus_manifest(mapping.values())
+    benchmark = BeirBenchmark(
+        dataset_dir, id_mapper=beir_id_mapper(state.session_factory), ci_seed=seed
+    )
     result = benchmark.run(state.retriever, mode=mode, k=k)
     with state.session_factory() as session:
         save_run(
             session,
             result,
             embedding_model=getattr(state.embedder, "model_name", None),
+            dataset_hash=dataset_hash,
+            config_hash=config_hash({"name": name, "mode": str(mode), "k": k, "seed": seed}),
+            random_seed=seed,
         )
         session.commit()
     reports_dir.mkdir(parents=True, exist_ok=True)
     output_path = reports_dir / f"beir_{name}_{mode}.md"
     output_path.write_text(render_report({str(mode): result}), encoding="utf-8")
+    export_html({str(mode): result}, reports_dir / f"beir_{name}_{mode}.html")
     return output_path
 
 def main() -> None:

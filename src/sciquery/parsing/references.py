@@ -3,11 +3,29 @@ from __future__ import annotations
 import re
 import string
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 
 from sciquery.parsing.base import RawReference
 
+# arXiv's modern NNNN.NNNNN scheme began April 2007 (YYMM = 0704).
+_ARXIV_MIN_YY = 7
+
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
 YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
+
+# arXiv identifier forms. ``_ARXIV_CORE`` covers both the modern scheme
+# (``2103.00020``) and the legacy scheme with an archive/subject class
+# (``math.GT/0309136``, ``hep-th/9901001``). A trailing ``vN`` version is
+# captured separately so we can normalize to the base identifier.
+_ARXIV_CORE = r"(?:[a-z][a-z-]*(?:\.[A-Za-z]{2})?/\d{7}|\d{4}\.\d{4,5})"
+ARXIV_PREFIX_RE = re.compile(rf"arxiv[:\s]\s*(?P<id>{_ARXIV_CORE})(?P<ver>v\d+)?", re.IGNORECASE)
+ARXIV_URL_RE = re.compile(
+    rf"arxiv\.org/(?:abs|pdf)/(?P<id>{_ARXIV_CORE})(?P<ver>v\d+)?", re.IGNORECASE
+)
+ARXIV_OLD_RE = re.compile(
+    r"\b(?P<id>[a-z][a-z-]*(?:\.[A-Za-z]{2})?/\d{7})(?P<ver>v\d+)?", re.IGNORECASE
+)
+ARXIV_BARE_NEW_RE = re.compile(r"\b(?P<id>\d{4}\.\d{4,5})(?P<ver>v\d+)?\b")
 NUMERIC_REF_RE = re.compile(r"^\s*(?:\[(?P<bracket>\d+)\]|(?P<plain>\d{1,3})\.)\s*")
 AUTHOR_YEAR_RE = re.compile(
     r"\((?P<authors>[A-Z][A-Za-z'’-]+(?:\s+(?:et\s+al\.|and\s+[A-Z][A-Za-z'’-]+))?)"
@@ -27,6 +45,50 @@ class CitationMarker:
     surname: str | None = None
     year: int | None = None
     reference_index: int | None = None
+
+
+def extract_arxiv_id(text: str) -> str | None:
+    """Return the normalized base arXiv ID found in ``text`` (version stripped).
+
+    Prefix and URL forms are the most reliable and are tried first; the legacy
+    scheme is distinctive enough to match anywhere. A bare ``NNNN.NNNNN`` is the
+    last-resort fallback and is guarded (see :func:`_extract_bare_arxiv_id`) so
+    DOI fragments like ``10.1002/2014.56789`` are not mistaken for arXiv IDs.
+    """
+    if not text:
+        return None
+    for pattern in (ARXIV_PREFIX_RE, ARXIV_URL_RE, ARXIV_OLD_RE):
+        match = pattern.search(text)
+        if match:
+            return match.group("id")
+    return _extract_bare_arxiv_id(text)
+
+
+def _extract_bare_arxiv_id(text: str) -> str | None:
+    """Accept a bare ``NNNN.NNNNN`` only when it is not a DOI fragment.
+
+    A candidate is rejected if it is a substring of a DOI present in the same
+    text, or if its ``YYMM`` prefix is implausible (month 01-12, year 07-current).
+    """
+    doi = extract_doi(text)
+    current_yy = datetime.now(UTC).year % 100
+    for match in ARXIV_BARE_NEW_RE.finditer(text):
+        candidate = match.group("id")
+        if doi and candidate in doi:
+            continue
+        yymm = candidate.split(".", 1)[0]
+        year, month = int(yymm[:2]), int(yymm[2:])
+        if 1 <= month <= 12 and _ARXIV_MIN_YY <= year <= current_yy:
+            return candidate
+    return None
+
+
+def extract_doi(text: str) -> str | None:
+    """Return the first DOI in ``text`` (bare, ``doi:``, or ``doi.org`` URL)."""
+    match = DOI_RE.search(text)
+    if not match:
+        return None
+    return match.group(0).rstrip(".,);]")
 
 
 def extract_references(references_text: str) -> list[RawReference]:
@@ -126,8 +188,8 @@ def _parse_reference(raw_text: str) -> RawReference:
     )
     body = NUMERIC_REF_RE.sub("", raw, count=1).strip()
 
-    doi_match = DOI_RE.search(body)
-    doi = doi_match.group(0).rstrip(".,);") if doi_match else None
+    doi = extract_doi(body)
+    arxiv_id = extract_arxiv_id(raw)
     year_match = YEAR_RE.search(body)
     year = int(year_match.group(0)) if year_match else None
 
@@ -147,6 +209,7 @@ def _parse_reference(raw_text: str) -> RawReference:
         venue=venue,
         year=year,
         doi=doi,
+        arxiv_id=arxiv_id,
         marker=marker,
     )
     return ref.model_copy(update={"extraction_confidence": _confidence(ref)})

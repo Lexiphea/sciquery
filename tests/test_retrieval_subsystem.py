@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import re
+import time
 from dataclasses import dataclass
 
 import numpy as np
 import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
 
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.errors import ComponentUnavailable
@@ -12,6 +16,7 @@ from sciquery.graph import NetworkXKnowledgeGraph
 from sciquery.index.bm25 import Bm25Index
 from sciquery.index.manager import IndexManager
 from sciquery.index.tfidf import TfidfKeywordIndex
+from sciquery.models import Base, SearchRun
 from sciquery.retrieval import (
     CrossEncoderReranker,
     RetrievalMode,
@@ -20,6 +25,20 @@ from sciquery.retrieval import (
     diversify,
     fuse,
     normalize_scores,
+)
+from sciquery.retrieval.base import (
+    DEEP_POLICY,
+    FAST_POLICY,
+    ModePolicy,
+    OperatingMode,
+    RetrievalReport,
+    policy_for,
+)
+from sciquery.retrieval.fusion import (
+    aggregate_paper_score,
+    best_source_ranks,
+    rank_channels,
+    reciprocal_rank_fusion,
 )
 
 TERMS = ("modern", "neural", "retrieval", "citation", "graph", "bayesian", "statistics")
@@ -390,7 +409,7 @@ def test_graph_expanded_includes_bridge_paper(world: RetrievalWorld) -> None:
     assert bridge.explanation == "bridge paper"
 
 
-def test_hybrid_fusion_weights_and_missing_bm25_renormalization(world: RetrievalWorld) -> None:
+def test_hybrid_uses_rrf_fusion_and_handles_missing_bm25(world: RetrievalWorld) -> None:
     results = world.retriever.retrieve(
         "modern neural retrieval",
         RetrievalMode.hybrid,
@@ -410,7 +429,12 @@ def test_hybrid_fusion_weights_and_missing_bm25_renormalization(world: Retrieval
     ).retrieve("modern neural retrieval", RetrievalMode.hybrid, top_k=4)
 
     assert all("bm25" not in item.score_breakdown for item in no_bm25)
-    assert no_bm25[0].score == pytest.approx(1.0)
+    # Only the semantic channel contributes; the top item is rank 1 there, so its
+    # RRF score is weight_semantic / (k + 1) = 0.5 / 61.
+    assert no_bm25[0].score == pytest.approx(0.5 / 61)
+
+
+def test_legacy_weighted_sum_fuse_still_available() -> None:
     assert fuse(
         {"semantic": 1.0, "graph": 0.0},
         {"semantic": 0.5, "bm25": 0.2, "graph": 0.3},
@@ -419,6 +443,59 @@ def test_hybrid_fusion_weights_and_missing_bm25_renormalization(world: Retrieval
         {"semantic": 1.0, "graph": 0.0},
         {"semantic": 0.5, "graph": 0.5},
     ) == pytest.approx(0.5)
+
+
+def test_reciprocal_rank_fusion_known_order_and_weights() -> None:
+    rankings = {
+        "semantic": ["a", "b", "c"],
+        "bm25": ["b", "a", "d"],
+    }
+    fused = reciprocal_rank_fusion(rankings, {"semantic": 1.0, "bm25": 1.0}, k=60)
+
+    # a: 1/61 + 1/62, b: 1/62 + 1/61 -> tie; c: 1/63; d: 1/63.
+    assert fused["a"] == pytest.approx(1 / 61 + 1 / 62)
+    assert fused["b"] == pytest.approx(1 / 62 + 1 / 61)
+    assert fused["c"] == pytest.approx(1 / 63)
+    assert "d" in fused and fused["d"] == pytest.approx(1 / 63)
+
+    weighted = reciprocal_rank_fusion(rankings, {"semantic": 2.0, "bm25": 0.0}, k=60)
+    assert weighted["a"] == pytest.approx(2 / 61)
+    assert "d" not in weighted  # bm25-only candidate contributes nothing at weight 0
+
+
+def test_rank_channels_tie_break_is_deterministic() -> None:
+    breakdowns = {
+        ("p2", None): {"semantic": 0.5},
+        ("p1", None): {"semantic": 0.5},
+        ("p3", None): {"semantic": 0.9},
+    }
+    rankings = rank_channels(breakdowns)
+    # Equal scores break on the (paper_id, chunk_id) key ascending.
+    assert rankings["semantic"] == [("p3", None), ("p1", None), ("p2", None)]
+
+    best = best_source_ranks(rankings)
+    assert best[("p3", None)] == 1
+    assert best[("p1", None)] == 2
+
+
+def test_aggregate_paper_score_caps_long_paper_influence() -> None:
+    # A paper with one strong chunk beats a paper with many mediocre chunks.
+    strong = aggregate_paper_score([0.9])
+    many_weak = aggregate_paper_score([0.4, 0.4, 0.4, 0.4, 0.4, 0.4])
+    assert strong > many_weak
+    # Only the top-N feed the mean, so extra weak chunks do not inflate the score.
+    assert aggregate_paper_score([0.8, 0.2, 0.2]) == aggregate_paper_score([0.8, 0.2, 0.2, 0.1])
+    assert aggregate_paper_score([]) == 0.0
+
+
+def test_aggregate_paper_score_stays_within_unit_range() -> None:
+    # Feeds GraphRankingSignals.semantic_scores, which clamps to 1.0; an
+    # unbounded max+mean would saturate strong papers.
+    assert aggregate_paper_score([1.0]) == pytest.approx(1.0)
+    assert aggregate_paper_score([1.0, 1.0, 1.0]) == pytest.approx(1.0)
+    assert aggregate_paper_score([0.9]) == pytest.approx(0.9)
+    for scores in ([0.5], [0.7, 0.3], [1.0, 0.6, 0.6, 0.6]):
+        assert 0.0 <= aggregate_paper_score(scores) <= 1.0
 
 
 def test_ablation_modes_differ_from_hybrid_as_specified(world: RetrievalWorld) -> None:
@@ -451,6 +528,39 @@ def test_ablation_modes_differ_from_hybrid_as_specified(world: RetrievalWorld) -
     assert all("graph" not in item.score_breakdown for item in no_graph)
     assert all("cross_encoder" not in item.score_breakdown for item in no_reranker)
     assert any("graph" in item.score_breakdown for item in no_reranker)
+
+
+def test_rerank_cap_keeps_full_top_k_and_flags_degradation(world: RetrievalWorld) -> None:
+    reranked = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        bm25=world.retriever.bm25,
+        graph=world.graph,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        reranker=CrossEncoderReranker("fake", scorer=_token_overlap_scores),
+        overfetch_factor=1,
+        max_per_paper=2,
+        current_year=2026,
+    )
+    # rerank_cap=1 but top_k=4: overflow past the cap must survive, not be dropped.
+    capped = ModePolicy(
+        name="capped",
+        candidate_k=None,
+        rerank_cap=1,
+        graph_depth=1,
+        graph_fan_out=None,
+        graph_node_budget=None,
+        graph_time_budget_s=None,
+    )
+
+    items, report = reranked.retrieve_with_diagnostics(
+        "modern neural retrieval", RetrievalMode.hybrid, top_k=4, policy=capped
+    )
+
+    assert len(items) > 1  # would collapse to 1 if overflow were dropped
+    assert report.candidate_counts["reranked"] == 1
+    assert "rerank_cap_exceeded" in report.degradations
 
 
 def test_filters_drop_out_of_range_years(world: RetrievalWorld) -> None:
@@ -509,6 +619,310 @@ def test_merge_items_does_not_mutate_inputs(world: RetrievalWorld) -> None:
     world.retriever._merge_items([item], {"semantic": 1.0})  # noqa: SLF001
 
     assert item.score_breakdown == {"semantic": 0.0}
+
+
+def _chain_retriever() -> Retriever:
+    papers: dict[str, dict[str, object]] = {
+        "a": {"title": "Modern Neural Retrieval", "year": 2024, "abstract": "seed paper"},
+        "b": {"title": "Intermediate Citation", "year": 2023, "abstract": "middle paper"},
+        "c": {"title": "Second Hop Citation", "year": 2022, "abstract": "target paper"},
+    }
+    chunks = {
+        "ca": {"paper_id": "a", "section_name": "abstract", "text": "modern neural retrieval"}
+    }
+    embedder = KeywordEmbedder()
+    manager = IndexManager(dim=len(TERMS), initial_capacity=3, ef_search=20)
+    manager.add_chunks(["ca"], embedder.embed_texts(["modern neural retrieval"]))
+    manager.add_papers(
+        list(papers),
+        embedder.embed_texts([f"{p['title']} {p['abstract']}" for p in papers.values()]),
+    )
+    graph = NetworkXKnowledgeGraph()
+    for paper_id, metadata in papers.items():
+        graph.add_paper_node(paper_id, citation_count=0, **metadata)
+    graph.add_citation_edge("a", "b")
+    graph.add_citation_edge("b", "c")
+    return Retriever(
+        embedder=embedder,
+        index_manager=manager,
+        graph=graph,
+        metadata_lookup=papers.get,
+        chunk_lookup=chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+
+def test_operating_mode_depth_budget_controls_graph_reach() -> None:
+    retriever = _chain_retriever()
+    fast = retriever.retrieve(
+        "modern neural retrieval", RetrievalMode.graph_expanded, top_k=3, policy=FAST_POLICY
+    )
+    deep = retriever.retrieve(
+        "modern neural retrieval", RetrievalMode.graph_expanded, top_k=3, policy=DEEP_POLICY
+    )
+
+    assert "c" not in {item.paper_id for item in fast}
+    assert "c" in {item.paper_id for item in deep}
+
+
+def test_policy_lookup_maps_operating_modes() -> None:
+    assert policy_for(OperatingMode.balanced).name == "balanced"
+    assert policy_for("fast") is FAST_POLICY
+    assert FAST_POLICY.graph_depth == 1
+    assert DEEP_POLICY.graph_depth == 2
+    assert FAST_POLICY.rerank_cap < DEEP_POLICY.rerank_cap
+    assert FAST_POLICY.candidate_k < DEEP_POLICY.candidate_k
+
+
+def test_neighbors_fan_out_and_node_budget_are_enforced() -> None:
+    graph = NetworkXKnowledgeGraph()
+    for node in ["center", "n1", "n2", "n3", "n4"]:
+        graph.add_paper_node(node)
+    for node in ["n1", "n2", "n3", "n4"]:
+        graph.add_citation_edge("center", node, confidence=1.0)
+
+    assert len(graph.neighbors("center", depth=1, fan_out=2)) == 2
+
+    report: dict[str, bool] = {}
+    bounded = graph.neighbors("center", depth=1, node_budget=1, budget_report=report)
+    assert len(bounded) == 1
+    assert report.get("node_budget_reached")
+
+
+def test_neighbors_min_edge_confidence_filters_low_confidence_edges() -> None:
+    graph = NetworkXKnowledgeGraph()
+    for node in ["a", "strong", "weak"]:
+        graph.add_paper_node(node)
+    graph.add_citation_edge("a", "strong", confidence=0.9)
+    graph.add_citation_edge("a", "weak", confidence=0.1)
+
+    assert graph.neighbors("a", depth=1, min_edge_confidence=0.5) == ["strong"]
+
+
+def test_neighbors_time_budget_short_circuits() -> None:
+    graph = NetworkXKnowledgeGraph()
+    graph.add_paper_node("a")
+    graph.add_paper_node("b")
+    graph.add_citation_edge("a", "b")
+
+    report: dict[str, bool] = {}
+    result = graph.neighbors("a", depth=1, time_budget_s=0.0, budget_report=report)
+    assert result == []
+    assert report.get("time_budget_exceeded")
+
+
+class _RecordingGraph:
+    """Fake graph capturing the budgets each neighbors() call receives."""
+
+    def __init__(self, *, delay: float = 0.0, fan: int = 2) -> None:
+        self.calls: list[dict[str, object]] = []
+        self.delay = delay
+        self.fan = fan
+
+    def neighbors(
+        self,
+        paper_id: str,
+        edge_types: object = None,
+        depth: int = 1,
+        *,
+        fan_out: object = None,
+        node_budget: int | None = None,
+        time_budget_s: float | None = None,
+        min_edge_confidence: float = 0.0,
+        budget_report: dict[str, bool] | None = None,
+    ) -> list[str]:
+        self.calls.append({"node_budget": node_budget, "time_budget_s": time_budget_s})
+        if self.delay:
+            time.sleep(self.delay)
+        return [f"{paper_id}_n{i}" for i in range(self.fan)]
+
+
+def _graph_budget_retriever(graph: _RecordingGraph) -> Retriever:
+    embedder = KeywordEmbedder()
+    manager = IndexManager(dim=len(TERMS), initial_capacity=1, ef_search=20)
+    return Retriever(
+        embedder=embedder,
+        index_manager=manager,
+        graph=graph,  # type: ignore[arg-type]
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+
+def test_citation_candidates_share_node_budget_across_seeds() -> None:
+    graph = _RecordingGraph(fan=2)
+    retriever = _graph_budget_retriever(graph)
+    policy = ModePolicy(
+        name="shared-nodes",
+        candidate_k=None,
+        rerank_cap=None,
+        graph_depth=1,
+        graph_fan_out=None,
+        graph_node_budget=3,
+        graph_time_budget_s=None,
+    )
+    report = RetrievalReport()
+
+    retriever._citation_candidates(  # noqa: SLF001
+        ["s1", "s2", "s3"], policy, report, max_hops=1
+    )
+
+    # One shared budget of 3: first call sees 3, consumes 2, second sees 1, then
+    # the loop stops (budget exhausted) rather than giving every seed a fresh 3.
+    assert [call["node_budget"] for call in graph.calls] == [3, 1]
+    assert "graph_node_budget_reached" in report.degradations
+
+
+def test_citation_candidates_stop_at_query_deadline() -> None:
+    graph = _RecordingGraph(delay=0.05)
+    retriever = _graph_budget_retriever(graph)
+    policy = ModePolicy(
+        name="shared-time",
+        candidate_k=None,
+        rerank_cap=None,
+        graph_depth=1,
+        graph_fan_out=None,
+        graph_node_budget=None,
+        graph_time_budget_s=0.07,
+    )
+    report = RetrievalReport()
+
+    retriever._citation_candidates(  # noqa: SLF001
+        ["s1", "s2", "s3", "s4"], policy, report, max_hops=1
+    )
+
+    # A single 0.07s deadline is shared: the loop stops well before all 4 seeds,
+    # and each call receives the (shrinking) remaining time, not a fresh budget.
+    assert 1 <= len(graph.calls) < 4
+    budgets = [call["time_budget_s"] for call in graph.calls]
+    assert all(b is not None and b <= 0.07 for b in budgets)
+    assert budgets == sorted(budgets, reverse=True)
+    assert "graph_time_budget_exceeded" in report.degradations
+
+
+def test_graph_only_candidates_require_minimum_textual_relevance(world: RetrievalWorld) -> None:
+    # p2 ("citation graph expansion") is graph-only and irrelevant to the query;
+    # p5 has independent semantic evidence and must bypass the gate.
+    gated = ModePolicy(
+        name="gated",
+        candidate_k=None,
+        rerank_cap=None,
+        graph_depth=1,
+        graph_fan_out=None,
+        graph_node_budget=None,
+        graph_time_budget_s=None,
+        min_textual_relevance=0.1,
+    )
+    semantic_scores = {"p5": 0.5}
+
+    kept = world.retriever._gate_graph_only(  # noqa: SLF001
+        "modern neural retrieval", ["p2", "p5"], semantic_scores, gated
+    )
+    assert kept == ["p5"]
+
+    ungated = policy_for("fast")  # min_textual_relevance defaults to 0.0
+    assert world.retriever._gate_graph_only(  # noqa: SLF001
+        "modern neural retrieval", ["p2", "p5"], semantic_scores, ungated
+    ) == ["p2", "p5"]
+
+
+def test_retrieve_with_diagnostics_reports_timings_and_degradations(world: RetrievalWorld) -> None:
+    items, report = world.retriever.retrieve_with_diagnostics(
+        "modern neural retrieval",
+        RetrievalMode.hybrid,
+        top_k=4,
+        policy=policy_for("balanced"),
+    )
+
+    assert items
+    assert "semantic" in report.stage_timings_ms
+    assert "fusion" in report.stage_timings_ms
+    assert report.candidate_counts["semantic"] > 0
+    # The world fixture has no reranker configured.
+    assert "reranker_unavailable" in report.degradations
+
+
+def test_search_run_table_persists_timings_and_diagnostics() -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)  # fresh DB gets the search_runs table
+    factory = sessionmaker(bind=engine)
+
+    run = SearchRun(
+        query_hash="deadbeef",
+        operating_mode="balanced",
+        retrieval_mode="hybrid",
+        top_k=5,
+        result_count=3,
+        stage_timings_ms={"semantic": 1.5, "fusion": 0.3},
+        diagnostics={"degradations": ["reranker_unavailable"]},
+        embedding_model="keyword-test-embedder",
+        index_revision="rev-1",
+    )
+    with factory() as session:
+        session.add(run)
+        session.commit()
+        run_id = run.search_run_id
+
+    with factory() as session:
+        fetched = session.scalars(select(SearchRun)).one()
+        assert fetched.search_run_id == run_id
+        assert fetched.stage_timings_ms["semantic"] == 1.5
+        assert fetched.diagnostics["degradations"] == ["reranker_unavailable"]
+        assert fetched.embedding_model == "keyword-test-embedder"
+
+
+def test_persist_search_run_helper_hashes_query() -> None:
+    from sciquery.api.routes.search import _persist_search_run
+    from sciquery.retrieval.base import RetrievalReport
+    from sciquery.schemas import SearchRevisions
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+
+    class _FakeState:
+        session_factory = sessionmaker(bind=engine)
+
+    report = RetrievalReport(
+        stage_timings_ms={"semantic": 2.0},
+        candidate_counts={"semantic": 4},
+        degradations=["reranker_unavailable"],
+    )
+    run_id = _persist_search_run(
+        _FakeState(),
+        query="modern neural retrieval",
+        operating_mode="balanced",
+        retrieval_mode="hybrid",
+        top_k=5,
+        report=report,
+        result_count=2,
+        revisions=SearchRevisions(embedding_model="m", index_revision="rev1"),
+    )
+
+    assert run_id
+    expected_hash = hashlib.sha256(b"modern neural retrieval").hexdigest()
+    with sessionmaker(bind=engine)() as session:
+        row = session.scalars(select(SearchRun)).one()
+        assert row.query_hash == expected_hash
+        assert row.stage_timings_ms["semantic"] == 2.0
+        assert row.diagnostics["candidate_counts"] == {"semantic": 4}
+        assert row.index_revision == "rev1"
+
+
+def test_search_request_validates_query_length_and_defaults_mode() -> None:
+    from pydantic import ValidationError
+
+    from sciquery.api.routes.search import QUERY_MAX_LENGTH, SearchApiRequest
+
+    with pytest.raises(ValidationError):
+        SearchApiRequest(query="ab")
+    with pytest.raises(ValidationError):
+        SearchApiRequest(query="   ")  # whitespace-only fails the stripped-length check
+    with pytest.raises(ValidationError):
+        SearchApiRequest(query="x" * (QUERY_MAX_LENGTH + 1))
+
+    ok = SearchApiRequest(query="neural retrieval")
+    assert ok.mode == OperatingMode.balanced
 
 
 def _token_overlap_scores(_query: str, texts: list[str]) -> list[float]:

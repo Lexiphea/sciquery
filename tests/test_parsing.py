@@ -11,7 +11,13 @@ from sciquery.parsing.base import RawReference, Section
 from sciquery.parsing.contexts import classify_intent, extract_citation_contexts
 from sciquery.parsing.pipeline import parse_and_extract
 from sciquery.parsing.pymupdf_parser import PyMuPdfParser
-from sciquery.parsing.references import detect_markers, extract_references, link_markers
+from sciquery.parsing.references import (
+    detect_markers,
+    extract_arxiv_id,
+    extract_doi,
+    extract_references,
+    link_markers,
+)
 from sciquery.parsing.resolve import ReferenceResolver
 
 
@@ -109,6 +115,60 @@ def test_reference_splitting_numbered_and_author_year_styles() -> None:
     assert numbered[0].extraction_confidence > 0.8
     assert len(author_year) == 2
     assert author_year[1].authors[0].startswith("Smith")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Learning transferable models. arXiv:2103.00020", "2103.00020"),
+        ("Preprint arXiv:2103.00020v2, 2021.", "2103.00020"),
+        ("arXiv: 2103.00020", "2103.00020"),
+        ("See https://arxiv.org/abs/1706.03762 for details.", "1706.03762"),
+        ("http://arxiv.org/pdf/1706.03762v5.pdf", "1706.03762"),
+        ("Knot Floer homology, math.GT/0309136.", "math.GT/0309136"),
+        ("Parsing, cs.CL/9901001v1.", "cs.CL/9901001"),
+        ("A theory paper hep-th/9901001.", "hep-th/9901001"),
+        ("arxiv.org/abs/math.GT/0309136", "math.GT/0309136"),
+        # Bare NNNN.NNNNN with plausible YYMM and arXiv context is still extracted.
+        ("arXiv preprint 2103.00020, 2021.", "2103.00020"),
+        ("Learning, 2103.00020.", "2103.00020"),
+        # DOI fragments must not be mistaken for bare arXiv IDs.
+        ("Journal. 10.1002/2014.56789.", None),
+        ("Cited in 10.1234/2103.00020 today.", None),
+        # Implausible YYMM (month 14, pre-2007 year) is rejected.
+        ("Ref 2014.56789 here.", None),
+        ("No identifier here, just prose.", None),
+    ],
+)
+def test_extract_arxiv_id_forms(text: str, expected: str | None) -> None:
+    assert extract_arxiv_id(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Journal of Tests. 10.1234/deep.query", "10.1234/deep.query"),
+        ("Available at https://doi.org/10.5555/neural-2020.", "10.5555/neural-2020"),
+        ("doi:10.1000/xyz123", "10.1000/xyz123"),
+        ("[cited in 10.1234/foo].", "10.1234/foo"),
+        ("No doi in this line", None),
+    ],
+)
+def test_extract_doi_forms(text: str, expected: str | None) -> None:
+    assert extract_doi(text) == expected
+
+
+def test_extract_references_populates_identifiers() -> None:
+    refs = extract_references(
+        """
+        [1] Vaswani, A., et al. 2017. Attention Is All You Need. arXiv:1706.03762.
+        [2] Perelman, G. 2003. Ricci flow. math.GT/0309136.
+        [3] Lewis, A., and Clark, B. 2020. Deep Query. Journal. 10.1234/deep.query
+        """
+    )
+
+    assert [ref.arxiv_id for ref in refs] == ["1706.03762", "math.GT/0309136", None]
+    assert refs[2].doi == "10.1234/deep.query"
 
 
 def test_marker_detection_ranges_and_linking() -> None:

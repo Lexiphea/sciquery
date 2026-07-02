@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import itertools
 import math
+import random
 import statistics
 from collections.abc import Mapping, Sequence
 
@@ -59,6 +61,42 @@ def mrr(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int]) -> float:
     return 0.0
 
 
+def average_precision_at_k(
+    ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int
+) -> float:
+    """AP@K: mean of precision@rank over relevant hits within the first K.
+
+    Normalized by ``min(number of relevant, k)`` so a perfect ranking scores 1.0.
+    Returns 0.0 when there are no judged relevant documents.
+    """
+    if k <= 0:
+        return 0.0
+    relevant = _relevant_docs(qrels)
+    if not relevant:
+        return 0.0
+    hits = 0
+    running = 0.0
+    for rank, doc_id in enumerate(_dedupe_ranked(ranked_doc_ids)[:k], 1):
+        if doc_id in relevant:
+            hits += 1
+            running += hits / rank
+    denominator = min(len(relevant), k)
+    return running / denominator if denominator else 0.0
+
+
+def mean_average_precision(
+    rankings: Sequence[Sequence[str]], qrels_list: Sequence[Mapping[str, int]], k: int
+) -> float:
+    """MAP@K: AP@K averaged over queries (macro average)."""
+    if not rankings:
+        return 0.0
+    scores = [
+        average_precision_at_k(ranked, qrels, k)
+        for ranked, qrels in zip(rankings, qrels_list, strict=True)
+    ]
+    return statistics.fmean(scores) if scores else 0.0
+
+
 def retrieval_metrics_at_k(
     ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int
 ) -> dict[str, float]:
@@ -67,6 +105,7 @@ def retrieval_metrics_at_k(
         "recall_at_k": recall_at_k(ranked_doc_ids, qrels, k),
         "ndcg_at_k": ndcg_at_k(ranked_doc_ids, qrels, k),
         "mrr": mrr(ranked_doc_ids, qrels),
+        "ap_at_k": average_precision_at_k(ranked_doc_ids, qrels, k),
     }
 
 
@@ -159,3 +198,54 @@ def paired_t_test(a: Sequence[float], b: Sequence[float]) -> tuple[float, float]
     x = df / (df + t_stat * t_stat)
     p_value = _regularized_incomplete_beta(df / 2.0, 0.5, x)
     return t_stat, max(0.0, min(1.0, p_value))
+
+
+_PERMUTATION_EXACT_MAX = 18
+
+
+def paired_permutation_test(
+    a: Sequence[float],
+    b: Sequence[float],
+    *,
+    num_rounds: int = 10000,
+    seed: int = 13,
+) -> tuple[float, float]:
+    """Two-sided paired sign-flip permutation test on the mean difference.
+
+    Exact enumeration of all ``2**n`` sign assignments for ``n <= 18``; otherwise
+    a seeded Monte Carlo approximation over ``num_rounds`` rounds. The statistic is
+    ``mean(a - b)`` and the p-value is the fraction of permuted statistics whose
+    magnitude is at least the observed magnitude. Identical samples yield ``1.0``.
+    """
+    if len(a) != len(b):
+        msg = "paired samples must have the same length"
+        raise ValueError(msg)
+    if not a:
+        msg = "paired samples must not be empty"
+        raise ValueError(msg)
+
+    diffs = [float(left) - float(right) for left, right in zip(a, b, strict=True)]
+    n = len(diffs)
+    observed = statistics.fmean(diffs)
+    abs_observed = abs(observed)
+    if abs_observed == 0.0:
+        return 0.0, 1.0
+
+    tolerance = 1e-12
+    if n <= _PERMUTATION_EXACT_MAX:
+        total = 0
+        count = 0
+        for signs in itertools.product((1.0, -1.0), repeat=n):
+            stat = sum(sign * diff for sign, diff in zip(signs, diffs, strict=True)) / n
+            total += 1
+            if abs(stat) >= abs_observed - tolerance:
+                count += 1
+        return observed, count / total
+
+    rng = random.Random(seed)
+    count = 0
+    for _ in range(num_rounds):
+        stat = sum(diff if rng.random() < 0.5 else -diff for diff in diffs) / n
+        if abs(stat) >= abs_observed - tolerance:
+            count += 1
+    return observed, (count + 1) / (num_rounds + 1)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -14,14 +15,30 @@ from sciquery.graph.queries import find_bridges
 from sciquery.graph.ranking import GraphRankingSignals
 from sciquery.index.base import BaseKeywordIndex
 from sciquery.index.manager import IndexManager
-from sciquery.retrieval.base import BaseRetriever, RetrievalMode, RetrievedItem
-from sciquery.retrieval.fusion import diversify, fuse, normalize_scores
+from sciquery.retrieval.base import (
+    BaseRetriever,
+    ModePolicy,
+    RetrievalMode,
+    RetrievalReport,
+    RetrievedItem,
+    default_policy,
+)
+from sciquery.retrieval.fusion import (
+    aggregate_paper_score,
+    best_source_ranks,
+    diversify,
+    rank_channels,
+    reciprocal_rank_fusion,
+)
 
 MetadataLookup = Callable[[str], dict[str, Any] | None]
 ChunkLookup = Callable[[str], dict[str, Any] | None]
 CitationContextLookup = Callable[[str], dict[str, Any] | None]
 
+# RRF channel weights (ADR-008): raw scores are uncalibrated, so weights bias
+# reciprocal ranks rather than raw scores. Default to 1.0-equivalent bias.
 DEFAULT_FUSION_WEIGHTS = {"semantic": 0.5, "bm25": 0.2, "graph": 0.3}
+_FUSION_CHANNELS = ("semantic", "bm25", "graph")
 
 
 class Retriever(BaseRetriever):
@@ -65,47 +82,68 @@ class Retriever(BaseRetriever):
         top_k: int = 10,
         filters: dict | None = None,
         max_hops: int = 2,
+        policy: ModePolicy | None = None,
     ) -> list[RetrievedItem]:
+        items, _report = self.retrieve_with_diagnostics(
+            query, mode, top_k=top_k, filters=filters, max_hops=max_hops, policy=policy
+        )
+        return items
+
+    def retrieve_with_diagnostics(
+        self,
+        query: str,
+        mode: RetrievalMode,
+        top_k: int = 10,
+        filters: dict | None = None,
+        max_hops: int = 2,
+        policy: ModePolicy | None = None,
+    ) -> tuple[list[RetrievedItem], RetrievalReport]:
+        report = RetrievalReport()
         if top_k <= 0:
-            return []
+            return [], report
 
         mode = RetrievalMode(mode)
-        fetch_k = max(top_k * self.overfetch_factor, top_k)
+        resolved = policy or default_policy(max_hops)
+        fetch_k = self._fetch_k(top_k, resolved)
+        hops = resolved.graph_depth
 
         if mode == RetrievalMode.semantic_only:
-            items = self._semantic_items(query, fetch_k)
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.baseline_bm25:
-            items = self._bm25_items(query, fetch_k)
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.baseline_tfidf:
-            items = self._tfidf_items(query, fetch_k)
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.baseline_dense_general:
-            items = self._general_dense_items(query, fetch_k)
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.citation_only:
-            items = self._citation_only_items(query, fetch_k, max_hops=max_hops)
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.graph_expanded:
-            items = self._graph_expanded_items(query, fetch_k, max_hops=max_hops)
-            items = self._rerank_if_enabled(query, items, fetch_k)
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.ablation_no_graph:
+            with report.stage("semantic"):
+                items = self._semantic_items(query, fetch_k)
+        elif mode == RetrievalMode.baseline_bm25:
+            with report.stage("sparse"):
+                items = self._bm25_items(query, fetch_k)
+        elif mode == RetrievalMode.baseline_tfidf:
+            with report.stage("sparse"):
+                items = self._tfidf_items(query, fetch_k)
+        elif mode == RetrievalMode.baseline_dense_general:
+            with report.stage("semantic"):
+                items = self._general_dense_items(query, fetch_k)
+        elif mode == RetrievalMode.citation_only:
+            items = self._citation_only_items(query, fetch_k, resolved, report, max_hops=hops)
+        elif mode == RetrievalMode.graph_expanded:
+            items = self._graph_expanded_items(query, fetch_k, resolved, report, max_hops=hops)
+            items = self._rerank_if_enabled(query, items, resolved, report)
+        elif mode == RetrievalMode.ablation_no_graph:
             items = self._hybrid_items(
-                query, fetch_k, include_graph=False, rerank=True, max_hops=max_hops
+                query, fetch_k, resolved, report, include_graph=False, rerank=True, max_hops=hops
             )
-            return self._finish(items, top_k, filters)
-        if mode == RetrievalMode.ablation_no_reranker:
+        elif mode == RetrievalMode.ablation_no_reranker:
             items = self._hybrid_items(
-                query, fetch_k, include_graph=True, rerank=False, max_hops=max_hops
+                query, fetch_k, resolved, report, include_graph=True, rerank=False, max_hops=hops
             )
-            return self._finish(items, top_k, filters)
+        else:
+            items = self._hybrid_items(
+                query, fetch_k, resolved, report, include_graph=True, rerank=True, max_hops=hops
+            )
 
-        items = self._hybrid_items(
-            query, fetch_k, include_graph=True, rerank=True, max_hops=max_hops
-        )
-        return self._finish(items, top_k, filters)
+        report.candidate_counts["fused"] = len(items)
+        return self._finish(items, top_k, filters), report
+
+    def _fetch_k(self, top_k: int, policy: ModePolicy) -> int:
+        if policy.candidate_k is not None:
+            return max(policy.candidate_k, top_k)
+        return max(top_k * self.overfetch_factor, top_k)
 
     def _semantic_items(self, query: str, k: int) -> list[RetrievedItem]:
         vector = self.embedder.embed_query(query)
@@ -158,13 +196,25 @@ class Retriever(BaseRetriever):
             for paper_id, score in self.index_manager.search_general_papers(vector, k)
         ]
 
-    def _citation_only_items(self, query: str, k: int, *, max_hops: int) -> list[RetrievedItem]:
+    def _citation_only_items(
+        self,
+        query: str,
+        k: int,
+        policy: ModePolicy,
+        report: RetrievalReport,
+        *,
+        max_hops: int,
+    ) -> list[RetrievedItem]:
         if self.graph is None:
+            report.degrade("graph_unavailable")
             return []
-        seeds = self._semantic_items(query, k)
+        with report.stage("semantic"):
+            seeds = self._semantic_items(query, k)
         seed_ids = self._seed_paper_ids(seeds)
-        candidates = self._citation_candidates(seed_ids, max_hops=max_hops)
-        graph_scores = self._graph_scores(query, candidates, seed_ids, {})
+        with report.stage("graph"):
+            candidates = self._citation_candidates(seed_ids, policy, report, max_hops=max_hops)
+            graph_scores = self._graph_scores(query, candidates, seed_ids, {})
+        report.candidate_counts["graph"] = len(candidates)
         return [
             self._paper_item(
                 paper_id,
@@ -179,16 +229,28 @@ class Retriever(BaseRetriever):
             )
         ]
 
-    def _graph_expanded_items(self, query: str, k: int, *, max_hops: int) -> list[RetrievedItem]:
-        seeds = self._semantic_items(query, k)
+    def _graph_expanded_items(
+        self,
+        query: str,
+        k: int,
+        policy: ModePolicy,
+        report: RetrievalReport,
+        *,
+        max_hops: int,
+    ) -> list[RetrievedItem]:
+        with report.stage("semantic"):
+            seeds = self._semantic_items(query, k)
         if self.graph is None:
+            report.degrade("graph_unavailable")
             return seeds
 
         seed_ids = self._seed_paper_ids(seeds)
         semantic_scores = self._paper_semantic_scores(seeds)
-        expanded = self._graph_expansion(seed_ids, max_hops=max_hops)
-        candidates = list(dict.fromkeys([*seed_ids, *expanded]))
-        graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
+        with report.stage("graph"):
+            expanded = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
+            candidates = list(dict.fromkeys([*seed_ids, *expanded]))
+            graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
+        report.candidate_counts["graph"] = len(expanded)
         graph_items = [
             self._paper_item(
                 paper_id,
@@ -202,26 +264,39 @@ class Retriever(BaseRetriever):
             for paper_id in candidates
             if paper_id not in semantic_scores
         ]
-        merged = self._merge_items([*seeds, *graph_items], self.fusion_weights)
-        return sorted(merged, key=lambda item: item.score, reverse=True)
+        with report.stage("fusion"):
+            merged = self._merge_items([*seeds, *graph_items], self.fusion_weights)
+        return merged
 
     def _hybrid_items(
         self,
         query: str,
         k: int,
+        policy: ModePolicy,
+        report: RetrievalReport,
         *,
         include_graph: bool,
         rerank: bool,
         max_hops: int,
     ) -> list[RetrievedItem]:
-        semantic = self._semantic_items(query, k)
-        bm25 = self._bm25_items(query, k)
+        with report.stage("semantic"):
+            semantic = self._semantic_items(query, k)
+        report.candidate_counts["semantic"] = len(semantic)
+        with report.stage("sparse"):
+            bm25 = self._bm25_items(query, k)
+        report.candidate_counts["sparse"] = len(bm25)
+        if include_graph and self.bm25 is None:
+            report.degrade("sparse_unavailable")
+
         graph_items: list[RetrievedItem] = []
         if include_graph and self.graph is not None:
             seed_ids = self._seed_paper_ids(semantic)
             semantic_scores = self._paper_semantic_scores(semantic)
-            candidates = self._graph_expansion(seed_ids, max_hops=max_hops)
-            graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
+            with report.stage("graph"):
+                candidates = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
+                candidates = self._gate_graph_only(query, candidates, semantic_scores, policy)
+                graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
+            report.candidate_counts["graph"] = len(candidates)
             graph_items = [
                 self._paper_item(
                     paper_id,
@@ -231,22 +306,78 @@ class Retriever(BaseRetriever):
                 )
                 for paper_id in candidates
             ]
+        elif include_graph:
+            report.degrade("graph_unavailable")
 
-        items = self._merge_items([*semantic, *bm25, *graph_items], self.fusion_weights)
-        items = sorted(items, key=lambda item: item.score, reverse=True)
+        with report.stage("fusion"):
+            items = self._merge_items([*semantic, *bm25, *graph_items], self.fusion_weights)
         if rerank:
-            items = self._rerank_if_enabled(query, items, k)
+            items = self._rerank_if_enabled(query, items, policy, report)
+        elif self.reranker is not None:
+            report.degrade("reranker_disabled")
         return items
 
     def _rerank_if_enabled(
         self,
         query: str,
         items: list[RetrievedItem],
-        top_k: int,
+        policy: ModePolicy,
+        report: RetrievalReport,
     ) -> list[RetrievedItem]:
         if self.reranker is None:
+            report.degrade("reranker_unavailable")
             return items
-        return self.reranker.rerank(query, items, top_k)
+        cap = policy.rerank_cap if policy.rerank_cap is not None else len(items)
+        with report.stage("rerank"):
+            reranked = self.reranker.rerank(query, items[:cap], cap)
+        report.candidate_counts["reranked"] = len(reranked)
+        if len(items) > cap:
+            # rerank() returns at most ``cap`` items; keep the overflow (in fused
+            # order) after the reranked block instead of dropping it.
+            report.degrade("rerank_cap_exceeded")
+            return [*reranked, *items[cap:]]
+        return reranked
+
+    def _gate_graph_only(
+        self,
+        query: str,
+        candidates: list[str],
+        semantic_scores: Mapping[str, float],
+        policy: ModePolicy,
+    ) -> list[str]:
+        """Drop graph-only candidates lacking minimum textual relevance.
+
+        Prevents graph popularity from replacing topical relevance
+        (RETRIEVAL-PIPELINE.md, "Graph expansion"). Candidates with independent
+        dense retrieval evidence bypass the gate.
+        """
+        graph_only = [paper_id for paper_id in candidates if paper_id not in semantic_scores]
+        if policy.min_textual_relevance <= 0.0 or not graph_only:
+            return candidates
+        relevance = self._textual_relevance(query, graph_only)
+        kept = {
+            paper_id
+            for paper_id in graph_only
+            if relevance.get(paper_id, 0.0) >= policy.min_textual_relevance
+        }
+        return [
+            paper_id
+            for paper_id in candidates
+            if paper_id in semantic_scores or paper_id in kept
+        ]
+
+    def _textual_relevance(self, query: str, paper_ids: list[str]) -> dict[str, float]:
+        if not paper_ids:
+            return {}
+        try:
+            results = self.index_manager.search_papers(
+                self.embedder.embed_query(query),
+                max(len(paper_ids) * 4, 10),
+            )
+        except ValueError:
+            return {}
+        wanted = set(paper_ids)
+        return {paper_id: float(score) for paper_id, score in results if paper_id in wanted}
 
     def _merge_items(
         self,
@@ -273,17 +404,38 @@ class Retriever(BaseRetriever):
             )
 
         merged = list(grouped.values())
-        for component in ("semantic", "bm25", "graph"):
-            component_items = [item for item in merged if component in item.score_breakdown]
-            scores = normalize_scores([item.score_breakdown[component] for item in component_items])
-            for item, score in zip(component_items, scores, strict=True):
-                item.score_breakdown[component] = score
+        keys = [(item.paper_id, item.chunk_id) for item in merged]
+        breakdowns = {
+            key: {c: item.score_breakdown[c] for c in _FUSION_CHANNELS if c in item.score_breakdown}
+            for key, item in zip(keys, merged, strict=True)
+        }
+        rankings = rank_channels(breakdowns)
+        fused = reciprocal_rank_fusion(rankings, weights)
+        best_rank = best_source_ranks(rankings)
 
         scored = [
-            item.model_copy(update={"score": fuse(item.score_breakdown, weights)})
-            for item in merged
+            item.model_copy(update={"score": fused.get(key, 0.0)})
+            for key, item in zip(keys, merged, strict=True)
         ]
-        return sorted(scored, key=lambda item: item.score, reverse=True)
+        return sorted(
+            scored,
+            key=lambda item: self._tie_break_key(item, best_rank),
+        )
+
+    @staticmethod
+    def _tie_break_key(
+        item: RetrievedItem,
+        best_rank: Mapping[tuple[str, str | None], int],
+    ) -> tuple[float, float, int, str, str]:
+        key = (item.paper_id, item.chunk_id)
+        rerank_score = item.score_breakdown.get("cross_encoder", float("-inf"))
+        return (
+            -item.score,
+            -rerank_score,
+            best_rank.get(key, 1_000_000),
+            item.paper_id,
+            item.chunk_id or "",
+        )
 
     def _finish(
         self,
@@ -382,26 +534,83 @@ class Retriever(BaseRetriever):
         return list(dict.fromkeys(item.paper_id for item in items))
 
     def _paper_semantic_scores(self, items: list[RetrievedItem]) -> dict[str, float]:
-        scores: dict[str, float] = {}
+        by_paper: dict[str, list[float]] = {}
         for item in items:
             score = item.score_breakdown.get("semantic", item.score)
-            scores[item.paper_id] = max(scores.get(item.paper_id, float("-inf")), score)
-        return {paper_id: score for paper_id, score in scores.items() if np.isfinite(score)}
+            if np.isfinite(score):
+                by_paper.setdefault(item.paper_id, []).append(float(score))
+        return {
+            paper_id: aggregate_paper_score(scores) for paper_id, scores in by_paper.items()
+        }
 
-    def _citation_candidates(self, seed_ids: list[str], *, max_hops: int) -> list[str]:
+    def _citation_candidates(
+        self,
+        seed_ids: list[str],
+        policy: ModePolicy,
+        report: RetrievalReport,
+        *,
+        max_hops: int,
+        deadline: float | None = None,
+    ) -> list[str]:
         if self.graph is None or max_hops <= 0:
             return []
+        # Enforce the traversal budgets across the whole seed loop, not per seed:
+        # one deadline and a shared node budget decremented as seeds consume it.
+        if deadline is None and policy.graph_time_budget_s is not None:
+            deadline = time.monotonic() + policy.graph_time_budget_s
+        remaining_nodes = policy.graph_node_budget
+        budget_report: dict[str, bool] = {}
         candidates: list[str] = []
         for seed_id in seed_ids:
-            candidates.extend(self.graph.neighbors(seed_id, edge_types=[CITES], depth=max_hops))
+            if remaining_nodes is not None and remaining_nodes <= 0:
+                budget_report["node_budget_reached"] = True
+                break
+            time_left: float | None = None
+            if deadline is not None:
+                time_left = deadline - time.monotonic()
+                if time_left <= 0.0:
+                    budget_report["time_budget_exceeded"] = True
+                    break
+            found = self.graph.neighbors(
+                seed_id,
+                edge_types=[CITES],
+                depth=max_hops,
+                fan_out=policy.graph_fan_out,
+                node_budget=remaining_nodes,
+                time_budget_s=time_left,
+                min_edge_confidence=policy.min_edge_confidence,
+                budget_report=budget_report,
+            )
+            candidates.extend(found)
+            if remaining_nodes is not None:
+                remaining_nodes -= len(found)
+        for reason in budget_report:
+            report.degrade(f"graph_{reason}")
         return [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
 
-    def _graph_expansion(self, seed_ids: list[str], *, max_hops: int) -> list[str]:
+    def _graph_expansion(
+        self,
+        seed_ids: list[str],
+        policy: ModePolicy,
+        report: RetrievalReport,
+        *,
+        max_hops: int,
+    ) -> list[str]:
         if self.graph is None or not seed_ids:
             return []
-        candidates = self._citation_candidates(seed_ids, max_hops=max_hops)
+        deadline = (
+            time.monotonic() + policy.graph_time_budget_s
+            if policy.graph_time_budget_s is not None
+            else None
+        )
+        candidates = self._citation_candidates(
+            seed_ids, policy, report, max_hops=max_hops, deadline=deadline
+        )
         if max_hops >= 2:
-            candidates.extend(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
+            if deadline is not None and time.monotonic() >= deadline:
+                report.degrade("graph_bridge_skipped_deadline")
+            else:
+                candidates.extend(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
         return [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
 
     def _graph_scores(

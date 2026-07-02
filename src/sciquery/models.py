@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -110,6 +111,7 @@ class Citation(Base):
     intent: Mapped[str | None] = mapped_column(String)
     extraction_confidence: Mapped[float | None] = mapped_column(Float)
     resolution_confidence: Mapped[float | None] = mapped_column(Float)
+    resolution_method: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 
@@ -165,4 +167,88 @@ class EvaluationRun(Base):
     embedding_model: Mapped[str | None] = mapped_column(String)
     index_version: Mapped[str | None] = mapped_column(String)
     metrics: Mapped[dict | None] = mapped_column(JSON)
+    code_commit: Mapped[str | None] = mapped_column(String)
+    code_dirty: Mapped[bool | None] = mapped_column(Boolean)
+    dataset_hash: Mapped[str | None] = mapped_column(String)
+    config_hash: Mapped[str | None] = mapped_column(String)
+    random_seed: Mapped[int | None] = mapped_column(Integer)
+    hardware: Mapped[dict | None] = mapped_column(JSON)
+    corpus_snapshot_id: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class SnapshotSealedError(RuntimeError):
+    """Raised when attempting to mutate a sealed corpus snapshot."""
+
+
+def compute_corpus_manifest(member_ids: Sequence[str]) -> tuple[str, int]:
+    """SHA-256 over sorted, de-duplicated member identifiers plus their count.
+
+    Returns ``(manifest_sha256, member_count)``. Deterministic for a given set
+    of members regardless of input ordering or duplicates.
+    """
+    import hashlib
+    import json as _json
+
+    unique_sorted = sorted({str(member) for member in member_ids})
+    payload = _json.dumps(
+        {"members": unique_sorted, "count": len(unique_sorted)},
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return digest, len(unique_sorted)
+
+
+class CorpusSnapshot(Base):
+    __tablename__ = "corpus_snapshots"
+
+    snapshot_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String)
+    member_ids: Mapped[list] = mapped_column(JSON, default=list)
+    member_count: Mapped[int] = mapped_column(Integer, default=0)
+    manifest_sha256: Mapped[str | None] = mapped_column(String)
+    sealed: Mapped[bool] = mapped_column(Boolean, default=False)
+    sealed_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+    def set_members(self, member_ids: Sequence[str]) -> None:
+        """Replace the member list and recompute the manifest. Rejects sealed."""
+        if self.sealed:
+            msg = f"corpus snapshot {self.snapshot_id} is sealed and cannot be modified"
+            raise SnapshotSealedError(msg)
+        ids = sorted({str(member) for member in member_ids})
+        self.member_ids = ids
+        self.manifest_sha256, self.member_count = compute_corpus_manifest(ids)
+
+    def seal(self) -> None:
+        """Freeze the manifest and mark the snapshot immutable."""
+        if self.sealed:
+            msg = f"corpus snapshot {self.snapshot_id} is already sealed"
+            raise SnapshotSealedError(msg)
+        self.manifest_sha256, self.member_count = compute_corpus_manifest(self.member_ids or [])
+        self.sealed = True
+        self.sealed_at = _now()
+
+
+class SearchRun(Base):
+    """Provenance for a single /search request.
+
+    Stores a query hash (never the raw text), the operating and ablation modes,
+    per-stage timings, degradation diagnostics, and the model/index revisions
+    used, so a result set can be reproduced and audited.
+    """
+
+    __tablename__ = "search_runs"
+
+    search_run_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    query_hash: Mapped[str] = mapped_column(String, index=True)
+    operating_mode: Mapped[str] = mapped_column(String)
+    retrieval_mode: Mapped[str | None] = mapped_column(String)
+    top_k: Mapped[int | None] = mapped_column(Integer)
+    result_count: Mapped[int] = mapped_column(Integer, default=0)
+    stage_timings_ms: Mapped[dict | None] = mapped_column(JSON)
+    diagnostics: Mapped[dict | None] = mapped_column(JSON)
+    embedding_model: Mapped[str | None] = mapped_column(String)
+    index_revision: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())

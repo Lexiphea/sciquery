@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections import Counter
@@ -51,6 +52,79 @@ _STOPWORDS = {
 }
 
 
+_MARKER_PATTERNS = (
+    re.compile(r"\\[a-z]*cite[a-z]*\s*(?:\[[^\]]*\])?\s*\{[^}]*\}", re.IGNORECASE),
+    re.compile(r"\[\s*\d{1,3}(?:\s*[-,–]\s*\d{1,3})*\s*\]"),
+    re.compile(r"\([^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)"),
+)
+_DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s,;)\]]+", re.IGNORECASE)
+_ARXIV_RE = re.compile(r"\b(?:arxiv:\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b", re.IGNORECASE)
+_MIN_QUERY_TOKENS = 3
+
+logger = logging.getLogger(__name__)
+
+
+def _title_is_maskable(title: str) -> bool:
+    # Single-word titles are usually common words; masking them destroys the
+    # query without removing meaningful leakage.
+    return len(_WORD_RE.findall(title.lower())) >= 2
+
+
+def _author_surnames(authors: object) -> list[str]:
+    surnames: list[str] = []
+    if not authors:
+        return surnames
+    items = authors if isinstance(authors, list) else [authors]
+    for author in items:
+        name = author.get("name", "") if isinstance(author, dict) else str(author)
+        tokens = [token for token in re.split(r"[\s,]+", name) if token]
+        if not tokens:
+            continue
+        surname = tokens[0] if "," in name else tokens[-1]
+        cleaned = re.sub(r"[^A-Za-z-]", "", surname)
+        if len(cleaned) >= 3:
+            surnames.append(cleaned)
+    return surnames
+
+
+def mask_leakage(query_text: str, cited: object) -> str:
+    """Strip cited-paper identity leakage from a citation-context query.
+
+    Removes citation markers, DOIs, arXiv identifiers, the cited paper's verbatim
+    title (when multi-word), and author surnames. Returns the collapsed remainder.
+    """
+    text = query_text or ""
+    for pattern in _MARKER_PATTERNS:
+        text = pattern.sub(" ", text)
+    text = _DOI_RE.sub(" ", text)
+    text = _ARXIV_RE.sub(" ", text)
+
+    if cited is not None:
+        doi = getattr(cited, "doi", None)
+        if doi:
+            text = re.sub(re.escape(str(doi)), " ", text, flags=re.IGNORECASE)
+        arxiv_id = getattr(cited, "arxiv_id", None)
+        if arxiv_id:
+            text = re.sub(re.escape(str(arxiv_id)), " ", text, flags=re.IGNORECASE)
+        title = (getattr(cited, "title", None) or "").strip()
+        if title and _title_is_maskable(title):
+            text = re.sub(re.escape(title), " ", text, flags=re.IGNORECASE)
+        for surname in _author_surnames(getattr(cited, "authors", None)):
+            text = re.sub(rf"\b{re.escape(surname)}\b", " ", text, flags=re.IGNORECASE)
+
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _is_leaky_or_short(masked: str, cited: object, min_tokens: int = _MIN_QUERY_TOKENS) -> bool:
+    if len(_WORD_RE.findall(masked.lower())) < min_tokens:
+        return True
+    if cited is not None:
+        title = (getattr(cited, "title", None) or "").strip().lower()
+        if title and _title_is_maskable(title) and title in masked.lower():
+            return True
+    return False
+
+
 def extract_key_phrases(text: str, max_phrases: int = 5) -> list[str]:
     candidates: list[tuple[str, ...]] = []
     current: list[str] = []
@@ -88,13 +162,15 @@ def generate_citation_pairs(
     session: Session,
     max_pairs: int = 200,
     require_introduction: bool = False,
+    mask: bool = True,
 ) -> list[dict]:
+    # Unbounded: mask-based rejection below happens after this query runs, so an
+    # SQL-level limit here would silently shrink the accepted sample instead of
+    # backfilling from later candidates.
     query = select(Citation).where(Citation.cited_paper_id.is_not(None)).order_by(
         Citation.created_at,
         Citation.citation_id,
     )
-    if not require_introduction:
-        query = query.limit(max_pairs)
     citations = session.scalars(query).all()
     if require_introduction:
         citations = [citation for citation in citations if _is_introduction(citation.section_name)]
@@ -107,21 +183,38 @@ def generate_citation_pairs(
     }
 
     pairs: list[dict] = []
+    rejected = 0
     for citation in citations:
+        if len(pairs) >= max_pairs:
+            break
         citing = papers.get(citation.citing_paper_id)
         query_text = citation.context_sentence
         if not query_text and citing is not None:
             query_text = " ".join(extract_key_phrases(citing.abstract or ""))
-        if len(pairs) >= max_pairs:
-            break
         if not query_text or not citation.cited_paper_id:
+            rejected += 1
             continue
+        if mask:
+            cited = papers.get(citation.cited_paper_id)
+            query_text = mask_leakage(query_text, cited)
+            if _is_leaky_or_short(query_text, cited):
+                rejected += 1
+                continue
         pairs.append(
             {
                 "query_id": citation.citation_id,
                 "query": query_text,
                 "relevant_paper_ids": [citation.cited_paper_id],
             }
+        )
+    if rejected:
+        logger.info(
+            "generate_citation_pairs: rejected %d of %d candidate citations "
+            "(accepted %d, max_pairs=%d)",
+            rejected,
+            len(citations),
+            len(pairs),
+            max_pairs,
         )
     return pairs
 
@@ -143,6 +236,7 @@ class CitationPairsBenchmark(BaseBenchmark):
         clock: Clock = time.monotonic,
         ci_seed: int = 13,
         require_introduction: bool = False,
+        mask: bool = True,
     ) -> None:
         if pairs is None:
             if session is None:
@@ -152,6 +246,7 @@ class CitationPairsBenchmark(BaseBenchmark):
                 session,
                 max_pairs=max_pairs,
                 require_introduction=require_introduction,
+                mask=mask,
             )
         self.pairs = list(pairs)
         self.benchmark_name = benchmark_name

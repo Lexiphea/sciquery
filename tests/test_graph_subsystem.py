@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from sciquery.api.routes.ingest import _resolve_reference, _store_citations
 from sciquery.graph import (
     CITES,
     SEMANTICALLY_SIMILAR_TO,
@@ -23,6 +24,16 @@ from sciquery.graph.queries import (
     similar_but_uncited,
 )
 from sciquery.models import Base, Citation, GraphEdge, Paper
+from sciquery.parsing.base import ParsedPaper, RawReference
+from sciquery.parsing.resolve import (
+    CONFIDENCE_ARXIV,
+    CONFIDENCE_DOI,
+    HEURISTIC_MAX,
+    HEURISTIC_MIN,
+    RESOLVER_ARXIV,
+    RESOLVER_DOI,
+    RESOLVER_HEURISTIC,
+)
 
 
 @pytest.fixture
@@ -123,7 +134,9 @@ def test_builder_threshold_semantic_edges_and_persistence() -> None:
                     cited_paper_id="b",
                     context_sentence="A cites B.",
                     intent="background",
+                    citation_marker="[1]",
                     resolution_confidence=0.95,
+                    resolution_method="doi",
                 ),
                 Citation(
                     citing_paper_id="c",
@@ -131,19 +144,25 @@ def test_builder_threshold_semantic_edges_and_persistence() -> None:
                     context_sentence="C weakly cites B.",
                     extraction_confidence=0.4,
                 ),
+                # Unknown confidence must default conservatively (below the
+                # threshold), not to maximum confidence.
                 Citation(citing_paper_id="a", cited_paper_id="c"),
             ]
         )
         session.commit()
 
         kg = build_graph(session, confidence_threshold=0.7)
-        assert kg.cites("a") == ["b", "c"]
+        assert kg.cites("a") == ["b"]
         assert kg.cited_by("b") == ["a"]
         assert kg.graph.nodes["b"]["citation_count"] == 2
         assert kg.graph.nodes["a"]["authors"] == ["Ann"]
         assert kg.graph.nodes["a"]["doi"] == "10.1/a"
         assert kg.graph.nodes["a"]["keywords"] == ["rag"]
         assert citation_contexts_for(kg, "a", "b") == ["A cites B."]
+
+        # Lowering the threshold admits the unknown-confidence edge.
+        permissive = build_graph(session, confidence_threshold=0.4)
+        assert permissive.cites("a") == ["b", "c"]
 
         add_semantic_edges(kg, [("a", "b", 0.79), ("b", "c", 0.81)], threshold=0.8)
         assert kg.neighbors("b", edge_types=[SEMANTICALLY_SIMILAR_TO]) == ["c"]
@@ -152,9 +171,160 @@ def test_builder_threshold_semantic_edges_and_persistence() -> None:
         edges = session.scalars(select(GraphEdge)).all()
         assert {(edge.source_node_id, edge.target_node_id, edge.edge_type) for edge in edges} == {
             ("a", "b", CITES),
-            ("a", "c", CITES),
             ("b", "c", SEMANTICALLY_SIMILAR_TO),
         }
+        cites_edge = next(edge for edge in edges if edge.edge_type == CITES)
+        assert cites_edge.evidence["resolver_method"] == "doi"
+        assert cites_edge.evidence["source_marker"] == "[1]"
+        assert cites_edge.evidence["parser_revision"]
+
+
+def test_builder_legacy_rows_get_unknown_resolver_method() -> None:
+    # A legacy row predates the resolution_method column: NULL method, and its
+    # confidences must never be decoded back into a fabricated method.
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        session.add_all(
+            [
+                Paper(paper_id="a", title="A", year=2024),
+                Paper(paper_id="b", title="B", year=2020),
+            ]
+        )
+        session.add(
+            Citation(
+                citing_paper_id="a",
+                cited_paper_id="b",
+                context_sentence="A cites B.",
+                resolution_confidence=1.0,
+                extraction_confidence=1.0,
+                resolution_method=None,
+            )
+        )
+        session.commit()
+
+        kg = build_graph(session, confidence_threshold=0.7)
+        persist_edges(session, kg)
+        cites_edge = next(
+            edge for edge in session.scalars(select(GraphEdge)) if edge.edge_type == CITES
+        )
+        assert cites_edge.evidence["resolver_method"] == "unknown"
+
+
+@pytest.fixture
+def corpus_session() -> Session:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = Session(engine)
+    session.add_all(
+        [
+            Paper(paper_id="citing", title="Citing", year=2024),
+            Paper(paper_id="doi_target", title="DOI Target", year=2019, doi="10.1234/target"),
+            Paper(
+                paper_id="arxiv_target",
+                title="ArXiv Target",
+                year=2017,
+                arxiv_id="1706.03762v5",
+            ),
+            Paper(
+                paper_id="heur_target",
+                title="Attention Is All You Need",
+                authors=["Ashish Vaswani", "Noam Shazeer"],
+                year=2017,
+            ),
+            # Two near-identical papers create an ambiguous heuristic match.
+            Paper(
+                paper_id="dup_a",
+                title="Deep Residual Learning for Image Recognition",
+                authors=["Kaiming He"],
+                year=2016,
+            ),
+            Paper(
+                paper_id="dup_b",
+                title="Deep Residual Learning for Image Recognition",
+                authors=["Kaiming He"],
+                year=2016,
+            ),
+        ]
+    )
+    session.commit()
+    return session
+
+
+def test_resolver_exact_doi_and_arxiv(corpus_session: Session) -> None:
+    doi_ref = RawReference(raw_text="x", title="Whatever", doi="https://doi.org/10.1234/target")
+    assert _resolve_reference(corpus_session, "citing", doi_ref) == (
+        "doi_target",
+        CONFIDENCE_DOI,
+        RESOLVER_DOI,
+    )
+
+    # Reference carries the base ID; corpus paper carries a version suffix.
+    arxiv_ref = RawReference(raw_text="x", title="Whatever", arxiv_id="1706.03762")
+    assert _resolve_reference(corpus_session, "citing", arxiv_ref) == (
+        "arxiv_target",
+        CONFIDENCE_ARXIV,
+        RESOLVER_ARXIV,
+    )
+
+
+def test_resolver_heuristic_title_author_year(corpus_session: Session) -> None:
+    ref = RawReference(
+        raw_text="x",
+        title="Attention Is All You Need",
+        authors=["Vaswani, A.", "Shazeer, N."],
+        year=2017,
+    )
+    paper_id, confidence, method = _resolve_reference(corpus_session, "citing", ref)
+    assert paper_id == "heur_target"
+    assert confidence is not None
+    assert HEURISTIC_MIN <= confidence <= HEURISTIC_MAX
+    assert method == RESOLVER_HEURISTIC
+
+
+def test_resolver_leaves_ambiguous_unresolved(corpus_session: Session) -> None:
+    ref = RawReference(
+        raw_text="x",
+        title="Deep Residual Learning for Image Recognition",
+        authors=["He, K."],
+        year=2016,
+    )
+    assert _resolve_reference(corpus_session, "citing", ref) == (None, None, None)
+
+
+def test_resolver_no_match_returns_unresolved(corpus_session: Session) -> None:
+    ref = RawReference(
+        raw_text="x", title="An Entirely Unrelated Manuscript", authors=["Nobody"], year=2001
+    )
+    assert _resolve_reference(corpus_session, "citing", ref) == (None, None, None)
+
+
+def test_store_citations_persists_resolution_method(corpus_session: Session) -> None:
+    parsed = ParsedPaper(
+        references=[
+            RawReference(
+                raw_text="x", title="Whatever", doi="https://doi.org/10.1234/target"
+            ),
+            RawReference(
+                raw_text="y",
+                title="Attention Is All You Need",
+                authors=["Vaswani, A."],
+                year=2017,
+            ),
+            RawReference(raw_text="z", title="Nothing Matches This", year=1999),
+        ]
+    )
+    _store_citations(corpus_session, "citing", parsed)
+    corpus_session.commit()
+
+    methods = {
+        citation.cited_paper_id: citation.resolution_method
+        for citation in corpus_session.scalars(select(Citation))
+    }
+    assert methods["doi_target"] == RESOLVER_DOI
+    assert methods["heur_target"] == RESOLVER_HEURISTIC
+    assert methods[None] is None  # unresolved reference stores no method
 
 
 def test_query_helpers(graph: NetworkXKnowledgeGraph) -> None:

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -23,6 +25,24 @@ from sciquery.ingestion.dedup import normalize_doi, normalize_title
 from sciquery.ingestion.pipeline import paper_index_text, run_existing_source_job
 from sciquery.models import Chunk, Citation, IngestionJob, Paper, ScheduledQuery
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
+from sciquery.parsing.resolve import (
+    AMBIGUITY_MARGIN,
+    CONFIDENCE_ARXIV,
+    CONFIDENCE_DOI,
+    DISTINCTIVE_TITLE_MIN,
+    HEURISTIC_MAX,
+    HEURISTIC_MIN,
+    RESOLVER_ARXIV,
+    RESOLVER_DOI,
+    RESOLVER_HEURISTIC,
+    TITLE_MATCH_MIN,
+    YEAR_TOLERANCE,
+    author_overlap,
+    title_similarity,
+)
+from sciquery.parsing.resolve import (
+    normalize_title as normalize_reference_title,
+)
 from sciquery.schemas import JobStatus, PaperMetadata
 
 router = APIRouter(tags=["ingest"])
@@ -335,9 +355,12 @@ def _metadata_from_upload(
 
 def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> None:
     contexts = _citation_contexts(parsed.citation_contexts)
+    # Build and normalize the candidate corpus once per paper, not per reference
+    # (references × corpus would otherwise be quadratic on ingestion).
+    corpus = _build_resolver_corpus(session, paper_id)
     for reference in parsed.references:
         context = _context_for_reference(contexts, reference)
-        cited_paper_id, resolution_confidence = _resolve_reference(session, paper_id, reference)
+        cited_paper_id, resolution_confidence, resolution_method = corpus.resolve(reference)
         session.add(
             Citation(
                 citing_paper_id=paper_id,
@@ -355,6 +378,7 @@ def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> No
                 intent=_context_field(context, "intent"),
                 extraction_confidence=reference.extraction_confidence,
                 resolution_confidence=resolution_confidence or reference.resolution_confidence,
+                resolution_method=resolution_method,
             )
         )
 
@@ -522,41 +546,161 @@ def _context_for_reference(
     return None
 
 
+# Title tokens too common to narrow the heuristic prefilter usefully.
+_TITLE_STOPWORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in",
+        "into", "is", "it", "its", "of", "on", "or", "the", "to", "via", "with",
+        "we", "our", "all", "you", "your",
+    }
+)
+
+
+def _title_tokens(title: str | None) -> set[str]:
+    """Non-stopword tokens of a normalized title (used to prefilter candidates)."""
+    return {
+        token
+        for token in normalize_reference_title(title).split()
+        if token not in _TITLE_STOPWORDS
+    }
+
+
+@dataclass(frozen=True)
+class _ResolverCandidate:
+    paper_id: str
+    title: str | None
+    year: int | None
+    authors: list[str] | None
+
+
+@dataclass
+class _ResolverCorpus:
+    """Candidate corpus normalized once for an ingestion run.
+
+    DOI/arXiv identifiers are indexed for O(1) lookup and title tokens are
+    indexed so the heuristic only scores papers sharing a distinctive token.
+    """
+
+    candidates: list[_ResolverCandidate] = field(default_factory=list)
+    by_doi: dict[str, str] = field(default_factory=dict)
+    by_arxiv: dict[str, str] = field(default_factory=dict)
+    token_index: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
+
+    def resolve(self, reference: RawReference) -> tuple[str | None, float | None, str | None]:
+        """Cascade (ADR-009): exact DOI, exact arXiv, then a calibrated heuristic.
+
+        Ambiguous heuristic matches stay unresolved so no false edge is created.
+        """
+        if reference.doi:
+            paper_id = self.by_doi.get(normalize_doi(reference.doi))
+            if paper_id is not None:
+                return paper_id, CONFIDENCE_DOI, RESOLVER_DOI
+        if reference.arxiv_id:
+            paper_id = self.by_arxiv.get(_normalize_arxiv(reference.arxiv_id))
+            if paper_id is not None:
+                return paper_id, CONFIDENCE_ARXIV, RESOLVER_ARXIV
+        return self._resolve_heuristic(reference)
+
+    def _heuristic_candidates(self, reference: RawReference) -> list[_ResolverCandidate]:
+        tokens = _title_tokens(reference.title)
+        if not tokens:
+            return self.candidates
+        indices: set[int] = set()
+        for token in tokens:
+            indices.update(self.token_index.get(token, ()))
+        return [self.candidates[index] for index in indices]
+
+    def _resolve_heuristic(
+        self, reference: RawReference
+    ) -> tuple[str | None, float | None, str | None]:
+        if not reference.title:
+            return None, None, None
+        scored: list[tuple[float, _ResolverCandidate, float, bool]] = []
+        for candidate in self._heuristic_candidates(reference):
+            if not candidate.title:
+                continue
+            similarity = title_similarity(reference.title, candidate.title)
+            if similarity < TITLE_MATCH_MIN:
+                continue
+            if (
+                reference.year is not None
+                and candidate.year is not None
+                and abs(candidate.year - reference.year) > YEAR_TOLERANCE
+            ):
+                continue
+            overlap = author_overlap(reference.authors, candidate.authors)
+            # Require author overlap unless the title is exceptionally distinctive.
+            if reference.authors and overlap == 0.0 and similarity < DISTINCTIVE_TITLE_MIN:
+                continue
+            year_match = reference.year is not None and candidate.year == reference.year
+            score = similarity + 0.3 * overlap + (0.1 if year_match else 0.0)
+            scored.append((score, candidate, overlap, year_match))
+
+        if not scored:
+            return None, None, None
+        scored.sort(key=lambda item: item[0], reverse=True)
+        best_score, best, best_overlap, best_year_match = scored[0]
+        # Ambiguity guard: require a clear margin over the runner-up.
+        if len(scored) > 1 and best_score - scored[1][0] < AMBIGUITY_MARGIN:
+            return None, None, None
+
+        quality = (
+            0.5 * min(title_similarity(reference.title, best.title), 1.0)
+            + 0.3 * best_overlap
+            + 0.2 * (1.0 if best_year_match else 0.0)
+        )
+        confidence = HEURISTIC_MIN + (HEURISTIC_MAX - HEURISTIC_MIN) * quality
+        return best.paper_id, round(min(confidence, HEURISTIC_MAX), 4), RESOLVER_HEURISTIC
+
+
+def _build_resolver_corpus(session: Session, citing_paper_id: str) -> _ResolverCorpus:
+    corpus = _ResolverCorpus()
+    for paper in session.scalars(select(Paper)).all():
+        if paper.paper_id == citing_paper_id:
+            continue
+        index = len(corpus.candidates)
+        corpus.candidates.append(
+            _ResolverCandidate(paper.paper_id, paper.title, paper.year, paper.authors)
+        )
+        for token in _title_tokens(paper.title):
+            corpus.token_index[token].append(index)
+        for doi in (paper.doi, *(paper.external_ids or {}).values()):
+            if doi:
+                corpus.by_doi.setdefault(normalize_doi(str(doi)), paper.paper_id)
+        for arxiv_id in _paper_arxiv_ids(paper):
+            corpus.by_arxiv.setdefault(arxiv_id, paper.paper_id)
+    return corpus
+
+
 def _resolve_reference(
     session: Session,
     citing_paper_id: str,
     reference: RawReference,
-) -> tuple[str | None, float | None]:
-    papers = [
-        paper for paper in session.scalars(select(Paper)).all() if paper.paper_id != citing_paper_id
+) -> tuple[str | None, float | None, str | None]:
+    """Resolve a single reference against the whole corpus (test/entry helper).
+
+    Production ingestion builds the corpus once via :func:`_build_resolver_corpus`
+    and calls ``corpus.resolve`` per reference instead.
+    """
+    return _build_resolver_corpus(session, citing_paper_id).resolve(reference)
+
+
+_ARXIV_VERSION_RE = re.compile(r"v\d+$")
+
+
+def _normalize_arxiv(value: str) -> str:
+    return _ARXIV_VERSION_RE.sub("", value.strip().lower())
+
+
+def _paper_arxiv_ids(paper: Paper) -> set[str]:
+    external_ids = paper.external_ids or {}
+    candidates = [
+        paper.arxiv_id,
+        external_ids.get("arxiv_id"),
+        external_ids.get("ArXiv"),
+        external_ids.get("arxiv"),
     ]
-    if reference.doi:
-        needle = normalize_doi(reference.doi)
-        for paper in papers:
-            dois = [paper.doi, *(paper.external_ids or {}).values()]
-            if any(normalize_doi(str(doi)) == needle for doi in dois if doi):
-                return paper.paper_id, 0.95
-    if reference.arxiv_id:
-        needle = reference.arxiv_id.strip().lower()
-        for paper in papers:
-            external_ids = paper.external_ids or {}
-            candidates = [
-                paper.arxiv_id,
-                external_ids.get("arxiv_id"),
-                external_ids.get("ArXiv"),
-                external_ids.get("arxiv"),
-            ]
-            if any(
-                str(candidate).strip().lower() == needle for candidate in candidates if candidate
-            ):
-                return paper.paper_id, 0.9
-    if reference.title and reference.year is not None:
-        needle_title = normalize_title(reference.title)
-        for paper in papers:
-            if paper.year == reference.year and paper.title:
-                if normalize_title(paper.title) == needle_title:
-                    return paper.paper_id, 0.75
-    return None, None
+    return {_normalize_arxiv(str(candidate)) for candidate in candidates if candidate}
 
 
 def _job_status(job: IngestionJob) -> JobStatus:

@@ -4,7 +4,12 @@ from collections.abc import Sequence
 
 from sciquery.evaluation.base import BaseBenchmark
 from sciquery.evaluation.citation_quality import bootstrap_ci
-from sciquery.evaluation.metrics import mean_aggregate, paired_t_test, retrieval_metrics_at_k
+from sciquery.evaluation.metrics import (
+    mean_aggregate,
+    paired_permutation_test,
+    paired_t_test,
+    retrieval_metrics_at_k,
+)
 from sciquery.evaluation.synthesis_eval import evaluate_synthesis
 from sciquery.retrieval.base import BaseRetriever, RetrievalMode
 from sciquery.synthesis.base import BaseSynthesizer, SynthesisResult
@@ -38,22 +43,35 @@ def run_ablation(
                 if isinstance(value, int | float)
             }
             tests: dict[str, dict[str, float]] = {}
+            perm_tests: dict[str, dict[str, float]] = {}
             ci95: dict[str, tuple[float, float]] = {}
+            ci95_delta: dict[str, tuple[float, float]] = {}
+            shared_keys = [q for q in result.per_query if q in baseline.per_query]
             for metric in RETRIEVAL_METRICS:
-                left = [float(row.get(metric, 0.0)) for row in result.per_query.values()]
-                right = [float(row.get(metric, 0.0)) for row in baseline.per_query.values()]
+                left = [float(result.per_query[q].get(metric, 0.0)) for q in shared_keys]
+                right = [float(baseline.per_query[q].get(metric, 0.0)) for q in shared_keys]
+                per_query_deltas = [
+                    lhs - rhs for lhs, rhs in zip(left, right, strict=True)
+                ]
                 t_stat = 0.0
                 p_value = 1.0
-                if len(left) == len(right) and left:
+                perm_stat = 0.0
+                perm_p = 1.0
+                if left:
                     t_stat, p_value = paired_t_test(left, right)
+                    perm_stat, perm_p = paired_permutation_test(left, right, seed=seed)
                 tests[metric] = {"t_stat": t_stat, "p_value": p_value}
+                perm_tests[metric] = {"mean_delta": perm_stat, "p_value": perm_p}
                 ci95[metric] = bootstrap_ci(left, seed=seed)
+                ci95_delta[metric] = bootstrap_ci(per_query_deltas, seed=seed)
             comparison[key] = {
                 "deltas_vs_hybrid": deltas,
                 "ndcg_t_stat": tests["ndcg_at_k"]["t_stat"],
                 "ndcg_p_value": tests["ndcg_at_k"]["p_value"],
                 "paired_t_tests": tests,
+                "permutation_tests": perm_tests,
                 "ci95": ci95,
+                "ci95_delta": ci95_delta,
             }
 
     return {"results": results, "comparison": comparison}
