@@ -26,12 +26,15 @@ class ContextAssembler:
         self.metadata_lookup = metadata_lookup
         self.token_budget = token_budget
 
-    def assemble(
+    def prepare(self, items: list[RetrievedItem]) -> list[_SourceGroup]:
+        """Group and budget-fit items into ordered ``S1..Sn`` source groups."""
+
+        return self._fit_budget(self._group_items(items))
+
+    def to_context(
         self,
-        items: list[RetrievedItem],
+        groups: list[_SourceGroup],
     ) -> tuple[str, list[SourceRef], dict[str, str], dict[str, str]]:
-        groups = self._group_items(items)
-        groups = self._fit_budget(groups)
         source_texts = {
             group.citation_id: "\n".join(chunk.text for chunk in group.chunks) for group in groups
         }
@@ -41,6 +44,12 @@ class ContextAssembler:
             {group.citation_id: group.source.paper_id for group in groups},
             source_texts,
         )
+
+    def assemble(
+        self,
+        items: list[RetrievedItem],
+    ) -> tuple[str, list[SourceRef], dict[str, str], dict[str, str]]:
+        return self.to_context(self.prepare(items))
 
     def _group_items(self, items: list[RetrievedItem]) -> list[_SourceGroup]:
         by_paper: dict[str, list[tuple[int, RetrievedItem]]] = defaultdict(list)

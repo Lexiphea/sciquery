@@ -33,6 +33,8 @@ def test_arxiv_adapter_parses_atom_fixture() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.params["search_query"] == "rag"
+        assert request.url.params["sortBy"] == "submittedDate"
+        assert request.url.params["sortOrder"] == "descending"
         return httpx.Response(200, text=xml)
 
     adapter = ArxivAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))

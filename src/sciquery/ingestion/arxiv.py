@@ -65,7 +65,13 @@ class ArxivAdapter(BaseSourceAdapter):
     def fetch_page(self, query: str, start: int, page_size: int) -> list[PaperMetadata]:
         response = self.client.get(
             self.api_url,
-            params={"search_query": query, "start": start, "max_results": page_size},
+            params={
+                "search_query": query,
+                "start": start,
+                "max_results": page_size,
+                "sortBy": "submittedDate",
+                "sortOrder": "descending",
+            },
         )
         response.raise_for_status()
         root = ElementTree.fromstring(response.text)
