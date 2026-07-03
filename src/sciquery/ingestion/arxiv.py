@@ -6,7 +6,11 @@ from xml.etree import ElementTree
 
 import httpx
 
-from sciquery.ingestion.base import BaseSourceAdapter
+from sciquery.ingestion.base import (
+    MAX_SOURCE_PDF_BYTES,
+    BaseSourceAdapter,
+    validate_pdf_bytes,
+)
 from sciquery.schemas import PaperMetadata
 
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
@@ -33,19 +37,35 @@ def _year(published: str | None) -> int | None:
 
 class ArxivAdapter(BaseSourceAdapter):
     source_name = "arxiv"
+    supports_pagination = True
 
     def __init__(
         self,
         client: httpx.Client | None = None,
         api_url: str = "https://export.arxiv.org/api/query",
+        page_size: int = 100,
+        max_pdf_bytes: int = MAX_SOURCE_PDF_BYTES,
     ) -> None:
         self.client = client or httpx.Client(timeout=30, follow_redirects=True)
         self.api_url = api_url
+        self.page_size = page_size
+        self.max_pdf_bytes = max_pdf_bytes
 
     def search(self, query: str, max_results: int) -> list[PaperMetadata]:
+        papers: list[PaperMetadata] = []
+        start = 0
+        while len(papers) < max_results:
+            page = self.fetch_page(query, start, min(self.page_size, max_results - len(papers)))
+            if not page:
+                break
+            papers.extend(page)
+            start += len(page)
+        return papers[:max_results]
+
+    def fetch_page(self, query: str, start: int, page_size: int) -> list[PaperMetadata]:
         response = self.client.get(
             self.api_url,
-            params={"search_query": query, "start": 0, "max_results": max_results},
+            params={"search_query": query, "start": start, "max_results": page_size},
         )
         response.raise_for_status()
         root = ElementTree.fromstring(response.text)
@@ -96,5 +116,6 @@ class ArxivAdapter(BaseSourceAdapter):
         path = dest_dir / f"{meta.arxiv_id.replace('/', '_')}.pdf"
         response = self.client.get(url)
         response.raise_for_status()
+        validate_pdf_bytes(response.content, max_bytes=self.max_pdf_bytes)
         path.write_bytes(response.content)
         return path

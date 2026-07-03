@@ -2,13 +2,56 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from collections import Counter
 from pathlib import Path
+from typing import TypeVar
 
 import fitz
 
 from sciquery.parsing.base import BasePdfParser, ParsedPaper, Section
 from sciquery.parsing.references import extract_references
+
+_T = TypeVar("_T")
+
+
+class ParseTimeoutError(TimeoutError):
+    """Raised when PDF parsing exceeds its wall-clock budget."""
+
+    failure_code = "parse_timeout"
+
+
+def _run_with_timeout(fn, timeout_seconds: float | None):
+    """Run ``fn`` on a daemon thread and abort if it exceeds ``timeout_seconds``.
+
+    PyMuPDF work happens in C and cannot be interrupted by signals off the main
+    thread, so a non-finishing parse is abandoned (its daemon thread is left to
+    exit) and surfaced as :class:`ParseTimeoutError` rather than hanging.
+    """
+    if not timeout_seconds or timeout_seconds <= 0:
+        return fn()
+    box: dict[str, object] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the caller thread
+            box["error"] = exc
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(timeout_seconds)
+    if thread.is_alive():
+        raise ParseTimeoutError(f"PDF parse exceeded {timeout_seconds}s")
+    if "error" in box:
+        raise box["error"]  # type: ignore[misc]
+    return box.get("value")
+
+
+def _default_parse_timeout() -> float:
+    from sciquery.config import get_settings
+
+    return get_settings().parsing_timeout_seconds
 
 COMMON_HEADINGS = {
     "abstract",
@@ -53,7 +96,15 @@ ENGLISH_STOPWORDS = {
 
 
 class PyMuPdfParser(BasePdfParser):
+    def __init__(self, timeout_seconds: float | None = None) -> None:
+        self.timeout_seconds = (
+            timeout_seconds if timeout_seconds is not None else _default_parse_timeout()
+        )
+
     def parse(self, pdf_path: Path) -> ParsedPaper:
+        return _run_with_timeout(lambda: self._parse(pdf_path), self.timeout_seconds)
+
+    def _parse(self, pdf_path: Path) -> ParsedPaper:
         pages = _extract_page_lines(pdf_path)
         cleaned_pages = _clean_pages(pages)
         sections = _detect_sections(cleaned_pages)

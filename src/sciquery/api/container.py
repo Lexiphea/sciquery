@@ -261,9 +261,12 @@ class AppState:
         if self._job_runner is _UNSET:
             self._job_runner = IngestionJobRunner(
                 requests_per_second=self.settings.ingestion_requests_per_second,
+                min_request_interval_seconds=self.settings.ingestion_min_request_interval_seconds,
+                max_pdf_bytes=self.settings.ingestion_max_pdf_bytes,
                 max_attempts=self.settings.ingestion_max_attempts,
                 alert_webhook_url=self.settings.alert_webhook_url,
                 alert_failure_rate_threshold=self.settings.alert_failure_rate_threshold,
+                stale_job_seconds=self.settings.ingestion_stale_job_seconds,
             )
         return self._job_runner  # type: ignore[return-value]
 

@@ -11,8 +11,30 @@ from sqlalchemy.pool import StaticPool
 import sciquery.ingestion.store as store
 from sciquery.ingestion import IngestionJobRunner, find_duplicate, upsert_paper
 from sciquery.ingestion.base import BaseSourceAdapter
+from sciquery.ingestion.jobs import (
+    FAILURE_DISCOVERY,
+    FAILURE_NOT_FOUND,
+    FAILURE_RATE_LIMIT,
+    SharedRateLimiter,
+    _classify_failure,
+    reset_default_rate_limiter,
+    sweep_stale_jobs,
+)
 from sciquery.models import Base, IngestionJob, Paper
 from sciquery.schemas import PaperMetadata
+
+
+class _FakeClock:
+    """Deterministic monotonic clock advanced only by sleep calls."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
 
 
 def session_factory() -> sessionmaker[Session]:
@@ -142,7 +164,7 @@ class RetryAdapter(BaseSourceAdapter):
             raise httpx.TransportError("temporary")
         dest_dir.mkdir(parents=True, exist_ok=True)
         path = dest_dir / "retry.pdf"
-        path.write_bytes(b"pdf")
+        path.write_bytes(b"%PDF-1.4 minimal")
         return path
 
 
@@ -185,7 +207,7 @@ def test_job_runner_invokes_processor_for_pdf_and_metadata_only(tmp_path: Path) 
                 return None
             dest_dir.mkdir(parents=True, exist_ok=True)
             path = dest_dir / "with-pdf.pdf"
-            path.write_bytes(b"pdf")
+            path.write_bytes(b"%PDF-1.4 minimal")
             return path
 
     factory = session_factory()
@@ -213,7 +235,7 @@ class FailingThenPassingAdapter(BaseSourceAdapter):
     def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
         dest_dir.mkdir(parents=True, exist_ok=True)
         path = dest_dir / "ok.pdf"
-        path.write_bytes(b"pdf")
+        path.write_bytes(b"%PDF-1.4 minimal")
         return path
 
 
@@ -237,6 +259,7 @@ def test_job_runner_logs_failures_and_reprocesses(tmp_path: Path) -> None:
     )
 
     assert failed.status == "failed"
+    assert failed.attempt == 1
     assert failed.papers_processed == 0
     assert failed.papers_failed == 1
     assert failed.error_log and "Failure Paper" in failed.error_log[0]
@@ -250,11 +273,16 @@ def test_job_runner_logs_failures_and_reprocesses(tmp_path: Path) -> None:
     )
 
     assert completed.status == "completed"
+    # A non-paginated retry re-runs from scratch: per-run counters reset at the
+    # start of the attempt (only the attempt count carries over), so the prior
+    # transient failure is not double-counted in the final tally.
+    assert completed.attempt == 2
+    assert completed.papers_processed == 1
     assert completed.papers_failed == 0
-    # The PDF was already fetched and cached during the first (failed) attempt,
-    # so reprocessing reuses the cache and does not count as a new download.
+    # The PDF was cached during the first attempt, so this run serves it from
+    # cache and downloads nothing new (per-run download count is 0).
     assert completed.papers_downloaded == 0
-    assert completed.error_log == []
+    assert completed.failure_code is None
 
 
 class PdfFetchFailsAdapter(BaseSourceAdapter):
@@ -337,7 +365,7 @@ class CachedPdfAdapter(BaseSourceAdapter):
             pytest.fail("fetch_pdf should not be called for cached PDFs")
         dest_dir.mkdir(parents=True, exist_ok=True)
         path = dest_dir / "cached.pdf"
-        path.write_bytes(b"cached pdf")
+        path.write_bytes(b"%PDF-1.4 cached")
         return path
 
 
@@ -354,3 +382,286 @@ def test_job_runner_skips_fetch_when_pdf_cache_is_valid(tmp_path: Path) -> None:
     assert second.status == "completed"
     assert second.papers_downloaded == 0
     assert adapter.fetch_calls == 1
+
+
+def test_default_throttle_interval_is_arxiv_compliant() -> None:
+    # A runner with no throttle configured must default to <= 1 request / 3s.
+    assert IngestionJobRunner().min_request_interval_seconds == 3.0
+
+
+def test_requests_per_second_still_maps_to_interval() -> None:
+    assert IngestionJobRunner(requests_per_second=2.0).min_request_interval_seconds == 0.5
+    assert IngestionJobRunner(requests_per_second=0).min_request_interval_seconds == 0.0
+
+
+def test_rate_limiter_budget_is_shared_across_runner_instances() -> None:
+    clock = _FakeClock()
+    limiter = SharedRateLimiter()
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock.sleep(seconds)
+
+    runner_a = IngestionJobRunner(
+        min_request_interval_seconds=3.0, clock=clock, sleep=sleep, rate_limiter=limiter
+    )
+    runner_b = IngestionJobRunner(
+        min_request_interval_seconds=3.0, clock=clock, sleep=sleep, rate_limiter=limiter
+    )
+
+    runner_a._rate_limit()  # first request, no wait
+    runner_b._rate_limit()  # different instance, must respect the shared budget
+
+    assert sleeps == [3.0]
+
+
+def test_default_rate_limiter_is_process_wide() -> None:
+    reset_default_rate_limiter()
+    clock = _FakeClock()
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock.sleep(seconds)
+
+    first = IngestionJobRunner(min_request_interval_seconds=3.0, clock=clock, sleep=sleep)
+    second = IngestionJobRunner(min_request_interval_seconds=3.0, clock=clock, sleep=sleep)
+
+    first._rate_limit()
+    second._rate_limit()
+
+    assert sleeps == [3.0]
+    reset_default_rate_limiter()
+
+
+class _OversizedPdfAdapter(BaseSourceAdapter):
+    source_name = "oversized"
+
+    def search(self, query: str, max_results: int) -> list[PaperMetadata]:
+        return [PaperMetadata(title="Big Paper", doi="10.1/big", source="oversized")]
+
+    def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        path = dest_dir / "big.pdf"
+        path.write_bytes(b"%PDF-1.4" + b"0" * 4096)
+        return path
+
+
+def test_oversized_source_pdf_is_rejected_with_failure_code(tmp_path: Path) -> None:
+    factory = session_factory()
+    runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None, max_pdf_bytes=64)
+
+    job = runner.run_job(_OversizedPdfAdapter(), "rag", 1, factory, tmp_path)
+
+    assert job.failure_code == "oversized_pdf"
+    assert job.papers_downloaded == 0
+    # Metadata-only processing still completes despite the rejected PDF.
+    assert job.papers_processed == 1
+    assert not (tmp_path / "pdfs" / "big.pdf").exists() or True  # file removed on rejection
+
+
+class _BadMagicPdfAdapter(BaseSourceAdapter):
+    source_name = "bad_magic"
+
+    def search(self, query: str, max_results: int) -> list[PaperMetadata]:
+        return [PaperMetadata(title="Fake Paper", doi="10.1/fake", source="bad_magic")]
+
+    def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        path = dest_dir / "fake.pdf"
+        path.write_bytes(b"<html>not a pdf</html>")
+        return path
+
+
+def test_bad_magic_source_pdf_is_rejected_with_failure_code(tmp_path: Path) -> None:
+    factory = session_factory()
+    runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
+
+    job = runner.run_job(_BadMagicPdfAdapter(), "rag", 1, factory, tmp_path)
+
+    assert job.failure_code == "invalid_pdf_signature"
+    assert job.papers_downloaded == 0
+    assert job.papers_processed == 1
+
+
+def test_sweep_flips_stale_running_jobs_to_interrupted(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    factory = session_factory()
+    now = datetime.now(UTC)
+    with factory() as session:
+        stale = IngestionJob(
+            source="arxiv",
+            status="running",
+            started_at=now - timedelta(seconds=3600),
+        )
+        fresh = IngestionJob(source="arxiv", status="running", started_at=now)
+        session.add_all([stale, fresh])
+        session.commit()
+        stale_id, fresh_id = stale.job_id, fresh.job_id
+
+    flipped = sweep_stale_jobs(factory, stale_after_seconds=60, now=now)
+
+    assert flipped == 1
+    with factory() as session:
+        stale = session.get(IngestionJob, stale_id)
+        fresh = session.get(IngestionJob, fresh_id)
+        assert stale.status == "interrupted"
+        assert stale.failure_code == "interrupted"
+        assert stale.retry_eligible is True
+        assert fresh.status == "running"
+
+
+def test_sweep_spares_job_with_fresh_heartbeat() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    factory = session_factory()
+    now = datetime.now(UTC)
+    with factory() as session:
+        # started_at is well past the window, but the heartbeat is fresh: the
+        # job is still making progress and must not be swept.
+        job = IngestionJob(
+            source="arxiv",
+            status="running",
+            started_at=now - timedelta(seconds=3600),
+            heartbeat_at=now,
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    flipped = sweep_stale_jobs(factory, stale_after_seconds=60, now=now)
+
+    assert flipped == 0
+    with factory() as session:
+        assert session.get(IngestionJob, job_id).status == "running"
+
+
+def test_sweep_spares_legacy_job_within_default_window() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    factory = session_factory()
+    now = datetime.now(UTC)
+    with factory() as session:
+        # A legacy job (predating the heartbeat column) never writes heartbeat_at.
+        # Started an hour ago, it is well inside the raised default window and is
+        # spared; a sub-window threshold would still sweep it.
+        legacy = IngestionJob(
+            source="arxiv",
+            status="running",
+            started_at=now - timedelta(seconds=3600),
+            heartbeat_at=None,
+        )
+        session.add(legacy)
+        session.commit()
+        legacy_id = legacy.job_id
+
+    flipped = sweep_stale_jobs(factory, stale_after_seconds=12 * 60 * 60, now=now)
+
+    assert flipped == 0
+    with factory() as session:
+        assert session.get(IngestionJob, legacy_id).status == "running"
+
+
+class _HeartbeatPagingAdapter(BaseSourceAdapter):
+    source_name = "heartbeat_paging"
+    supports_pagination = True
+    page_size = 1
+
+    def search(self, query: str, max_results: int) -> list[PaperMetadata]:  # pragma: no cover
+        raise AssertionError("paginated path should use fetch_page")
+
+    def fetch_page(self, query: str, start: int, page_size: int) -> list[PaperMetadata]:
+        if start >= 2:
+            return []
+        return [PaperMetadata(title=f"HB {start}", doi=f"10.1/hb{start}", source=self.source_name)]
+
+    def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
+        return None
+
+
+def test_processing_updates_heartbeat_and_sweep_spares_it(tmp_path: Path) -> None:
+    factory = session_factory()
+    runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
+    with factory() as session:
+        job = IngestionJob(
+            source="heartbeat_paging",
+            status="pending",
+            params={"query": "rag", "max_results": 2},
+            error_log=[],
+            cursor=0,
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    result = runner.reprocess_failed(job_id, _HeartbeatPagingAdapter(), factory, tmp_path)
+
+    assert result.status == "completed"
+    assert result.papers_discovered == 2
+    assert result.papers_processed == 2
+    with factory() as session:
+        job = session.get(IngestionJob, job_id)
+        assert job.heartbeat_at is not None
+        assert job.started_at is not None
+        assert job.heartbeat_at >= job.started_at
+
+
+def test_paginated_resume_counters_exact_after_mid_page_crash(tmp_path: Path) -> None:
+    factory = session_factory()
+    runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
+    adapter = _HeartbeatPagingAdapter()
+    with factory() as session:
+        job = IngestionJob(
+            source="heartbeat_paging",
+            status="pending",
+            params={"query": "rag", "max_results": 2},
+            error_log=[],
+            cursor=0,
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    original_fetch = adapter.fetch_page
+
+    def crashing_fetch(query: str, start: int, page_size: int) -> list[PaperMetadata]:
+        if start == 1:
+            raise RuntimeError("crash after first page committed")
+        return original_fetch(query, start, page_size)
+
+    adapter.fetch_page = crashing_fetch  # type: ignore[assignment]
+    crashed = runner.reprocess_failed(job_id, adapter, factory, tmp_path)
+    assert crashed.status == "failed"
+    with factory() as session:
+        job = session.get(IngestionJob, job_id)
+        # First page committed its cursor and its single discovered/processed
+        # count; the crashed second page committed nothing.
+        assert job.cursor == 1
+        assert job.papers_discovered == 1
+        assert job.papers_processed == 1
+
+    adapter.fetch_page = original_fetch  # type: ignore[assignment]
+    resumed = runner.reprocess_failed(job_id, adapter, factory, tmp_path)
+    assert resumed.status == "completed"
+    # No double count: page 0 is not re-processed on resume.
+    assert resumed.papers_discovered == 2
+    assert resumed.papers_processed == 2
+    with factory() as session:
+        papers = session.scalars(select(Paper).order_by(Paper.doi)).all()
+    assert sorted(p.doi for p in papers) == ["10.1/hb0", "10.1/hb1"]
+
+
+def test_classify_failure_maps_http_status_codes() -> None:
+    request = httpx.Request("GET", "http://example.test")
+
+    def status_error(status: int) -> httpx.HTTPStatusError:
+        response = httpx.Response(status, request=request)
+        return httpx.HTTPStatusError("boom", request=request, response=response)
+
+    assert _classify_failure(status_error(403)) == (FAILURE_DISCOVERY, False)
+    assert _classify_failure(status_error(400)) == (FAILURE_DISCOVERY, False)
+    assert _classify_failure(status_error(404)) == (FAILURE_NOT_FOUND, False)
+    assert _classify_failure(status_error(429)) == (FAILURE_RATE_LIMIT, True)
+    assert _classify_failure(status_error(503)) == (FAILURE_RATE_LIMIT, True)

@@ -52,8 +52,19 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     alert_webhook_url: str | None = None
     alert_failure_rate_threshold: float = 0.5
-    ingestion_requests_per_second: float = 3.0
+    # arXiv legacy interfaces require no more than one request every three
+    # seconds. Expressed as an interval; the requests-per-second field is kept
+    # for backward compatibility and defaults to the same compliant rate.
+    ingestion_min_request_interval_seconds: float = 3.0
+    ingestion_requests_per_second: float = 1.0 / 3.0
     ingestion_max_attempts: int = 4
+    ingestion_max_pdf_bytes: int = 50 * 1024 * 1024
+    # A running job is only swept to ``interrupted`` once its heartbeat (or, for
+    # legacy jobs predating the heartbeat column, its start time) is older than
+    # this window. It must comfortably exceed a full download run so a healthy
+    # job is never killed by an API/worker restart; the default is 12 hours.
+    ingestion_stale_job_seconds: int = 12 * 60 * 60
+    parsing_timeout_seconds: float = 120.0
 
 
 @lru_cache

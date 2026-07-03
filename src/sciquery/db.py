@@ -24,6 +24,13 @@ _SQLITE_ADDITIVE_COLUMNS = (
     ("evaluation_runs", "random_seed", "INTEGER"),
     ("evaluation_runs", "hardware", "JSON"),
     ("evaluation_runs", "corpus_snapshot_id", "VARCHAR"),
+    ("ingestion_jobs", "heartbeat_at", "DATETIME"),
+    ("ingestion_jobs", "stage", "VARCHAR"),
+    ("ingestion_jobs", "attempt", "INTEGER DEFAULT 0"),
+    ("ingestion_jobs", "failure_code", "VARCHAR"),
+    ("ingestion_jobs", "retry_eligible", "BOOLEAN DEFAULT 0"),
+    ("ingestion_jobs", "quarantined", "BOOLEAN DEFAULT 0"),
+    ("ingestion_jobs", "cursor", "INTEGER"),
 )
 
 
