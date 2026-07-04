@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.ingestion.dedup import find_duplicate
-from sciquery.models import Paper, PaperVersion
+from sciquery.models import Paper, PaperVersion, SourceRecord
 from sciquery.schemas import PaperMetadata
 
 VERSIONED_FIELDS = ("title", "abstract", "year", "venue", "authors", "doi")
+
+# Cap on the serialized raw source payload persisted per ingest (FR-014).
+_MAX_PAYLOAD_BYTES = 64 * 1024
 
 
 def upsert_paper(
@@ -42,6 +47,7 @@ def upsert_paper(
         _record_version_if_changed(session, paper, meta, content_hash)
 
     _apply_metadata(paper, meta)
+    _record_source_version(paper, meta)
     if path:
         paper.pdf_path = str(path)
     if resolved_hash:
@@ -66,12 +72,15 @@ def upsert_paper(
         content_hash = resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(meta)
         _record_version_if_changed(session, paper, meta, content_hash)
         _apply_metadata(paper, meta)
+        _record_source_version(paper, meta)
         if path:
             paper.pdf_path = str(path)
         if resolved_hash:
             paper.pdf_hash = resolved_hash
         paper.metadata_confidence = metadata_confidence(meta, bool(path or resolved_hash))
         session.flush()
+    _record_source(session, paper, meta)
+    session.flush()
     return paper
 
 
@@ -99,6 +108,8 @@ def _apply_metadata(paper: Paper, meta: PaperMetadata) -> None:
         "source",
         "source_url",
         "pdf_url",
+        "license",
+        "source_updated_at",
     ):
         value = getattr(meta, field)
         if value is not None:
@@ -109,6 +120,87 @@ def _apply_metadata(paper: Paper, meta: PaperMetadata) -> None:
         paper.external_ids = {**(paper.external_ids or {}), **meta.external_ids}
     if meta.keywords:
         paper.keywords = meta.keywords
+
+
+def _record_source_version(paper: Paper, meta: PaperMetadata) -> None:
+    """Track the active arXiv source version and append version transitions.
+
+    Identity keys on the base arXiv id (FR-013); this records the current source
+    version on the paper and appends a ``{version, seen_at, source_updated_at}``
+    entry to ``version_history`` the first time each distinct version is seen, so
+    re-ingesting v2 over v1 updates in place while preserving the transition.
+    """
+    if not meta.arxiv_version:
+        return
+    history = list(paper.version_history or [])
+    already_recorded = bool(history) and history[-1].get("version") == meta.arxiv_version
+    if not already_recorded:
+        history.append(
+            {
+                "version": meta.arxiv_version,
+                "seen_at": datetime.now(UTC).isoformat(),
+                "source_updated_at": (
+                    meta.source_updated_at.isoformat() if meta.source_updated_at else None
+                ),
+            }
+        )
+        paper.version_history = history
+    paper.arxiv_version = meta.arxiv_version
+
+
+def _record_source(session: Session, paper: Paper, meta: PaperMetadata) -> None:
+    """Persist the raw source response for this ingest (FR-014).
+
+    Deduplicated on the payload hash so an identical re-ingest, or the
+    metadata-then-PDF double upsert of a single fetch, records one row.
+    """
+    if meta.raw_source is None and meta.license is None:
+        return
+    source = meta.source or paper.source
+    payload = _truncate_payload(meta.raw_source)
+    payload_sha = _payload_sha(source, payload, meta.license)
+    existing = session.scalar(
+        select(SourceRecord.id).where(
+            SourceRecord.paper_id == paper.paper_id,
+            SourceRecord.payload_sha256 == payload_sha,
+        )
+    )
+    if existing is not None:
+        return
+    session.add(
+        SourceRecord(
+            paper_id=paper.paper_id,
+            source=source,
+            adapter_revision=meta.adapter_revision,
+            license=meta.license,
+            source_updated_at=meta.source_updated_at,
+            raw_payload=payload,
+            payload_sha256=payload_sha,
+        )
+    )
+
+
+def _truncate_payload(raw_source: dict | None) -> dict | None:
+    if raw_source is None:
+        return None
+    encoded = json.dumps(raw_source, sort_keys=True, default=str)
+    if len(encoded.encode("utf-8")) <= _MAX_PAYLOAD_BYTES:
+        return raw_source
+    return {
+        "_truncated": True,
+        "original_bytes": len(encoded.encode("utf-8")),
+        "payload": encoded[:_MAX_PAYLOAD_BYTES],
+    }
+
+
+def _payload_sha(source: str | None, payload: dict | None, license_uri: str | None) -> str:
+    encoded = json.dumps(
+        {"source": source, "license": license_uri, "payload": payload},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _initialize_version(paper: Paper, content_hash: str) -> None:

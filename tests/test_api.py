@@ -29,7 +29,7 @@ from sciquery.graph import SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
 from sciquery.ingestion import IngestionJobRunner
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.models import Base, Chunk, Citation, GraphEdge, Paper
+from sciquery.models import Base, Chunk, Citation, GraphEdge, Paper, ParserRun
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
 from sciquery.retrieval.base import RetrievalMode
@@ -629,6 +629,95 @@ def test_reupload_same_pdf_replaces_chunks(api_world: ApiWorld, tmp_path: Path) 
         chunks = session.scalars(select(Chunk).where(Chunk.paper_id == paper.paper_id)).all()
 
     assert len(chunks) == 1
+
+
+def test_upload_indexes_new_paper_incrementally(api_world: ApiWorld, tmp_path: Path) -> None:
+    state = api_world.state
+    manager = state.index_manager
+    chunks_before = manager.namespaces["chunks"].index.count
+    papers_before = manager.namespaces["papers"].index.count
+    nodes_before = set(state.graph.graph.nodes)
+    token_before = state._read_index_token()
+
+    parsed = ParsedPaper(sections=[Section(name="Abstract", text="Fresh neural retrieval upload.")])
+    state.parser = lambda _path: parsed
+    pdf_path = tmp_path / "incremental.pdf"
+    _write_pdf(pdf_path, "Fresh neural retrieval upload.")
+    with pdf_path.open("rb") as handle:
+        payload = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "Fresh Neural Upload", "doi": "10.1/fresh"},
+            files={"file": ("incremental.pdf", handle.read(), "application/pdf")},
+        ).json()
+
+    new_id = payload["paper_id"]
+    assert payload["indexed"] is True
+    # Only the new paper's vectors are appended -- no full re-embed of the corpus.
+    assert manager.namespaces["chunks"].index.count == chunks_before + payload["chunks"]
+    assert manager.namespaces["papers"].index.count == papers_before + 1
+    # The graph gains exactly the new paper's node; existing nodes are untouched.
+    nodes_after = set(state.graph.graph.nodes)
+    assert nodes_after - nodes_before == {new_id}
+    assert nodes_before <= nodes_after
+    # The generation stamp is bumped so rq-mode API processes reload from disk.
+    assert state._read_index_token() != token_before
+    assert state._read_index_token() is not None
+    # Parser lineage (FR-018): the upload records a ParserRun linked to the paper.
+    with state.session_factory() as session:
+        runs = session.scalars(select(ParserRun).where(ParserRun.paper_id == new_id)).all()
+    assert len(runs) == 1
+    assert runs[0].input_sha256 is not None
+
+    # The new paper is retrievable immediately and existing papers still are.
+    new_hits = api_world.client.post(
+        "/retrieve",
+        json={
+            "query": "Fresh neural retrieval upload",
+            "retrieval_mode": "baseline_bm25",
+            "top_k": 5,
+        },
+    ).json()
+    assert new_id in [hit["paper_id"] for hit in new_hits]
+    existing_hits = api_world.client.post(
+        "/retrieve",
+        json={
+            "query": "Neural retrieval improves academic search",
+            "retrieval_mode": "baseline_bm25",
+            "top_k": 5,
+        },
+    ).json()
+    assert "p1" in [hit["paper_id"] for hit in existing_hits]
+
+
+def test_upload_full_rebuild_fallback_when_incremental_disabled(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    api_world.state.settings.enable_incremental_upload_indexing = False
+    parsed = ParsedPaper(
+        sections=[Section(name="Abstract", text="Rebuild neural retrieval upload.")]
+    )
+    api_world.state.parser = lambda _path: parsed
+    pdf_path = tmp_path / "rebuild.pdf"
+    _write_pdf(pdf_path, "Rebuild neural retrieval upload.")
+
+    with pdf_path.open("rb") as handle:
+        payload = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "Rebuild Neural Upload", "doi": "10.1/rebuild"},
+            files={"file": ("rebuild.pdf", handle.read(), "application/pdf")},
+        ).json()
+
+    assert payload["indexed"] is True
+    assert api_world.state._read_index_token() is not None
+    hits = api_world.client.post(
+        "/retrieve",
+        json={
+            "query": "Rebuild neural retrieval upload",
+            "retrieval_mode": "baseline_bm25",
+            "top_k": 5,
+        },
+    ).json()
+    assert payload["paper_id"] in [hit["paper_id"] for hit in hits]
 
 
 def test_ingest_source_and_job_status(api_world: ApiWorld) -> None:

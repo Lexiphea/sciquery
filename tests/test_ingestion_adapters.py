@@ -24,9 +24,11 @@ def test_arxiv_adapter_parses_atom_fixture() -> None:
         <title>  Test   Paper  </title>
         <summary>  A compact abstract. </summary>
         <published>2024-01-02T00:00:00Z</published>
+        <updated>2024-01-05T00:00:00Z</updated>
         <author><name>Ada Lovelace</name></author>
         <author><name>Grace Hopper</name></author>
         <link href="http://arxiv.org/pdf/2401.00001v1" title="pdf" type="application/pdf" />
+        <link rel="license" href="http://creativecommons.org/licenses/by/4.0/" />
       </entry>
     </feed>
     """
@@ -42,12 +44,30 @@ def test_arxiv_adapter_parses_atom_fixture() -> None:
     papers = adapter.search("rag", 1)
 
     assert len(papers) == 1
-    assert papers[0].arxiv_id == "2401.00001v1"
+    # Identity keys on the base id; the version is split off (FR-013).
+    assert papers[0].arxiv_id == "2401.00001"
+    assert papers[0].arxiv_version == "1"
     assert papers[0].title == "Test Paper"
     assert papers[0].authors == ["Ada Lovelace", "Grace Hopper"]
     assert papers[0].year == 2024
     assert papers[0].source == "arxiv"
     assert papers[0].pdf_url == "http://arxiv.org/pdf/2401.00001v1"
+    # License and raw source captured for the audit record (FR-014).
+    assert papers[0].license == "http://creativecommons.org/licenses/by/4.0/"
+    assert papers[0].source_updated_at is not None
+    assert papers[0].adapter_revision == "arxiv-2026-07-15"
+    assert papers[0].raw_source is not None
+    assert papers[0].raw_source["base_id"] == "2401.00001"
+    assert "atom_xml" in papers[0].raw_source
+
+
+def test_parse_arxiv_id_splits_base_and_version() -> None:
+    from sciquery.ingestion.arxiv import parse_arxiv_id
+
+    assert parse_arxiv_id("2401.00001v2") == ("2401.00001", "2")
+    assert parse_arxiv_id("2401.00001") == ("2401.00001", None)
+    assert parse_arxiv_id("cs.CL/9901001v1") == ("cs.CL/9901001", "1")
+    assert parse_arxiv_id("hep-th/9901001") == ("hep-th/9901001", None)
 
 
 def test_semantic_scholar_adapter_parses_json_fixture() -> None:
@@ -192,11 +212,12 @@ def test_arxiv_search_paginates_across_multiple_pages() -> None:
     papers = adapter.search("rag", 4)
 
     assert [p.arxiv_id for p in papers] == [
-        "2401.00001v1",
-        "2401.00002v1",
-        "2401.00003v1",
-        "2401.00004v1",
+        "2401.00001",
+        "2401.00002",
+        "2401.00003",
+        "2401.00004",
     ]
+    assert [p.arxiv_version for p in papers] == ["1", "1", "1", "1"]
     # max_results is reached exactly at the end of the second page, so no third
     # request is issued.
     assert seen_starts == [0, 2]

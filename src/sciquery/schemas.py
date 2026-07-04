@@ -21,6 +21,16 @@ class PaperMetadata(BaseModel):
     pdf_url: str | None = None
     external_ids: dict[str, str] = Field(default_factory=dict)
     keywords: list[str] = Field(default_factory=list)
+    # Ingestion lineage (FR-013/FR-014). ``arxiv_id`` holds the base identifier;
+    # ``arxiv_version`` carries the source version (``vN``) split from it so a
+    # paper's identity keys on the base id. ``license``/``source_updated_at`` are
+    # persisted onto the Paper; ``raw_source``/``adapter_revision`` feed the
+    # SourceRecord audit row.
+    arxiv_version: str | None = None
+    license: str | None = None
+    source_updated_at: datetime | None = None
+    adapter_revision: str | None = None
+    raw_source: dict | None = None
 
 
 class SearchRequest(BaseModel):

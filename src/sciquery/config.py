@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     citation_confidence_threshold: float = 0.7
     enable_reference_resolution: bool = True
     resolve_references_on_upload: bool = False
+    # Single-paper uploads index the new paper incrementally (embed/add only its
+    # vectors, extend the graph with its edges) instead of rebuilding every
+    # namespace, keyword index and the whole graph inside the request. Set False
+    # to fall back to the full-rebuild path (the batch-job behaviour).
+    enable_incremental_upload_indexing: bool = True
 
     ingestion_scheduler_enabled: bool = False
     ingestion_scheduler_interval_seconds: int = 60
@@ -78,6 +83,11 @@ class Settings(BaseSettings):
     # job is never killed by an API/worker restart; the default is 12 hours.
     ingestion_stale_job_seconds: int = 12 * 60 * 60
     parsing_timeout_seconds: float = 120.0
+
+    # Reference-following corpus expansion (ADR-004). Ingest the papers that the
+    # existing corpus cites so previously-unresolved citations become resolvable.
+    expansion_max_papers: int = 50
+    expansion_min_citation_count: int = 1
 
 
 @lru_cache

@@ -316,3 +316,68 @@ def test_parse_and_extract_pipeline(sample_pdf: Path) -> None:
     assert parsed.citation_contexts
     assert any(context.section_name == "Methods" for context in parsed.citation_contexts)
     assert any(context.intent == "comparison" for context in parsed.citation_contexts)
+
+
+def _parser_run_session():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from sciquery.models import Base
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
+    from sqlalchemy import select
+
+    from sciquery.models import ParserRun
+
+    factory = _parser_run_session()
+    with factory() as session:
+        parse_and_extract(sample_pdf, session=session, paper_id="paper-1")
+        session.commit()
+        runs = session.scalars(select(ParserRun)).all()
+
+    assert len(runs) == 1
+    run = runs[0]
+    assert run.paper_id == "paper-1"
+    assert run.parser_name == "pymupdf"
+    assert run.fallback is False
+    assert run.parser_revision == "pymupdf-2026-07-15"
+    assert run.input_sha256 and len(run.input_sha256) == 64
+    assert run.output_hash and len(run.output_hash) == 64
+    assert run.duration_ms is not None and run.duration_ms >= 0
+    assert isinstance(run.warnings, list)
+    assert run.quality_flags["reference_count"] == 3
+
+
+def test_parse_and_extract_marks_fallback_distinctly(tmp_path: Path) -> None:
+    from sqlalchemy import select
+
+    from sciquery.models import ParserRun
+
+    # A single line of prose with no headings yields no structured sections, so
+    # only the degraded fallback body path produces output.
+    path = tmp_path / "unstructured.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((72, 72), "Just a stray sentence with no headings at all.", fontsize=11)
+    doc.save(path)
+    doc.close()
+
+    factory = _parser_run_session()
+    with factory() as session:
+        parse_and_extract(path, session=session)
+        session.commit()
+        run = session.scalars(select(ParserRun)).one()
+
+    assert run.fallback is True
+    assert run.parser_name == "pymupdf-fallback"
+    assert "no_structured_sections" in run.warnings

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,9 @@ from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.schemas import PaperMetadata
 
 TAG_RE = re.compile(r"<[^>]+>")
+
+# Adapter revision recorded on each SourceRecord (FR-014).
+ADAPTER_REVISION = "crossref-2026-07-15"
 
 
 class CrossrefAdapter(BaseSourceAdapter):
@@ -68,6 +72,10 @@ class CrossrefAdapter(BaseSourceAdapter):
             pdf_url=pdf_url,
             external_ids={"doi": doi} if doi else {},
             keywords=[str(subject) for subject in item.get("subject", []) if subject],
+            license=_license(item),
+            source_updated_at=_deposited(item),
+            adapter_revision=ADAPTER_REVISION,
+            raw_source=item,
         )
 
 
@@ -99,3 +107,21 @@ def _clean_abstract(value: str | None) -> str | None:
     if not value:
         return None
     return " ".join(TAG_RE.sub("", value).split())
+
+
+def _license(item: dict[str, Any]) -> str | None:
+    for entry in item.get("license") or []:
+        if isinstance(entry, dict) and entry.get("URL"):
+            return str(entry["URL"])
+    return None
+
+
+def _deposited(item: dict[str, Any]) -> datetime | None:
+    for key in ("deposited", "indexed"):
+        stamp = item.get(key)
+        if isinstance(stamp, dict) and stamp.get("date-time"):
+            try:
+                return datetime.fromisoformat(str(stamp["date-time"]).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+    return None

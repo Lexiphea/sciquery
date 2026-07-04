@@ -42,6 +42,7 @@ class ParsedPaper(BaseModel):
     citation_contexts: list[CitationContext] = Field(default_factory=list)
     language: str | None = None
     parse_confidence: float | None = None
+    parse_duration_ms: float | None = None
 
 
 class BasePdfParser(ABC):

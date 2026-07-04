@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState, ComponentUnavailable
@@ -23,9 +23,17 @@ from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.dedup import normalize_doi, normalize_title
+from sciquery.ingestion.expand import (
+    EXPANSION_SOURCE,
+    ExpansionAdapter,
+    discover_expansion_candidates,
+    estimate_expansion,
+    run_expansion_job,
+)
 from sciquery.ingestion.pipeline import paper_index_text, run_existing_source_job
 from sciquery.models import Chunk, Citation, IngestionJob, Paper, ScheduledQuery
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
+from sciquery.parsing.pipeline import record_parser_run
 from sciquery.parsing.resolve import (
     AMBIGUITY_MARGIN,
     CONFIDENCE_ARXIV,
@@ -67,6 +75,14 @@ class SourceIngestRequest(BaseModel):
     categories: list[str] = Field(default_factory=list)
     date_from: date | None = None
     date_to: date | None = None
+
+
+class ExpandRequest(BaseModel):
+    """Reference-following expansion controls. Unset caps fall back to settings."""
+
+    max_papers: int | None = Field(default=None, ge=1, le=500)
+    min_citation_count: int | None = Field(default=None, ge=1)
+    dry_run: bool = False
 
 
 class JobStatusOut(JobStatus):
@@ -149,7 +165,6 @@ def upload_pdf(
         pdf_hash=hashlib.sha256(content).hexdigest(),
         parsed=parsed,
     )
-    state.rebuild_graph()
     return {
         "paper_id": result["paper_id"],
         "chunks": result["chunks"],
@@ -182,6 +197,8 @@ def process_ingested_paper(
         paper.language = parsed_paper.language
         paper.metadata_confidence = parsed_paper.parse_confidence or paper.metadata_confidence
         session.flush()
+        if pdf_path is not None and parsed_paper.sections:
+            record_parser_run(session, pdf_path, parsed_paper, paper.paper_id)
         session.execute(delete(Chunk).where(Chunk.paper_id == paper.paper_id))
         session.execute(delete(Citation).where(Citation.citing_paper_id == paper.paper_id))
         chunk_rows = _chunk_rows(parsed_paper, paper.paper_id, state)
@@ -195,7 +212,11 @@ def process_ingested_paper(
             "citations": len(parsed_paper.references),
         }
 
-    indexing = _index_uploaded_chunks(state) if refresh_indexes else {"indexed": False}
+    indexing = (
+        _index_uploaded_chunks(state, str(result["paper_id"]))
+        if refresh_indexes
+        else {"indexed": False}
+    )
     return {**result, "indexing": indexing}
 
 
@@ -251,6 +272,103 @@ def ingest_source(
     job_id = _create_ingestion_job(state, adapter.source_name, query, request.max_results)
     _enqueue_source_job(state, adapter, request.source, job_id, background_tasks)
     return {"job_id": job_id}
+
+
+@router.post("/ingest/expand")
+def ingest_expand(
+    request: ExpandRequest,
+    background_tasks: BackgroundTasks,
+    state: StateDep,
+) -> dict[str, object]:
+    """Ingest the papers the corpus cites so dangling citations become resolvable.
+
+    ``dry_run`` returns the ranked candidate report without writing anything.
+    Otherwise, arXiv-identified candidates are enqueued as an ``expand``
+    ingestion job; the job re-resolves older papers' citations against the new
+    corpus members and rebuilds the graph as a post-step.
+    """
+    max_papers = request.max_papers or state.settings.expansion_max_papers
+    min_citation_count = (
+        request.min_citation_count or state.settings.expansion_min_citation_count
+    )
+
+    if request.dry_run:
+        with state.session_factory() as session:
+            return estimate_expansion(
+                session,
+                max_papers=max_papers,
+                min_citation_count=min_citation_count,
+            )
+
+    with state.session_factory() as session:
+        candidates = discover_expansion_candidates(
+            session, min_citation_count=min_citation_count
+        )
+    arxiv_ids = [c.arxiv_id for c in candidates if c.arxiv_id is not None][:max_papers]
+    doi_only = sum(1 for c in candidates if c.arxiv_id is None)
+    if not arxiv_ids:
+        return {
+            "job_id": None,
+            "candidate_count": len(candidates),
+            "arxiv_candidate_count": 0,
+            "doi_only_candidate_count": doi_only,
+            "detail": "no arXiv-identified candidates to ingest",
+        }
+
+    if state.settings.task_queue != "background":
+        raise HTTPException(
+            status_code=422,
+            detail="Corpus expansion requires SCIQUERY_TASK_QUEUE=background.",
+        )
+
+    job_id = _create_expansion_job(state, arxiv_ids, min_citation_count)
+    adapter = ExpansionAdapter(arxiv_ids, state.adapter_for("arxiv"))
+    background_tasks.add_task(_run_expand_job, state, adapter, job_id)
+    return {
+        "job_id": job_id,
+        "arxiv_candidate_count": len(arxiv_ids),
+        "doi_only_candidate_count": doi_only,
+    }
+
+
+def _create_expansion_job(
+    state: AppState,
+    arxiv_ids: list[str],
+    min_citation_count: int,
+) -> str:
+    with state.session_factory() as session:
+        job = IngestionJob(
+            source=EXPANSION_SOURCE,
+            status="pending",
+            params={
+                "query": "",
+                "max_results": len(arxiv_ids),
+                "arxiv_ids": arxiv_ids,
+                "min_citation_count": min_citation_count,
+            },
+            error_log=[],
+            papers_discovered=0,
+            papers_downloaded=0,
+            papers_processed=0,
+            papers_failed=0,
+        )
+        session.add(job)
+        session.commit()
+        return job.job_id
+
+
+def _run_expand_job(state: AppState, adapter: ExpansionAdapter, job_id: str) -> None:
+    try:
+        run_expansion_job(state, adapter, job_id)
+    except Exception as exc:
+        with state.session_factory() as session:
+            job = session.get(IngestionJob, job_id)
+            if job is None:
+                return
+            job.status = "failed"
+            job.completed_at = datetime.now(UTC)
+            job.error_log = [*(job.error_log or []), str(exc)]
+            session.commit()
 
 
 @router.post("/jobs/{job_id}/retry", response_model=JobStatusOut)
@@ -508,22 +626,127 @@ def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> No
         )
 
 
-def _index_uploaded_chunks(state: AppState) -> dict[str, object]:
+def _index_uploaded_chunks(state: AppState, paper_id: str) -> dict[str, object]:
+    """Refresh indexes after a single-paper upload.
+
+    By default only the newly uploaded paper is indexed incrementally: its
+    chunk/paper/citation-context vectors are embedded and appended, the keyword
+    indexes are rebuilt off live objects and atomically swapped, and the graph
+    is extended with just this paper's edges. The full-rebuild path is kept for
+    ``enable_incremental_upload_indexing=False`` and for batch ingestion jobs.
+    """
     with state.session_factory() as session:
         chunk_count = session.query(Chunk).count()
     if not chunk_count:
-        _rebuild_bm25(state)
-        _rebuild_tfidf(state)
-        _rebuild_general_baseline_index(state)
         return {"indexed": False, "reason": "no chunks"}
     try:
-        _rebuild_vector_indexes(state)
-        _rebuild_bm25(state)
-        _rebuild_tfidf(state)
-        _rebuild_general_baseline_index(state)
+        if state.settings.enable_incremental_upload_indexing:
+            _index_paper_incrementally(state, paper_id)
+        else:
+            _rebuild_vector_indexes(state)
+            _rebuild_bm25(state)
+            _rebuild_tfidf(state)
+            _rebuild_general_baseline_index(state)
+            state.rebuild_graph()
     except Exception as exc:
         return {"indexed": False, "reason": str(exc)}
+    state.bump_index_generation()
     return {"indexed": True, "chunks": chunk_count}
+
+
+def _index_paper_incrementally(state: AppState, paper_id: str) -> None:
+    """Add only ``paper_id``'s vectors and graph edges, keeping keyword indexes atomic.
+
+    Serialised by the AppState write lock so concurrent uploads cannot interleave
+    their index writes. Keyword indexes are cheap to rebuild (< 0.1s at a few
+    thousand chunks) and are swapped in atomically via ``set_bm25``/``set_tfidf``,
+    so concurrent readers never observe an empty index.
+    """
+    with state.index_write_lock:
+        with state.session_factory() as session:
+            _add_paper_vectors(state, session, paper_id)
+            session.commit()
+        state.index_manager.save_all(Path(state.settings.index_dir))
+        _rebuild_bm25(state)
+        _rebuild_tfidf(state)
+        state.add_paper_to_graph(paper_id)
+        state.refresh_retrieval()
+
+
+def _add_paper_vectors(state: AppState, session: Session, paper_id: str) -> None:
+    paper = session.get(Paper, paper_id)
+    if paper is None:
+        return
+    chunk_rows = session.scalars(
+        select(Chunk).where(Chunk.paper_id == paper_id).order_by(Chunk.chunk_id)
+    ).all()
+    citations = session.scalars(
+        select(Citation)
+        .where(
+            Citation.citing_paper_id == paper_id,
+            Citation.context_sentence.is_not(None),
+        )
+        .order_by(Citation.citation_id)
+    ).all()
+
+    registry = EmbeddingRegistry(state.settings.index_dir)
+    paper_model = getattr(state.embedder, "model_name", state.settings.paper_embedding_model)
+
+    if chunk_rows:
+        chunk_vectors = state.embedder.embed_texts([chunk.text for chunk in chunk_rows])
+        state.index_manager.add_chunks([chunk.chunk_id for chunk in chunk_rows], chunk_vectors)
+        _assign_embedding_ids(session, chunk_rows, paper_model)
+        _set_incremental_registry_entry(state, registry, "chunks", paper_model, chunk_vectors)
+
+    paper_vectors = state.embedder.embed_texts([paper_index_text(paper, chunk_rows)])
+    state.index_manager.add_papers([paper_id], paper_vectors)
+    _set_incremental_registry_entry(state, registry, "papers", paper_model, paper_vectors)
+
+    if citations:
+        context_vectors = state.embedder.embed_texts(
+            [citation.context_sentence or "" for citation in citations]
+        )
+        state.index_manager.add_contexts(
+            [citation.citation_id for citation in citations], context_vectors
+        )
+        _set_incremental_registry_entry(
+            state, registry, "citation_contexts", paper_model, context_vectors
+        )
+
+    if state.settings.enable_general_baseline_index:
+        general_model = getattr(
+            state.general_embedder, "model_name", state.settings.general_embedding_model
+        )
+        general_vectors = state.general_embedder.embed_texts(
+            [f"{paper.title or ''} {paper.abstract or ''}".strip()]
+        )
+        state.index_manager.add_general_papers([paper_id], general_vectors)
+        _set_incremental_registry_entry(
+            state, registry, "general_papers", general_model, general_vectors
+        )
+
+
+def _assign_embedding_ids(session: Session, chunk_rows: list[Chunk], model: str) -> None:
+    max_existing = session.scalar(select(func.max(Chunk.embedding_id)))
+    next_id = (max_existing or -1) + 1
+    for offset, chunk in enumerate(chunk_rows):
+        chunk.embedding_id = next_id + offset
+        chunk.embedding_model = model
+
+
+def _set_incremental_registry_entry(
+    state: AppState,
+    registry: EmbeddingRegistry,
+    namespace: str,
+    model: str,
+    vectors: object,
+) -> None:
+    registry.set_entry(
+        namespace,
+        model,
+        int(vectors.shape[1]),  # type: ignore[union-attr]
+        count=state.index_manager.namespaces[namespace].index.count,
+    )
 
 
 def _rebuild_vector_indexes(state: AppState) -> None:

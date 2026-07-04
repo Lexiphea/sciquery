@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 from xml.etree import ElementTree
@@ -13,7 +15,19 @@ from sciquery.ingestion.base import (
 )
 from sciquery.schemas import PaperMetadata
 
-ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
+ATOM_NS = {
+    "atom": "http://www.w3.org/2005/Atom",
+    "arxiv": "http://arxiv.org/schemas/atom",
+}
+
+# Adapter revision recorded on each SourceRecord (FR-014) so an operator can
+# tell which adapter produced a captured payload and re-normalize after a change.
+ADAPTER_REVISION = "arxiv-2026-07-15"
+
+# Modern (YYMM.number) and legacy (archive[.SUBJ]/YYMMnumber) arXiv ids, each
+# optionally suffixed with vN.
+_MODERN_ID_RE = re.compile(r"^(\d{4}\.\d{4,5})(?:v(\d+))?$")
+_LEGACY_ID_RE = re.compile(r"^([a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v(\d+))?$")
 
 
 def _text(entry: ElementTree.Element, name: str) -> str | None:
@@ -26,11 +40,35 @@ def _arxiv_id(entry_id: str) -> str:
     return parsed.path.removeprefix("/abs/") if parsed.path else entry_id.rsplit("/", 1)[-1]
 
 
+def parse_arxiv_id(raw_id: str) -> tuple[str, str | None]:
+    """Split an arXiv id into ``(base_id, version)``.
+
+    The base id is the version-stable paper identity (FR-013); ``version`` is
+    the numeric ``vN`` suffix (as a string) or ``None`` when absent. Ids that do
+    not match a known arXiv form are returned unchanged with no version.
+    """
+    candidate = raw_id.strip()
+    for pattern in (_MODERN_ID_RE, _LEGACY_ID_RE):
+        match = pattern.match(candidate)
+        if match:
+            return match.group(1), match.group(2)
+    return candidate, None
+
+
 def _year(published: str | None) -> int | None:
     if not published or len(published) < 4:
         return None
     try:
         return int(published[:4])
+    except ValueError:
+        return None
+
+
+def _timestamp(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
 
@@ -78,16 +116,20 @@ class ArxivAdapter(BaseSourceAdapter):
         papers: list[PaperMetadata] = []
         for entry in root.findall("atom:entry", namespaces=ATOM_NS):
             entry_id = _text(entry, "id") or ""
-            arxiv_id = _arxiv_id(entry_id)
+            versioned_id = _arxiv_id(entry_id)
+            base_id, version = parse_arxiv_id(versioned_id)
             pdf_url = None
+            license_uri = None
             for link in entry.findall("atom:link", namespaces=ATOM_NS):
+                if link.attrib.get("rel") == "license":
+                    license_uri = link.attrib.get("href")
                 is_pdf = (
                     link.attrib.get("title") == "pdf"
                     or link.attrib.get("type") == "application/pdf"
                 )
-                if is_pdf:
+                if is_pdf and pdf_url is None:
                     pdf_url = link.attrib.get("href")
-                    break
+            license_uri = license_uri or _text(entry, "arxiv:license")
             authors = [
                 " ".join(name.text.split())
                 for name in entry.findall("atom:author/atom:name", namespaces=ATOM_NS)
@@ -98,18 +140,42 @@ class ArxivAdapter(BaseSourceAdapter):
                 for category in entry.findall("atom:category", namespaces=ATOM_NS)
                 if category.attrib.get("term")
             ]
+            updated = _text(entry, "updated")
+            published = _text(entry, "published")
+            raw_source = {
+                "id": entry_id,
+                "arxiv_id": versioned_id,
+                "base_id": base_id,
+                "version": version,
+                "title": _text(entry, "title"),
+                "summary": _text(entry, "summary"),
+                "published": published,
+                "updated": updated,
+                "authors": authors,
+                "categories": categories,
+                "license": license_uri,
+                "doi": _text(entry, "arxiv:doi"),
+                "journal_ref": _text(entry, "arxiv:journal_ref"),
+                "comment": _text(entry, "arxiv:comment"),
+                "atom_xml": ElementTree.tostring(entry, encoding="unicode"),
+            }
             papers.append(
                 PaperMetadata(
-                    arxiv_id=arxiv_id,
-                    title=_text(entry, "title") or arxiv_id,
+                    arxiv_id=base_id,
+                    arxiv_version=version,
+                    title=_text(entry, "title") or base_id,
                     abstract=_text(entry, "summary"),
                     authors=authors,
-                    year=_year(_text(entry, "published")),
+                    year=_year(published),
                     pdf_url=pdf_url or entry_id.replace("/abs/", "/pdf/"),
                     source="arxiv",
                     source_url=entry_id,
-                    external_ids={"arxiv_id": arxiv_id},
+                    external_ids={"arxiv_id": base_id},
                     keywords=categories,
+                    license=license_uri,
+                    source_updated_at=_timestamp(updated),
+                    adapter_revision=ADAPTER_REVISION,
+                    raw_source=raw_source,
                 )
             )
         return papers
