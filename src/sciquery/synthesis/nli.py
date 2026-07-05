@@ -1,0 +1,56 @@
+"""Local NLI entailment scoring for claim verification (CLAIM-VERIFICATION.md V4).
+
+An :class:`NliScorer` returns the probability that a premise (a cited evidence
+span) entails a hypothesis (a synthesized claim). It wraps a
+``sentence_transformers.CrossEncoder`` NLI model, loaded lazily as a singleton
+on the first :meth:`score` call -- the first synthesis request that reaches the
+NLI path therefore pays the one-time model load; later calls reuse it. A plain
+``scorer`` callable can be injected (tests) so no model is ever downloaded.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+
+# Injected per-pair scorer used by tests: (premise, hypothesis) -> P(entailment).
+ScoreFn = Callable[[str, str], float]
+
+DEFAULT_NLI_MODEL = "cross-encoder/nli-deberta-v3-xsmall"
+
+# cross-encoder/nli-deberta-v3-* emit 3 logits ordered
+# [contradiction, entailment, neutral]; entailment is index 1.
+_ENTAILMENT_INDEX = 1
+
+
+class NliScorer:
+    def __init__(self, model_name: str = DEFAULT_NLI_MODEL, scorer: ScoreFn | None = None) -> None:
+        self.model_name = model_name
+        self._scorer = scorer
+        self._model: object | None = None
+
+    def score(self, premise: str, hypothesis: str) -> float:
+        """Return P(premise entails hypothesis) in ``[0, 1]``."""
+
+        if self._scorer is not None:
+            return float(self._scorer(premise, hypothesis))
+        model = self._load_model()
+        logits = model.predict([(premise, hypothesis)])[0]  # type: ignore[attr-defined]
+        return _entailment_probability(logits)
+
+    def _load_model(self) -> object:
+        if self._model is None:
+            from sentence_transformers import CrossEncoder
+
+            self._model = CrossEncoder(self.model_name)
+        return self._model
+
+
+def _entailment_probability(logits: Sequence[float]) -> float:
+    values = [float(value) for value in logits]
+    if len(values) <= _ENTAILMENT_INDEX:
+        return 0.0
+    peak = max(values)
+    exps = [math.exp(value - peak) for value in values]
+    total = sum(exps)
+    return exps[_ENTAILMENT_INDEX] / total if total else 0.0

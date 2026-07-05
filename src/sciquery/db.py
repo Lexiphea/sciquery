@@ -4,14 +4,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from sciquery.config import Settings, get_settings
+from sciquery.logging import get_logger
 from sciquery.models import Base
 
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
+
+_logger = get_logger("sciquery.db")
 
 _SQLITE_ADDITIVE_COLUMNS = (
     ("papers", "keywords", "JSON"),
@@ -49,6 +53,61 @@ _SQLITE_ADDITIVE_COLUMNS = (
 )
 
 
+def _configure_sqlite_engine(engine: Engine) -> Engine:
+    """Enable WAL journaling and sane per-connection PRAGMAs for file-backed SQLite.
+
+    WAL greatly improves read/write concurrency (the API and the download worker
+    share one DB file). ``journal_mode=WAL`` persists in the file, so it only has
+    to take on some connection; ``busy_timeout`` and ``synchronous=NORMAL`` are
+    per-connection and reapplied on every connect. In-memory databases are left
+    untouched: WAL is meaningless there and StaticPool test engines must behave
+    exactly as before.
+
+    The WAL flip can fail with "database is locked" while another process holds
+    the file in a different journal mode (e.g. the live server). We log and carry
+    on rather than crash; a later connection/startup completes the flip.
+    """
+    if engine.dialect.name != "sqlite" or engine.url.database in (None, "", ":memory:"):
+        return engine
+
+    # Mutable flag so a busy WAL flip is retried on a later connection instead of
+    # being marked done after a failed attempt.
+    state = {"wal_enabled": False}
+
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            if not state["wal_enabled"]:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                row = cursor.fetchone()
+                mode = (row[0] if row else "").lower()
+                if mode == "wal":
+                    state["wal_enabled"] = True
+                else:
+                    _logger.warning(
+                        "sqlite_wal_flip_deferred",
+                        extra={"journal_mode": mode, "db": str(engine.url.database)},
+                    )
+        except OperationalError as exc:
+            _logger.warning(
+                "sqlite_pragma_failed",
+                extra={"error": str(exc), "db": str(engine.url.database)},
+            )
+        finally:
+            cursor.close()
+
+    return engine
+
+
+def _make_engine(db_url: str) -> Engine:
+    connect_args = {"check_same_thread": False} if db_url.startswith("sqlite") else {}
+    engine = create_engine(db_url, future=True, connect_args=connect_args)
+    return _configure_sqlite_engine(engine)
+
+
 def _ensure_sqlite_dir(db_url: str) -> None:
     prefix = "sqlite:///"
     if db_url.startswith(prefix):
@@ -61,13 +120,11 @@ def get_engine(settings: Settings | None = None) -> Engine:
     global _engine, _SessionLocal
     if settings is not None and _engine is not None and str(_engine.url) != settings.db_url:
         _ensure_sqlite_dir(settings.db_url)
-        connect_args = {"check_same_thread": False} if settings.db_url.startswith("sqlite") else {}
-        return create_engine(settings.db_url, future=True, connect_args=connect_args)
+        return _make_engine(settings.db_url)
     if _engine is None:
         settings = settings or get_settings()
         _ensure_sqlite_dir(settings.db_url)
-        connect_args = {"check_same_thread": False} if settings.db_url.startswith("sqlite") else {}
-        _engine = create_engine(settings.db_url, future=True, connect_args=connect_args)
+        _engine = _make_engine(settings.db_url)
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _engine
 

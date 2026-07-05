@@ -36,6 +36,7 @@ from sciquery.parsing.resolve import (
 )
 from sciquery.retrieval import CrossEncoderReranker, Retriever
 from sciquery.synthesis import BaseLLMProvider, Synthesizer, get_provider
+from sciquery.synthesis.nli import NliScorer
 
 SessionFactory = Callable[[], Session]
 ParserFn = Callable[[Path], ParsedPaper]
@@ -261,6 +262,11 @@ class AppState:
     @property
     def synthesizer(self) -> Any:
         if self._synthesizer is _UNSET:
+            nli_scorer = (
+                NliScorer(self.settings.synthesis_nli_model)
+                if self.settings.synthesis_nli_enabled
+                else None
+            )
             self._synthesizer = Synthesizer(
                 self.llm_provider,
                 self.metadata_lookup,
@@ -269,6 +275,10 @@ class AppState:
                 max_spans_per_source=self.settings.synthesis_max_spans_per_source,
                 max_evidence_tokens=self.settings.synthesis_max_evidence_tokens,
                 output_tokens=self.settings.synthesis_output_tokens,
+                nli_enabled=self.settings.synthesis_nli_enabled,
+                nli_scorer=nli_scorer,
+                nli_entailment_threshold=self.settings.synthesis_nli_entailment_threshold,
+                nli_partial_threshold=self.settings.synthesis_nli_partial_threshold,
             )
         return self._synthesizer
 

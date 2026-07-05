@@ -1,11 +1,39 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.base import SynthesisResult
+
+
+class SearchFilters(BaseModel):
+    """Typed candidate filters applied at the ANN layer (dense) and post-hoc
+    (sparse/graph). ``categories`` matches persisted ``field_of_study``/
+    ``keywords`` (Paper has no dedicated categories column)."""
+
+    year_min: int | None = None
+    year_max: int | None = None
+    venue: str | None = None
+    source: str | None = None
+    categories: list[str] | None = None
+
+    def to_filter_dict(self) -> dict[str, Any]:
+        """Compact dict (only set fields) consumed by the retrieval service."""
+        data: dict[str, Any] = {}
+        if self.year_min is not None:
+            data["year_min"] = self.year_min
+        if self.year_max is not None:
+            data["year_max"] = self.year_max
+        if self.venue is not None:
+            data["venue"] = self.venue
+        if self.source is not None:
+            data["source"] = self.source
+        if self.categories:
+            data["categories"] = list(self.categories)
+        return data
 
 
 class PaperMetadata(BaseModel):

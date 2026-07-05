@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -59,6 +60,7 @@ class Retriever(BaseRetriever):
         overfetch_factor: int = 4,
         max_per_paper: int = 2,
         current_year: int | None = None,
+        parallel_channels: bool = True,
     ) -> None:
         self.embedder = embedder
         self.index_manager = index_manager
@@ -74,6 +76,7 @@ class Retriever(BaseRetriever):
         self.overfetch_factor = max(1, overfetch_factor)
         self.max_per_paper = max(1, max_per_paper)
         self.current_year = current_year or datetime.now(UTC).year
+        self.parallel_channels = parallel_channels
 
     def retrieve(
         self,
@@ -109,49 +112,68 @@ class Retriever(BaseRetriever):
 
         if mode == RetrievalMode.semantic_only:
             with report.stage("semantic"):
-                items = self._semantic_items(query, fetch_k)
+                items = self._semantic_items(query, fetch_k, filters)
         elif mode == RetrievalMode.baseline_bm25:
             with report.stage("sparse"):
-                items = self._bm25_items(query, fetch_k)
+                items = self._bm25_items(query, fetch_k, filters)
         elif mode == RetrievalMode.baseline_tfidf:
             with report.stage("sparse"):
-                items = self._tfidf_items(query, fetch_k)
+                items = self._tfidf_items(query, fetch_k, filters)
         elif mode == RetrievalMode.baseline_dense_general:
             with report.stage("semantic"):
-                items = self._general_dense_items(query, fetch_k)
+                items = self._general_dense_items(query, fetch_k, filters)
         elif mode == RetrievalMode.citation_only:
-            items = self._citation_only_items(query, fetch_k, resolved, report, max_hops=hops)
+            items = self._citation_only_items(
+                query, fetch_k, resolved, report, filters, max_hops=hops
+            )
         elif mode == RetrievalMode.graph_expanded:
-            items = self._graph_expanded_items(query, fetch_k, resolved, report, max_hops=hops)
+            items = self._graph_expanded_items(
+                query, fetch_k, resolved, report, filters, max_hops=hops
+            )
             items = self._rerank_if_enabled(query, items, resolved, report)
         elif mode == RetrievalMode.ablation_no_graph:
             items = self._hybrid_items(
-                query, fetch_k, resolved, report, include_graph=False, rerank=True, max_hops=hops
+                query, fetch_k, resolved, report, filters,
+                include_graph=False, rerank=True, max_hops=hops,
             )
         elif mode == RetrievalMode.ablation_no_reranker:
             items = self._hybrid_items(
-                query, fetch_k, resolved, report, include_graph=True, rerank=False, max_hops=hops
+                query, fetch_k, resolved, report, filters,
+                include_graph=True, rerank=False, max_hops=hops,
             )
         else:
             items = self._hybrid_items(
-                query, fetch_k, resolved, report, include_graph=True, rerank=True, max_hops=hops
+                query, fetch_k, resolved, report, filters,
+                include_graph=True, rerank=True, max_hops=hops,
             )
 
         report.candidate_counts["fused"] = len(items)
-        return self._finish(items, top_k, filters), report
+        final = self._finish(items, top_k, filters)
+        # A filtered query that cannot fill top_k means the filter admitted fewer
+        # matches than requested (selectivity short-fill), not that ANN dropped
+        # reachable matches -- surface it so callers can distinguish the two.
+        if filters and len(final) < top_k:
+            report.degrade("filtered_results_incomplete")
+        return final, report
 
     def _fetch_k(self, top_k: int, policy: ModePolicy) -> int:
         if policy.candidate_k is not None:
             return max(policy.candidate_k, top_k)
         return max(top_k * self.overfetch_factor, top_k)
 
-    def _semantic_items(self, query: str, k: int) -> list[RetrievedItem]:
+    def _semantic_items(
+        self, query: str, k: int, filters: dict | None = None
+    ) -> list[RetrievedItem]:
         vector = self.embedder.embed_query(query)
-        results = self.index_manager.search_chunks(vector, k)
+        results = self.index_manager.search_chunks(
+            vector, k, allow_ids=self._chunk_predicate(filters)
+        )
         if results:
             return [self._chunk_item(chunk_id, score, "semantic") for chunk_id, score in results]
 
-        paper_results = self.index_manager.search_papers(vector, k)
+        paper_results = self.index_manager.search_papers(
+            vector, k, allow_ids=self._paper_predicate(filters)
+        )
         return [
             self._paper_item(
                 paper_id,
@@ -162,25 +184,36 @@ class Retriever(BaseRetriever):
             for paper_id, score in paper_results
         ]
 
-    def _bm25_items(self, query: str, k: int) -> list[RetrievedItem]:
+    def _bm25_items(
+        self, query: str, k: int, filters: dict | None = None
+    ) -> list[RetrievedItem]:
         if self.bm25 is None:
             return []
+        # BM25 scores the whole corpus, so it has no ANN candidate-exploration
+        # step to lose filtered matches in; overfetching then post-filtering in
+        # ``_finish`` (paper-level) recovers full top-k under selective filters.
+        fetch = k * self.overfetch_factor if filters else k
         return [
             self._keyword_item(doc_id, score, "bm25")
-            for doc_id, score in self.bm25.search(query, k)
+            for doc_id, score in self.bm25.search(query, fetch)
         ]
 
-    def _tfidf_items(self, query: str, k: int) -> list[RetrievedItem]:
+    def _tfidf_items(
+        self, query: str, k: int, filters: dict | None = None
+    ) -> list[RetrievedItem]:
         if self.tfidf is None:
             raise ComponentUnavailable("TF-IDF baseline index is not available.")
         if _keyword_index_is_empty(self.tfidf):
             raise ComponentUnavailable("TF-IDF baseline index is empty.")
+        fetch = k * self.overfetch_factor if filters else k
         return [
             self._keyword_item(doc_id, score, "tfidf")
-            for doc_id, score in self.tfidf.search(query, k)
+            for doc_id, score in self.tfidf.search(query, fetch)
         ]
 
-    def _general_dense_items(self, query: str, k: int) -> list[RetrievedItem]:
+    def _general_dense_items(
+        self, query: str, k: int, filters: dict | None = None
+    ) -> list[RetrievedItem]:
         if self.general_embedder is None:
             raise ComponentUnavailable("General dense baseline embedder is not available.")
         if self.index_manager.namespaces["general_papers"].index.count == 0:
@@ -193,7 +226,9 @@ class Retriever(BaseRetriever):
                 {"general_dense": score},
                 "general-purpose dense match on abstract",
             )
-            for paper_id, score in self.index_manager.search_general_papers(vector, k)
+            for paper_id, score in self.index_manager.search_general_papers(
+                vector, k, allow_ids=self._paper_predicate(filters)
+            )
         ]
 
     def _citation_only_items(
@@ -202,6 +237,7 @@ class Retriever(BaseRetriever):
         k: int,
         policy: ModePolicy,
         report: RetrievalReport,
+        filters: dict | None = None,
         *,
         max_hops: int,
     ) -> list[RetrievedItem]:
@@ -209,10 +245,11 @@ class Retriever(BaseRetriever):
             report.degrade("graph_unavailable")
             return []
         with report.stage("semantic"):
-            seeds = self._semantic_items(query, k)
+            seeds = self._semantic_items(query, k, filters)
         seed_ids = self._seed_paper_ids(seeds)
         with report.stage("graph"):
             candidates = self._citation_candidates(seed_ids, policy, report, max_hops=max_hops)
+            candidates = self._filter_candidates(candidates, filters)
             graph_scores = self._graph_scores(query, candidates, seed_ids, {})
         report.candidate_counts["graph"] = len(candidates)
         return [
@@ -235,11 +272,12 @@ class Retriever(BaseRetriever):
         k: int,
         policy: ModePolicy,
         report: RetrievalReport,
+        filters: dict | None = None,
         *,
         max_hops: int,
     ) -> list[RetrievedItem]:
         with report.stage("semantic"):
-            seeds = self._semantic_items(query, k)
+            seeds = self._semantic_items(query, k, filters)
         if self.graph is None:
             report.degrade("graph_unavailable")
             return seeds
@@ -248,6 +286,7 @@ class Retriever(BaseRetriever):
         semantic_scores = self._paper_semantic_scores(seeds)
         with report.stage("graph"):
             expanded = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
+            expanded = self._filter_candidates(expanded, filters)
             candidates = list(dict.fromkeys([*seed_ids, *expanded]))
             graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
         report.candidate_counts["graph"] = len(expanded)
@@ -274,16 +313,25 @@ class Retriever(BaseRetriever):
         k: int,
         policy: ModePolicy,
         report: RetrievalReport,
+        filters: dict | None = None,
         *,
         include_graph: bool,
         rerank: bool,
         max_hops: int,
     ) -> list[RetrievedItem]:
-        with report.stage("semantic"):
-            semantic = self._semantic_items(query, k)
+        # Dense and sparse are independent channels; run them concurrently
+        # (FR-003). hnswlib/numpy release the GIL, so a thread pool overlaps
+        # their latency. Assembly order stays fixed for deterministic fusion.
+        channel_results = self._run_channels(
+            {
+                "semantic": lambda: self._semantic_items(query, k, filters),
+                "sparse": lambda: self._bm25_items(query, k, filters),
+            },
+            report,
+        )
+        semantic = channel_results["semantic"]
+        bm25 = channel_results["sparse"]
         report.candidate_counts["semantic"] = len(semantic)
-        with report.stage("sparse"):
-            bm25 = self._bm25_items(query, k)
         report.candidate_counts["sparse"] = len(bm25)
         if include_graph and self.bm25 is None:
             report.degrade("sparse_unavailable")
@@ -294,6 +342,7 @@ class Retriever(BaseRetriever):
             semantic_scores = self._paper_semantic_scores(semantic)
             with report.stage("graph"):
                 candidates = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
+                candidates = self._filter_candidates(candidates, filters)
                 candidates = self._gate_graph_only(query, candidates, semantic_scores, policy)
                 graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
             report.candidate_counts["graph"] = len(candidates)
@@ -316,6 +365,61 @@ class Retriever(BaseRetriever):
         elif self.reranker is not None:
             report.degrade("reranker_disabled")
         return items
+
+    def _run_channels(
+        self,
+        channels: dict[str, Callable[[], list[RetrievedItem]]],
+        report: RetrievalReport,
+    ) -> dict[str, list[RetrievedItem]]:
+        """Run named retrieval channels and record per-channel wall timings.
+
+        A channel exception degrades the query (its results become empty and a
+        ``<name>_channel_failed`` diagnostic is recorded) rather than failing the
+        whole request. Results are gathered in ``channels`` insertion order, so
+        the concurrent path assembles identically to the sequential one.
+        """
+        results: dict[str, list[RetrievedItem]] = {}
+        if not self.parallel_channels:
+            for name, fn in channels.items():
+                items, elapsed, failed = _timed_call(fn)
+                results[name] = items
+                if failed:
+                    report.degrade(f"{name}_channel_failed")
+                _record_stage(report, name, elapsed)
+            return results
+
+        with ThreadPoolExecutor(max_workers=len(channels)) as pool:
+            futures = {name: pool.submit(_timed_call, fn) for name, fn in channels.items()}
+            for name in channels:
+                items, elapsed, failed = futures[name].result()
+                results[name] = items
+                if failed:
+                    report.degrade(f"{name}_channel_failed")
+                _record_stage(report, name, elapsed)
+        return results
+
+    def _paper_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
+        if not filters:
+            return None
+        return lambda paper_id: self._matches_filters(paper_id, filters)
+
+    def _chunk_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
+        if not filters:
+            return None
+
+        def predicate(chunk_id: str) -> bool:
+            chunk = self._lookup_chunk(chunk_id)
+            paper_id = str(chunk.get("paper_id") or chunk_id)
+            return self._matches_filters(paper_id, filters)
+
+        return predicate
+
+    def _filter_candidates(self, candidates: list[str], filters: dict | None) -> list[str]:
+        if not filters:
+            return candidates
+        return [
+            paper_id for paper_id in candidates if self._matches_filters(paper_id, filters)
+        ]
 
     def _rerank_if_enabled(
         self,
@@ -526,9 +630,10 @@ class Retriever(BaseRetriever):
             return False
         if filters.get("venue") is not None and metadata.get("venue") != filters["venue"]:
             return False
-        return not (
-            filters.get("source") is not None and metadata.get("source") != filters["source"]
-        )
+        if filters.get("source") is not None and metadata.get("source") != filters["source"]:
+            return False
+        categories = filters.get("categories")
+        return not categories or _matches_categories(metadata, categories)
 
     def _seed_paper_ids(self, items: list[RetrievedItem]) -> list[str]:
         return list(dict.fromkeys(item.paper_id for item in items))
@@ -678,6 +783,43 @@ class Retriever(BaseRetriever):
             return "seed paper"
         metadata = self.metadata_lookup(paper_id) or {}
         return str(metadata.get("title") or paper_id)
+
+
+def _timed_call(
+    fn: Callable[[], list[RetrievedItem]],
+) -> tuple[list[RetrievedItem], float, bool]:
+    """Run ``fn`` and return (items, elapsed_ms, failed).
+
+    A channel failure is captured (empty items, ``failed=True``) rather than
+    propagated, so one channel's exception degrades the query instead of
+    aborting it.
+    """
+    start = time.perf_counter()
+    try:
+        items = fn()
+    except Exception:  # noqa: BLE001 - a channel failure degrades, never aborts
+        return [], (time.perf_counter() - start) * 1000, True
+    return items, (time.perf_counter() - start) * 1000, False
+
+
+def _record_stage(report: RetrievalReport, name: str, elapsed_ms: float) -> None:
+    report.stage_timings_ms[name] = round(
+        report.stage_timings_ms.get(name, 0.0) + elapsed_ms, 3
+    )
+
+
+def _matches_categories(metadata: Mapping[str, Any], categories: list[str]) -> bool:
+    """Match persisted category-like metadata against requested categories.
+
+    Paper has no ``categories`` column; ``field_of_study`` and ``keywords`` are
+    the persisted category-like fields. Matches on either, case-insensitively.
+    """
+    wanted = {str(value).lower() for value in categories}
+    field_of_study = metadata.get("field_of_study")
+    if isinstance(field_of_study, str) and field_of_study.lower() in wanted:
+        return True
+    keywords = metadata.get("keywords") or []
+    return any(isinstance(kw, str) and kw.lower() in wanted for kw in keywords)
 
 
 def _context_candidate_id(context: Mapping[str, Any], candidates: set[str]) -> str | None:

@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import fitz
 import numpy as np
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -29,7 +33,15 @@ from sciquery.graph import SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
 from sciquery.ingestion import IngestionJobRunner
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.models import Base, Chunk, Citation, GraphEdge, Paper, ParserRun
+from sciquery.models import (
+    Base,
+    Chunk,
+    Citation,
+    GraphEdge,
+    IdempotencyRecord,
+    Paper,
+    ParserRun,
+)
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
 from sciquery.retrieval.base import RetrievalMode
@@ -169,6 +181,73 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/p1/citations").json()[0]["cited_paper_id"] == "p2"
     assert api_world.client.get("/papers/p1/cited-by").json()[0]["citing_paper_id"] == "p3"
     assert api_world.client.get("/papers/missing").status_code == 404
+
+
+def test_citations_endpoint_joins_titles_and_reports_resolution(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citation_id="x-unresolved",
+                citing_paper_id="p1",
+                cited_paper_id=None,
+                raw_reference="Doe et al. A dangling reference. 2019.",
+                citation_marker="7",
+                resolution_method=None,
+            )
+        )
+        session.commit()
+
+    rows = api_world.client.get("/papers/p1/citations").json()
+    by_id = {row["citation_id"]: row for row in rows}
+
+    resolved = by_id["x1"]
+    assert resolved["cited_paper_id"] == "p2"
+    assert resolved["cited_title"] == "Citation Graphs"
+    assert resolved["context_sentence"] == "Neural retrieval cites graph work."
+    # snake_case fields the drawer renders are always present, even when null.
+    assert "resolution_method" in resolved
+    assert "context_paragraph" in resolved
+    assert "citation_marker" in resolved
+
+    unresolved = by_id["x-unresolved"]
+    assert unresolved["cited_paper_id"] is None
+    assert unresolved["cited_title"] is None
+    assert unresolved["raw_reference"].startswith("Doe et al.")
+    assert unresolved["citation_marker"] == "7"
+
+
+def test_cited_by_endpoint_returns_incoming_citing_context(api_world: ApiWorld) -> None:
+    rows = api_world.client.get("/papers/p1/cited-by").json()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["citing_paper_id"] == "p3"
+    assert row["citing_title"] == "Survey of Retrieval"
+    assert row["context_sentence"] == "Survey cites neural retrieval."
+
+
+def test_citation_endpoints_404_on_unknown_paper(api_world: ApiWorld) -> None:
+    assert api_world.client.get("/papers/missing/citations").status_code == 404
+    assert api_world.client.get("/papers/missing/cited-by").status_code == 404
+
+
+def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add_all(
+            Citation(citing_paper_id="p2", cited_paper_id=None, raw_reference=f"ref {index}")
+            for index in range(205)
+        )
+        session.commit()
+
+    rows = api_world.client.get("/papers/p2/citations").json()
+    assert len(rows) == 200
+
+
+def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
+    text = api_world.client.get("/").text
+    assert text.count("SciQuery") >= 1
+    assert '"/citations"' in text
+    assert '"/cited-by"' in text
+    assert 'id="drawer"' in text
 
 
 def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:
@@ -322,6 +401,155 @@ def test_idempotency_store_caps_entries_and_drops_oldest() -> None:
     assert replay.status_code == 200
     assert replay.json()["calls"] == 4
     assert len(calls) == 4
+
+
+def _idempotent_db_app(engine, ttl_seconds: int = 300) -> tuple[FastAPI, object, list[int]]:
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    app = FastAPI()
+    calls: list[int] = []
+    fail = {"on": False}
+
+    @app.post("/echo")
+    def echo(payload: dict) -> dict:
+        calls.append(1)
+        return {"calls": len(calls), "echo": payload}
+
+    @app.post("/maybe")
+    def maybe(payload: dict) -> JSONResponse:
+        del payload
+        calls.append(1)
+        status = 503 if fail["on"] else 200
+        return JSONResponse({"calls": len(calls)}, status_code=status)
+
+    app.state.app_state = SimpleNamespace(session_factory=factory)
+    app.state.fail = fail
+    app.add_middleware(IdempotencyMiddleware, ttl_seconds=ttl_seconds)
+    return app, factory, calls
+
+
+def test_idempotency_db_replay_survives_restart(tmp_path: Path) -> None:
+    db_path = tmp_path / "idem.db"
+    url = f"sqlite:///{db_path}"
+
+    engine1 = create_engine(url, connect_args={"check_same_thread": False})
+    app1, _factory1, calls1 = _idempotent_db_app(engine1)
+    first = TestClient(app1).post("/echo", json={"v": 1}, headers={"Idempotency-Key": "k1"})
+    assert first.status_code == 200
+    assert len(calls1) == 1
+
+    # A fresh app instance sharing the same DB file (i.e. a restart / second
+    # worker) replays from the durable record without re-executing the handler.
+    engine2 = create_engine(url, connect_args={"check_same_thread": False})
+    app2, _factory2, calls2 = _idempotent_db_app(engine2)
+    client2 = TestClient(app2)
+    replay = client2.post("/echo", json={"v": 1}, headers={"Idempotency-Key": "k1"})
+    assert replay.status_code == 200
+    assert replay.json() == first.json()
+    assert calls2 == []
+
+    conflict = client2.post("/echo", json={"v": 2}, headers={"Idempotency-Key": "k1"})
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def test_idempotency_db_ttl_expiry_overwrites(tmp_path: Path) -> None:
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    app, factory, calls = _idempotent_db_app(engine, ttl_seconds=60)
+    with factory() as session:
+        session.add(
+            IdempotencyRecord(
+                key="stale",
+                method="POST",
+                path="/echo",
+                body_sha256="deadbeef",
+                status_code=200,
+                response_body=b'{"stale": true}',
+                content_type="application/json",
+                created_at=datetime.now(UTC) - timedelta(seconds=120),
+            )
+        )
+        session.commit()
+
+    resp = TestClient(app).post("/echo", json={"fresh": 1}, headers={"Idempotency-Key": "stale"})
+    # The record is older than the TTL, so it is treated as absent: the handler
+    # re-executes and the fresh response is returned, not the stale body.
+    assert resp.status_code == 200
+    assert resp.json()["echo"] == {"fresh": 1}
+    assert len(calls) == 1
+
+
+def test_idempotency_db_does_not_store_5xx(tmp_path: Path) -> None:
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    app, _factory, calls = _idempotent_db_app(engine)
+    client = TestClient(app)
+
+    app.state.fail["on"] = True
+    failed = client.post("/maybe", json={"v": 1}, headers={"Idempotency-Key": "m1"})
+    assert failed.status_code == 503
+
+    # A 5xx must not be persisted; with the dependency healthy the same key
+    # re-executes rather than replaying the 503.
+    app.state.fail["on"] = False
+    retried = client.post("/maybe", json={"v": 1}, headers={"Idempotency-Key": "m1"})
+    assert retried.status_code == 200
+    assert len(calls) == 2
+
+
+def test_idempotency_db_concurrent_insert_race(monkeypatch, tmp_path: Path) -> None:
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    app, factory, _calls = _idempotent_db_app(engine)
+    client = TestClient(app)
+
+    # Force every lookup to miss so the store path always runs, then seed the
+    # row the "winning" concurrent request already committed. The insert then
+    # loses on the PK and must resolve via the IntegrityError path.
+    monkeypatch.setattr(IdempotencyMiddleware, "_db_lookup", lambda *a, **k: None)
+
+    winner_body = b'{"v":1}'
+    winner_fp = hashlib.sha256(b"POST /echo\n" + winner_body).hexdigest()
+    with factory() as session:
+        session.add(
+            IdempotencyRecord(
+                key="race-replay",
+                method="POST",
+                path="/echo",
+                body_sha256=winner_fp,
+                status_code=200,
+                response_body=b'{"winner": true}',
+                content_type="application/json",
+                created_at=datetime.now(UTC),
+            )
+        )
+        session.add(
+            IdempotencyRecord(
+                key="race-conflict",
+                method="POST",
+                path="/echo",
+                body_sha256="0" * 64,
+                status_code=200,
+                response_body=b'{"winner": true}',
+                content_type="application/json",
+                created_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+    headers = {"Idempotency-Key": "race-replay", "Content-Type": "application/json"}
+    replay = client.post("/echo", content=winner_body, headers=headers)
+    assert replay.status_code == 200
+    assert replay.json() == {"winner": True}
+
+    headers = {"Idempotency-Key": "race-conflict", "Content-Type": "application/json"}
+    conflict = client.post("/echo", content=b'{"v":9}', headers=headers)
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
 
 
 def test_retry_after_header_is_emitted_for_retryable_problem(api_world: ApiWorld) -> None:

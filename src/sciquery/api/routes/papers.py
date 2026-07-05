@@ -4,14 +4,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
 from sciquery.models import Chunk, Citation, Paper
-from sciquery.schemas import ChunkOut, CitationOut, PaperOut
+from sciquery.schemas import ChunkOut, PaperOut
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 StateDep = Annotated[AppState, Depends(get_state)]
+
+# Detail views list a paper's near neighbourhood, not its whole history; cap the
+# rows so a heavily cited paper cannot return an unbounded payload.
+CITATION_LIST_CAP = 200
 
 
 @router.get("", response_model=list[PaperOut])
@@ -60,28 +65,43 @@ def get_chunks(paper_id: str, state: StateDep) -> list[ChunkOut]:
         return [_chunk_out(chunk) for chunk in chunks]
 
 
-@router.get("/{paper_id}/citations", response_model=list[CitationOut])
-def get_citations(paper_id: str, state: StateDep) -> list[CitationOut]:
+@router.get("/{paper_id}/citations")
+def get_citations(paper_id: str, state: StateDep) -> list[dict[str, object]]:
+    """Outgoing references: the works ``paper_id`` cites.
+
+    Each row carries the parsed reference, its resolution status/method, and the
+    sentence in this paper that cites it. When a reference resolved to a corpus
+    paper, ``cited_title`` is joined in and ``cited_paper_id`` links to it.
+    """
     _require_paper(state, paper_id)
     with state.session_factory() as session:
         citations = session.scalars(
             select(Citation)
             .where(Citation.citing_paper_id == paper_id)
             .order_by(Citation.created_at, Citation.citation_id)
+            .limit(CITATION_LIST_CAP)
         ).all()
-        return [_citation_out(citation) for citation in citations]
+        titles = _title_lookup(session, [c.cited_paper_id for c in citations])
+        return [_outgoing_citation(c, titles.get(c.cited_paper_id)) for c in citations]
 
 
-@router.get("/{paper_id}/cited-by", response_model=list[CitationOut])
-def get_cited_by(paper_id: str, state: StateDep) -> list[CitationOut]:
+@router.get("/{paper_id}/cited-by")
+def get_cited_by(paper_id: str, state: StateDep) -> list[dict[str, object]]:
+    """Incoming citations: the corpus papers that cite ``paper_id``.
+
+    Each row carries the citing paper's title and the sentence in that paper
+    that cites this one -- the citing context that makes the relationship legible.
+    """
     _require_paper(state, paper_id)
     with state.session_factory() as session:
         citations = session.scalars(
             select(Citation)
             .where(Citation.cited_paper_id == paper_id)
             .order_by(Citation.created_at, Citation.citation_id)
+            .limit(CITATION_LIST_CAP)
         ).all()
-        return [_citation_out(citation) for citation in citations]
+        titles = _title_lookup(session, [c.citing_paper_id for c in citations])
+        return [_incoming_citation(c, titles.get(c.citing_paper_id)) for c in citations]
 
 
 @router.get("/{paper_id}/neighbors")
@@ -148,19 +168,51 @@ def _chunk_out(chunk: Chunk) -> ChunkOut:
     )
 
 
-def _citation_out(citation: Citation) -> CitationOut:
-    return CitationOut(
-        citation_id=citation.citation_id,
-        citing_paper_id=citation.citing_paper_id,
-        cited_paper_id=citation.cited_paper_id,
-        raw_reference=citation.raw_reference,
-        normalized_title=citation.normalized_title,
-        year=citation.year,
-        doi=citation.doi,
-        venue=citation.venue,
-        citation_marker=citation.citation_marker,
-        context_sentence=citation.context_sentence,
-        section_name=citation.section_name,
-        intent=citation.intent,
-        resolution_confidence=citation.resolution_confidence,
-    )
+def _title_lookup(session: Session, paper_ids: list[str | None]) -> dict[str, str | None]:
+    """Map the resolved ``paper_ids`` to their titles in a single query."""
+    ids = {paper_id for paper_id in paper_ids if paper_id}
+    if not ids:
+        return {}
+    rows = session.execute(select(Paper.paper_id, Paper.title).where(Paper.paper_id.in_(ids))).all()
+    return {paper_id: title for paper_id, title in rows}
+
+
+def _outgoing_citation(citation: Citation, cited_title: str | None) -> dict[str, object]:
+    return {
+        "citation_id": citation.citation_id,
+        "citing_paper_id": citation.citing_paper_id,
+        "cited_paper_id": citation.cited_paper_id,
+        "cited_title": cited_title,
+        "raw_reference": citation.raw_reference,
+        "normalized_title": citation.normalized_title,
+        "year": citation.year,
+        "doi": citation.doi,
+        "venue": citation.venue,
+        "citation_marker": citation.citation_marker,
+        "context_sentence": citation.context_sentence,
+        "context_paragraph": citation.context_paragraph,
+        "section_name": citation.section_name,
+        "intent": citation.intent,
+        "resolution_method": citation.resolution_method,
+        "resolution_confidence": citation.resolution_confidence,
+    }
+
+
+def _incoming_citation(citation: Citation, citing_title: str | None) -> dict[str, object]:
+    return {
+        "citation_id": citation.citation_id,
+        "citing_paper_id": citation.citing_paper_id,
+        "citing_title": citing_title,
+        "cited_paper_id": citation.cited_paper_id,
+        "raw_reference": citation.raw_reference,
+        "citation_marker": citation.citation_marker,
+        "context_sentence": citation.context_sentence,
+        "context_paragraph": citation.context_paragraph,
+        "section_name": citation.section_name,
+        "intent": citation.intent,
+        "resolution_method": citation.resolution_method,
+        "resolution_confidence": citation.resolution_confidence,
+        "year": citation.year,
+        "doi": citation.doi,
+        "venue": citation.venue,
+    }

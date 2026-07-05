@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     func,
@@ -337,4 +338,25 @@ class ParserRun(Base):
     quality_flags: Mapped[dict | None] = mapped_column(JSON)
     confidence: Mapped[float | None] = mapped_column(Float)
     fallback: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class IdempotencyRecord(Base):
+    """Durable ``Idempotency-Key`` record shared across API and worker processes.
+
+    The primary key ``(key, method, path)`` scopes a key to a single endpoint. A
+    replay returns the cached ``status_code``/``response_body``; a reuse with a
+    different ``body_sha256`` is a conflict (409). Rows older than the middleware
+    TTL are treated as absent and cleaned up opportunistically.
+    """
+
+    __tablename__ = "idempotency_records"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    method: Mapped[str] = mapped_column(String, primary_key=True)
+    path: Mapped[str] = mapped_column(String, primary_key=True)
+    body_sha256: Mapped[str] = mapped_column(String)
+    status_code: Mapped[int] = mapped_column(Integer)
+    response_body: Mapped[bytes] = mapped_column(LargeBinary)
+    content_type: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())

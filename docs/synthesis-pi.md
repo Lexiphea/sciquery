@@ -71,6 +71,43 @@ Independently, if the model returns malformed or schema-invalid JSON, the
 synthesizer retries once with the validation error appended, then fails closed
 with `verification_status = "failed"` (no unverified answer is published).
 
+## NLI claim verification (V4)
+
+Per-claim support (CLAIM-VERIFICATION.md V4) is scored by a local NLI
+cross-encoder rather than lexical overlap. Each claim (hypothesis) is scored
+against its cited evidence spans (premises) with a
+`sentence_transformers.CrossEncoder` NLI model; the highest entailment
+probability across a claim's cited spans decides its status:
+
+- `>= SCIQUERY_SYNTHESIS_NLI_ENTAILMENT_THRESHOLD` (default `0.6`) -> `direct`;
+- within `[partial_threshold, entailment_threshold)` -> `cited_unverified`;
+- `< SCIQUERY_SYNTHESIS_NLI_PARTIAL_THRESHOLD` (default `0.3`) -> `unsupported`
+  (contradicted or insufficiently supported).
+
+Max-over-spans mirrors the lexical OR-semantics (one span may fully support a
+claim) and keeps an unrelated low-entailment span from masking a well-supported
+one. Referential integrity (V2) still runs first: unknown/missing citation ids
+are `unsupported` before any scorer executes. The tri-state document status and
+its thresholds are unchanged; only the per-claim support scorer was upgraded.
+
+Configuration:
+
+```
+SCIQUERY_SYNTHESIS_NLI_ENABLED=true                                   # default
+SCIQUERY_SYNTHESIS_NLI_MODEL=cross-encoder/nli-deberta-v3-xsmall      # default
+SCIQUERY_SYNTHESIS_NLI_ENTAILMENT_THRESHOLD=0.6
+SCIQUERY_SYNTHESIS_NLI_PARTIAL_THRESHOLD=0.3
+```
+
+The model is loaded lazily as a singleton on first use, so **the first synthesis
+call that reaches the NLI path pays the one-time model load**; later calls reuse
+it. Verification never crashes synthesis: if the model cannot load or a scoring
+call raises, that claim degrades to the conservative lexical scorer and the
+downgrade is flagged on the result (`retrieval_debug.verification_degraded =
+true`, with `verification_mode = "nli"`). Setting
+`SCIQUERY_SYNTHESIS_NLI_ENABLED=false` uses the lexical path directly. Tests
+inject a fake scorer and never download a model.
+
 ## One-command smoke test
 
 With `pi` installed and authenticated:

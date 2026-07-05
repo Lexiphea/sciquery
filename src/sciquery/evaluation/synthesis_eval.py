@@ -33,26 +33,49 @@ def evaluate_synthesis(results: list[SynthesisResult]) -> dict:
             "citation_validity_rate": 0.0,
             "support_distribution": {"direct": 0.0, "cited_unverified": 0.0, "unsupported": 0.0},
             "answers_refused": 0,
+            "citation_completeness": 0.0,
+            "source_coverage": 0.0,
         }
 
     hallucination_rates: list[float] = []
     valid_claims = 0
     claim_count = 0
+    claims_with_citation = 0
+    sources_total = 0
+    sources_cited = 0
     support_counts: Counter[str] = Counter()
     refused = 0
 
     for result in results:
         valid_sources = _valid_source_ids(result)
+        cited_ids: set[str] = set()
         unsupported = 0
         for claim in result.claims:
             claim_count += 1
+            cited_ids.update(claim.source_ids)
             if claim.source_ids and all(
                 source_id in valid_sources for source_id in claim.source_ids
             ):
                 valid_claims += 1
+            # Citation completeness (spec dimension 4): a material claim has
+            # adequate support when at least one of its citations resolves to a
+            # real source, even if it carries other invalid ids.
+            if any(source_id in valid_sources for source_id in claim.source_ids):
+                claims_with_citation += 1
             bucket = _support_bucket(claim.support_status)
             support_counts[bucket] += 1
             unsupported += int(bucket == "unsupported")
+        # Source coverage (spec dimension 5): fraction of the provided evidence
+        # sources actually cited by at least one claim.
+        for index, source in enumerate(result.sources, start=1):
+            sources_total += 1
+            source_ids = {f"S{index}", source.paper_id}
+            source_ids |= {
+                alias for alias, paper_id in result.source_map.items()
+                if paper_id == source.paper_id
+            }
+            if source_ids & cited_ids:
+                sources_cited += 1
         if result.hallucination_rate is not None:
             hallucination_rates.append(result.hallucination_rate)
         elif result.claims:
@@ -71,6 +94,8 @@ def evaluate_synthesis(results: list[SynthesisResult]) -> dict:
             for bucket in ("direct", "cited_unverified", "unsupported")
         },
         "answers_refused": refused,
+        "citation_completeness": claims_with_citation / claim_count if claim_count else 0.0,
+        "source_coverage": sources_cited / sources_total if sources_total else 0.0,
     }
 
 

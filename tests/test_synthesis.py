@@ -28,6 +28,7 @@ from sciquery.synthesis.evidence import (
     render_evidence_envelope,
 )
 from sciquery.synthesis.llm import MockLLMProvider, get_provider
+from sciquery.synthesis.nli import NliScorer, _entailment_probability
 from sciquery.synthesis.pi import (
     ISOLATION_FLAGS,
     PiResult,
@@ -48,6 +49,8 @@ from sciquery.synthesis.verification import (
     FAILED,
     PARTIAL,
     VERIFIED,
+    NliSupport,
+    build_claim_support,
     classify_overall,
     verify_document,
 )
@@ -380,6 +383,171 @@ def test_verify_document_partial_when_cited_but_low_overlap() -> None:
 
 
 # ---------------------------------------------------------------------------
+# NLI claim verification (CLAIM-VERIFICATION.md V4)
+# ---------------------------------------------------------------------------
+
+
+def _package_from_items() -> Any:
+    assembler = ContextAssembler(_metadata_lookup)
+    return build_evidence_package(
+        "q",
+        assembler.prepare(_items()),
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+
+
+def _verify_with_nli(score_fn: Any, *, entail: float = 0.6, partial: float = 0.3) -> tuple:
+    document = SynthesisDocument.model_validate(_valid_document())
+    support = build_claim_support(
+        nli_enabled=True,
+        scorer=NliScorer(scorer=score_fn),
+        entailment_threshold=entail,
+        partial_threshold=partial,
+    )
+    claims, overall, unsupported_ratio, unverified_ratio, _unknown = verify_document(
+        document, _package_from_items(), support
+    )
+    return claims, overall, unsupported_ratio, unverified_ratio, support
+
+
+def test_entailment_probability_softmax_selects_entailment_index() -> None:
+    # logits [contradiction, entailment, neutral]; entailment dominates.
+    assert _entailment_probability([0.0, 5.0, 0.0]) > 0.9
+    assert _entailment_probability([5.0, 0.0, 0.0]) < 0.1
+    assert _entailment_probability([1.0]) == 0.0  # too few logits -> safe zero
+
+
+def test_nli_high_entailment_marks_claim_direct() -> None:
+    claims, overall, _u, _v, support = _verify_with_nli(lambda premise, hyp: 0.95)
+
+    assert [c.support_status for c in claims] == ["direct"]
+    assert overall == VERIFIED
+    assert support.mode == "nli"
+    assert support.degraded is False
+
+
+def test_nli_low_entailment_marks_claim_unsupported() -> None:
+    claims, overall, unsupported_ratio, _v, _support = _verify_with_nli(lambda premise, hyp: 0.05)
+
+    assert [c.support_status for c in claims] == ["unsupported"]
+    assert overall == FAILED
+    assert unsupported_ratio == 1.0
+
+
+def test_nli_bands_classify_direct_partial_unsupported() -> None:
+    # Band boundaries applied against the highest-entailment cited span.
+    def support(value: float) -> NliSupport:
+        return build_claim_support(
+            nli_enabled=True,
+            scorer=NliScorer(scorer=lambda premise, hyp: value),
+            entailment_threshold=0.6,
+            partial_threshold=0.3,
+        )
+
+    spans = ["some cited evidence span"]
+    assert support(0.9).classify("claim", spans) == "direct"
+    assert support(0.6).classify("claim", spans) == "direct"  # inclusive high bound
+    assert support(0.45).classify("claim", spans) == "cited_unverified"
+    assert support(0.3).classify("claim", spans) == "cited_unverified"  # inclusive low bound
+    assert support(0.05).classify("claim", spans) == "unsupported"
+
+
+def test_nli_middle_band_makes_document_partial_not_failed() -> None:
+    # One direct + one middle-band claim -> unverified ratio 0.5 -> PARTIAL.
+    doc = _valid_document()
+    doc["claims"].append(
+        {
+            "claim_id": "C2",
+            "text": "A second claim citing the same span.",
+            "citations": [{"source_id": "S1", "span_ids": ["S1-C1"], "support": "indirect"}],
+            "confidence": "low",
+        }
+    )
+    document = SynthesisDocument.model_validate(doc)
+    calls = {"n": 0}
+
+    def score_fn(premise: str, hypothesis: str) -> float:
+        calls["n"] += 1
+        return 0.9 if calls["n"] == 1 else 0.45  # first claim high, second middle
+
+    support = build_claim_support(
+        nli_enabled=True,
+        scorer=NliScorer(scorer=score_fn),
+        entailment_threshold=0.6,
+        partial_threshold=0.3,
+    )
+    claims, overall, _u, unverified_ratio, _unknown = verify_document(
+        document, _package_from_items(), support
+    )
+
+    assert [c.support_status for c in claims] == ["direct", "cited_unverified"]
+    assert overall == PARTIAL
+    assert unverified_ratio == 0.5
+
+
+def test_nli_scorer_error_degrades_to_lexical_and_flags() -> None:
+    def boom(premise: str, hypothesis: str) -> float:
+        raise RuntimeError("model load failed")
+
+    claims, overall, _u, _v, support = _verify_with_nli(boom)
+
+    # The default doc's claim overlaps its span lexically -> lexical says direct.
+    assert [c.support_status for c in claims] == ["direct"]
+    assert overall == VERIFIED
+    assert support.degraded is True
+    assert support.mode == "nli"
+
+
+def test_nli_disabled_uses_lexical_support() -> None:
+    support = build_claim_support(
+        nli_enabled=False,
+        scorer=NliScorer(scorer=lambda p, h: 0.0),
+        entailment_threshold=0.6,
+        partial_threshold=0.3,
+    )
+    assert support.mode == "lexical"
+    assert not isinstance(support, NliSupport)
+
+
+def test_synthesizer_records_nli_degradation_flag() -> None:
+    def boom(premise: str, hypothesis: str) -> float:
+        raise RuntimeError("no model")
+
+    provider = MockLLMProvider([json.dumps(_valid_document())])
+    synth = Synthesizer(
+        provider,
+        _metadata_lookup,
+        nli_enabled=True,
+        nli_scorer=NliScorer(scorer=boom),
+    )
+    result = synth.synthesize("q", _items(), "direct_answer")
+
+    assert result.retrieval_debug["verification_mode"] == "nli"
+    assert result.retrieval_debug["verification_degraded"] is True
+    # Degraded to lexical, which still finds direct support -> verified.
+    assert result.verification_status == VERIFIED
+
+
+def test_synthesizer_nli_supported_end_to_end() -> None:
+    provider = MockLLMProvider([json.dumps(_valid_document())])
+    synth = Synthesizer(
+        provider,
+        _metadata_lookup,
+        nli_enabled=True,
+        nli_scorer=NliScorer(scorer=lambda premise, hyp: 0.9),
+    )
+    result = synth.synthesize("q", _items(), "direct_answer")
+
+    assert result.verification_status == VERIFIED
+    assert [c.support_status for c in result.claims] == ["direct"]
+    assert result.retrieval_debug["verification_mode"] == "nli"
+    assert result.retrieval_debug["verification_degraded"] is False
+
+
+# ---------------------------------------------------------------------------
 # Injection hardening (SEC-003)
 # ---------------------------------------------------------------------------
 
@@ -552,7 +720,9 @@ def _synthesis_world() -> tuple[TestClient, sessionmaker]:
     with factory() as session:
         session.add(Paper(paper_id="p1", title="Graph Retrieval", authors=["Ada"], year=2024))
         session.commit()
-    settings = Settings(db_url="sqlite:///:memory:", llm_provider="mock")
+    settings = Settings(
+        db_url="sqlite:///:memory:", llm_provider="mock", synthesis_nli_enabled=False
+    )
     provider = MockLLMProvider([json.dumps(_valid_document())])
     state = AppState(
         settings=settings,

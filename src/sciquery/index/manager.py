@@ -13,6 +13,7 @@ import numpy as np
 from sciquery.index.hnsw import HnswVectorIndex
 
 MetadataLookup = Callable[[str], dict[str, Any] | None]
+EntityPredicate = Callable[[str], bool]
 
 NAMESPACES = ("papers", "chunks", "citation_contexts", "general_papers")
 
@@ -75,32 +76,36 @@ class IndexManager:
         vector: np.ndarray,
         k: int,
         filters: dict[str, Any] | None = None,
+        allow_ids: EntityPredicate | None = None,
     ) -> list[tuple[str, float]]:
-        return self._search("papers", vector, k, filters)
+        return self._search("papers", vector, k, filters, allow_ids)
 
     def search_general_papers(
         self,
         vector: np.ndarray,
         k: int,
         filters: dict[str, Any] | None = None,
+        allow_ids: EntityPredicate | None = None,
     ) -> list[tuple[str, float]]:
-        return self._search("general_papers", vector, k, filters)
+        return self._search("general_papers", vector, k, filters, allow_ids)
 
     def search_chunks(
         self,
         vector: np.ndarray,
         k: int,
         filters: dict[str, Any] | None = None,
+        allow_ids: EntityPredicate | None = None,
     ) -> list[tuple[str, float]]:
-        return self._search("chunks", vector, k, filters)
+        return self._search("chunks", vector, k, filters, allow_ids)
 
     def search_contexts(
         self,
         vector: np.ndarray,
         k: int,
         filters: dict[str, Any] | None = None,
+        allow_ids: EntityPredicate | None = None,
     ) -> list[tuple[str, float]]:
-        return self._search("citation_contexts", vector, k, filters)
+        return self._search("citation_contexts", vector, k, filters, allow_ids)
 
     def get_vector(self, namespace: str, entity_id: str) -> np.ndarray | None:
         return self.get_vectors(namespace, [entity_id]).get(entity_id)
@@ -209,24 +214,37 @@ class IndexManager:
         vector: np.ndarray,
         k: int,
         filters: dict[str, Any] | None,
+        allow_ids: EntityPredicate | None = None,
     ) -> list[tuple[str, float]]:
         if k <= 0:
             return []
         state = self._state(namespace)
-        # Filters are applied after HNSW search, so overfetch by a bounded 4x.
-        fetch_k = k * 4 if filters else k
-        raw_results = state.index.search(vector, fetch_k)
-        results: list[tuple[str, float]] = []
-        for int_id, score in raw_results:
-            entity_id = state.int_to_entity.get(int_id)
-            if entity_id is None:
-                continue
-            if filters and not self._matches_filters(entity_id, filters):
-                continue
-            results.append((entity_id, score))
-            if len(results) == k:
-                break
-        return results
+        predicate = allow_ids
+        if predicate is None and filters:
+            predicate = lambda entity_id: self._matches_filters(entity_id, filters)  # noqa: E731
+        if predicate is None:
+            raw_results = state.index.search(vector, k)
+        else:
+            # Resolve each ANN-visited label to its entity id once per query and
+            # evaluate the predicate at the ANN layer (index.search(allow=...)),
+            # so restrictive filters keep full recall instead of losing matches
+            # that fall outside an unfiltered top-k.
+            cache: dict[int, bool] = {}
+
+            def allow(label: int) -> bool:
+                cached = cache.get(label)
+                if cached is None:
+                    entity_id = state.int_to_entity.get(label)
+                    cached = entity_id is not None and predicate(entity_id)
+                    cache[label] = cached
+                return cached
+
+            raw_results = state.index.search(vector, k, allow=allow)
+        return [
+            (state.int_to_entity[int_id], score)
+            for int_id, score in raw_results
+            if int_id in state.int_to_entity
+        ]
 
     def _matches_filters(self, entity_id: str, filters: dict[str, Any]) -> bool:
         if self.metadata_lookup is None:
@@ -239,9 +257,10 @@ class IndexManager:
             return False
         if filters.get("venue") is not None and metadata.get("venue") != filters["venue"]:
             return False
-        return not (
-            filters.get("source") is not None and metadata.get("source") != filters["source"]
-        )
+        if filters.get("source") is not None and metadata.get("source") != filters["source"]:
+            return False
+        categories = filters.get("categories")
+        return not categories or _matches_categories(metadata, categories)
 
     def _state(self, namespace: str) -> _NamespaceState:
         if namespace not in self.namespaces:
@@ -276,3 +295,19 @@ class IndexManager:
         state.entity_to_int = {
             entity_id: int_id for int_id, entity_id in state.int_to_entity.items()
         }
+
+
+def _matches_categories(metadata: dict[str, Any], categories: list[str]) -> bool:
+    """Match persisted category-like metadata against the requested categories.
+
+    The Paper model has no dedicated ``categories`` column; the closest
+    persisted signals are ``field_of_study`` (a single string) and ``keywords``
+    (a list). A paper matches when either overlaps the requested set
+    (case-insensitive).
+    """
+    wanted = {str(value).lower() for value in categories}
+    field_of_study = metadata.get("field_of_study")
+    if isinstance(field_of_study, str) and field_of_study.lower() in wanted:
+        return True
+    keywords = metadata.get("keywords") or []
+    return any(isinstance(kw, str) and kw.lower() in wanted for kw in keywords)
