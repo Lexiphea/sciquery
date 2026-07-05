@@ -43,6 +43,7 @@ class Synthesizer(BaseSynthesizer):
         provider: BaseLLMProvider,
         metadata_lookup: Callable[[str], dict[str, Any] | None],
         *,
+        chunk_lookup: Callable[[str], dict[str, Any] | None] | None = None,
         token_budget: int = 8000,
         hallucination_threshold: float = 0.05,
         evidence_sink: EvidenceSink | None = None,
@@ -56,6 +57,7 @@ class Synthesizer(BaseSynthesizer):
         nli_partial_threshold: float = 0.3,
     ) -> None:
         self.provider = provider
+        self.chunk_lookup = chunk_lookup
         self.assembler = ContextAssembler(metadata_lookup, token_budget=token_budget)
         self.enforcer = CitationEnforcer()
         self.hallucination_threshold = hallucination_threshold
@@ -88,6 +90,7 @@ class Synthesizer(BaseSynthesizer):
             max_sources=self.max_sources,
             max_spans_per_source=self.max_spans_per_source,
             max_evidence_tokens=self.max_evidence_tokens,
+            chunk_lookup=self.chunk_lookup,
         )
         if self.evidence_sink is not None:
             self.evidence_sink(package)

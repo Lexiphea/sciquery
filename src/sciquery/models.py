@@ -341,6 +341,36 @@ class ParserRun(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 
+class SynthesisJob(Base):
+    """Async synthesis job resource (FR-031/FR-040).
+
+    Backs ``POST /synthesize/jobs`` so a long synthesis runs off the request
+    path. Provenance parity with :class:`SearchRun` keeps a durable
+    ``query_hash`` (never the raw text at rest). ``query_text`` is a transient
+    execution input held only while the job is ``pending``/``running`` and
+    nulled on any terminal transition, so no full query survives in the durable
+    record -- matching PRIVACY-AND-LOGGING-POLICY.md's "default persistence
+    stores a SHA-256 query hash". ``params`` holds the non-sensitive request
+    fields; ``result`` is the same payload the sync ``/synthesize`` returns.
+    ``cancel_requested`` is the cooperative-cancel flag checked by the runner.
+    """
+
+    __tablename__ = "synthesis_jobs"
+
+    job_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    status: Mapped[str] = mapped_column(String, default="pending")
+    query_hash: Mapped[str] = mapped_column(String, index=True)
+    query_text: Mapped[str | None] = mapped_column(Text)
+    params: Mapped[dict | None] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    failure_code: Mapped[str | None] = mapped_column(String)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column()
+    finished_at: Mapped[datetime | None] = mapped_column()
+
+
 class IdempotencyRecord(Base):
     """Durable ``Idempotency-Key`` record shared across API and worker processes.
 

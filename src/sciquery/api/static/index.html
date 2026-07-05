@@ -523,6 +523,8 @@
     var metaCache = {};
     var activePaperId = null;
     var jobPollTimer = null;
+    var synthPollTimer = null;
+    var synthPollResolve = null;
     var uploadDragDepth = 0;
     var lastFocus = null;
     var toastTimer = null;
@@ -667,11 +669,82 @@
       body.output_format = c.format;
       body.expand_citations = true;
       body.include_citation_contexts = true;
+      // Prefer the async job resource so long syntheses don't hang a single
+      // fetch; fall back to the synchronous endpoint on an older server (404).
+      var created;
+      try {
+        created = await api("/synthesize/jobs", { method: "POST", body: body });
+      } catch (e) {
+        if (/\b404\b/.test(e.message) || /not found/i.test(e.message)) {
+          return doSynthesizeSync(body);
+        }
+        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
+        return;
+      }
+      if (!created || !created.job_id) return doSynthesizeSync(body);
+      await pollSynthesisJob(created.job_id);
+    }
+
+    async function doSynthesizeSync(body) {
       try {
         var data = await api("/synthesize", { method: "POST", body: body });
         renderAnswer(data);
       } catch (e) {
         answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
+      }
+    }
+
+    function renderSynthProgress(jobId, sourceCount) {
+      var reading = typeof sourceCount === "number"
+        ? "Reading " + sourceCount + " source" + (sourceCount === 1 ? "" : "s") + "…"
+        : "Reading the literature and grounding an answer…";
+      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' +
+        '<div class="state"><span class="spinner"></span>' + esc(reading) +
+        ' <button type="button" class="btn ghost small" id="synth-cancel" style="margin-left:10px">Cancel</button></div>';
+      var cancelBtn = $("synth-cancel");
+      if (cancelBtn) cancelBtn.addEventListener("click", function () { cancelSynthesisJob(jobId); });
+    }
+
+    function stopSynthPoll() {
+      if (synthPollTimer) { clearTimeout(synthPollTimer); synthPollTimer = null; }
+      if (synthPollResolve) { var r = synthPollResolve; synthPollResolve = null; r(); }
+    }
+
+    async function cancelSynthesisJob(jobId) {
+      try { await api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" }); } catch (e) { /* best effort */ }
+      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' +
+        '<div class="state">Synthesis cancelled.</div>';
+      stopSynthPoll();
+    }
+
+    async function pollSynthesisJob(jobId) {
+      if (synthPollTimer) { clearTimeout(synthPollTimer); synthPollTimer = null; }
+      var job;
+      try {
+        job = await api("/synthesize/jobs/" + encodeURIComponent(jobId));
+      } catch (e) {
+        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
+        return;
+      }
+      if (job.status === "pending" || job.status === "running") {
+        var count = job.result && job.result.sources ? job.result.sources.length : undefined;
+        renderSynthProgress(jobId, count);
+        return new Promise(function (resolve) {
+          synthPollResolve = resolve;
+          synthPollTimer = setTimeout(function () {
+            synthPollResolve = null;
+            resolve(pollSynthesisJob(jobId));
+          }, 1500);
+        });
+      }
+      if (job.status === "completed" && job.result) {
+        renderAnswer(job.result);
+      } else if (job.status === "cancelled") {
+        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' +
+          '<div class="state">Synthesis cancelled.</div>';
+      } else {
+        var msg = job.error || (job.failure_code ? "Synthesis failed (" + job.failure_code + ")." : "Synthesis failed.");
+        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(msg);
       }
     }
 

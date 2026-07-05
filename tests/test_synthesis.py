@@ -756,3 +756,159 @@ def test_synthesize_endpoint_versioned_round_trip() -> None:
     assert len(records) == 1
     assert records[0].evidence_package_id == body["evidence_package_id"]
     assert records[0].source_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Section/page provenance on evidence spans
+# ---------------------------------------------------------------------------
+
+
+def _item_with_provenance(
+    paper_id: str,
+    chunk_id: str,
+    text: str,
+    score: float,
+    *,
+    section: str | None,
+    page_start: int | None,
+    page_end: int | None,
+) -> RetrievedItem:
+    return RetrievedItem(
+        paper_id=paper_id,
+        chunk_id=chunk_id,
+        text=text,
+        score=score,
+        section=section,
+        page_start=page_start,
+        page_end=page_end,
+    )
+
+
+def test_span_provenance_flows_from_retrieved_item_into_package_and_prompt() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    groups = assembler.prepare(
+        [
+            _item_with_provenance(
+                "p1", "c1", _SPAN_TEXT, 0.9, section="Methods", page_start=4, page_end=5
+            )
+        ]
+    )
+    package = build_evidence_package(
+        "q",
+        groups,
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+
+    span = package.sources[0].spans[0]
+    assert span.section == "Methods"
+    assert span.page_start == 4
+    assert span.page_end == 5
+    assert span.location() == "Methods, pp. 4-5"
+
+    # Persisted payload (model_dump) carries the provenance fields.
+    dumped = span.model_dump(mode="json")
+    assert dumped["section"] == "Methods"
+    assert dumped["page_start"] == 4
+    assert dumped["page_end"] == 5
+
+    # The prompt payload exposes a locator so the model can cite locations.
+    serialized = evidence_json(package)
+    assert "Methods, pp. 4-5" in serialized
+
+
+def test_span_provenance_falls_back_to_chunk_lookup() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    groups = assembler.prepare(_items())  # plain items, no provenance attributes
+
+    def chunk_lookup(chunk_id: str) -> dict[str, Any] | None:
+        if chunk_id == "c1":
+            return {"section_name": "Results", "page_start": 7, "page_end": 7}
+        return None
+
+    package = build_evidence_package(
+        "q",
+        groups,
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+        chunk_lookup=chunk_lookup,
+    )
+
+    span = package.sources[0].spans[0]
+    assert span.section == "Results"
+    assert span.page_start == 7
+    assert span.page_end == 7
+    assert span.location() == "Results, p. 7"  # single page renders "p." not "pp."
+    assert "Results, p. 7" in evidence_json(package)
+
+
+def test_span_provenance_is_none_safe_when_absent() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    package = build_evidence_package(
+        "q",
+        assembler.prepare(_items()),
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+
+    span = package.sources[0].spans[0]
+    assert span.section is None
+    assert span.page_start is None
+    assert span.page_end is None
+    assert span.location() is None
+    # No locator key is emitted when provenance is absent.
+    assert "location" not in evidence_json(package)
+
+
+def test_span_provenance_persisted_in_evidence_package_record() -> None:
+    from sciquery.models import Chunk
+
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as session:
+        session.add(Paper(paper_id="p1", title="Graph Retrieval", authors=["Ada"], year=2024))
+        session.add(
+            Chunk(
+                chunk_id="c1",
+                paper_id="p1",
+                section_name="Methods",
+                page_start=4,
+                page_end=5,
+                text=_SPAN_TEXT,
+            )
+        )
+        session.commit()
+    settings = Settings(
+        db_url="sqlite:///:memory:", llm_provider="mock", synthesis_nli_enabled=False
+    )
+    provider = MockLLMProvider([json.dumps(_valid_document())])
+    state = AppState(
+        settings=settings,
+        engine=engine,
+        session_factory=factory,
+        retriever=_FakeRetriever(_items()),
+        llm_provider=provider,
+    )
+    client = TestClient(create_app(state))
+
+    response = client.post(
+        "/synthesize",
+        json={"query": "graph retrieval", "top_k": 3, "output_format": "direct_answer"},
+    )
+    assert response.status_code == 200
+
+    with factory() as session:
+        record = session.query(EvidencePackageRecord).one()
+    span = record.sources[0]["spans"][0]
+    assert span["section"] == "Methods"
+    assert span["page_start"] == 4
+    assert span["page_end"] == 5
