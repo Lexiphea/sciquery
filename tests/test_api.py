@@ -1521,3 +1521,106 @@ def test_synthesis_job_stale_running_observed_as_failed(api_world: ApiWorld) -> 
 def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:
     text = api_world.client.get("/").text
     assert "/synthesize/jobs" in text
+
+
+# ---------------------------------------------------------------------------
+# Graph explorer: GET /graph/explore + page/vendored-asset smoke
+# ---------------------------------------------------------------------------
+
+# api_world's graph: nodes p1..p4; citation edges p1->p2, p3->p1, p3->p2;
+# semantic edge p1<->p3 (0.9). p4 is isolated.
+_NODE_KEYS = {
+    "paper_id",
+    "title",
+    "year",
+    "field_of_study",
+    "arxiv_id",
+    "doi",
+    "in_citations",
+    "out_citations",
+}
+
+
+def test_graph_explore_overview_shape(api_world: ApiWorld) -> None:
+    data = api_world.client.get("/graph/explore").json()
+    assert set(data.keys()) == {"nodes", "edges", "truncated"}
+    assert data["truncated"] is False
+
+    ids = {n["paper_id"] for n in data["nodes"]}
+    # Overview lists most-connected papers; isolated p4 is excluded.
+    assert ids == {"p1", "p2", "p3"}
+    for node in data["nodes"]:
+        assert _NODE_KEYS <= set(node.keys())
+
+    p1 = next(n for n in data["nodes"] if n["paper_id"] == "p1")
+    assert p1["in_citations"] == 1  # cited by p3
+    assert p1["out_citations"] == 1  # cites p2
+
+    # 3 citation edges + 1 semantic edge over {p1,p2,p3}.
+    citation = [e for e in data["edges"] if e["type"] == "citation"]
+    semantic = [e for e in data["edges"] if e["type"] == "semantic"]
+    assert len(citation) == 3
+    assert len(semantic) == 1
+    assert all(e["direction"] == "cites" for e in citation)
+    assert "direction" not in semantic[0]
+
+
+def test_graph_explore_ego_shape(api_world: ApiWorld) -> None:
+    data = api_world.client.get("/graph/explore", params={"seed": "p1", "depth": 1}).json()
+    ids = {n["paper_id"] for n in data["nodes"]}
+    # p1 plus its 1-hop neighbourhood: p2 (cited) and p3 (citing + semantic).
+    assert ids == {"p1", "p2", "p3"}
+    assert data["nodes"][0]["paper_id"] == "p1"  # seed first
+    assert data["truncated"] is False
+
+
+def test_graph_explore_edge_type_filter(api_world: ApiWorld) -> None:
+    semantic = api_world.client.get("/graph/explore", params={"edge_types": "semantic"}).json()
+    assert {n["paper_id"] for n in semantic["nodes"]} == {"p1", "p3"}
+    assert all(e["type"] == "semantic" for e in semantic["edges"])
+    assert len(semantic["edges"]) == 1
+
+    citation = api_world.client.get("/graph/explore", params={"edge_types": "citation"}).json()
+    assert {n["paper_id"] for n in citation["nodes"]} == {"p1", "p2", "p3"}
+    assert all(e["type"] == "citation" for e in citation["edges"])
+
+    bad = api_world.client.get("/graph/explore", params={"edge_types": "bogus"})
+    assert bad.status_code == 422
+
+
+def test_graph_explore_min_confidence_filter(api_world: ApiWorld) -> None:
+    # Citation edges score 1.0; the semantic edge scores 0.9, so a 0.95 floor
+    # drops it while keeping citations.
+    data = api_world.client.get(
+        "/graph/explore", params={"edge_types": "both", "min_confidence": 0.95}
+    ).json()
+    assert all(e["type"] == "citation" for e in data["edges"])
+    assert len(data["edges"]) == 3
+
+
+def test_graph_explore_node_cap_and_truncated(api_world: ApiWorld) -> None:
+    overview = api_world.client.get("/graph/explore", params={"limit": 2}).json()
+    assert len(overview["nodes"]) == 2
+    assert overview["truncated"] is True
+
+    ego = api_world.client.get(
+        "/graph/explore", params={"seed": "p1", "depth": 1, "limit": 1}
+    ).json()
+    assert [n["paper_id"] for n in ego["nodes"]] == ["p1"]
+    assert ego["truncated"] is True
+
+
+def test_graph_explore_unknown_seed_404(api_world: ApiWorld) -> None:
+    assert api_world.client.get("/graph/explore", params={"seed": "missing"}).status_code == 404
+
+
+def test_graph_explore_frontend_and_vendored_d3(api_world: ApiWorld) -> None:
+    text = api_world.client.get("/").text
+    assert 'id="nav-graph"' in text
+    assert 'id="graph-view"' in text
+    assert '/static/vendor/d3.v7.min.js' in text
+    assert "/graph/explore" in text
+
+    asset = api_world.client.get("/static/vendor/d3.v7.min.js")
+    assert asset.status_code == 200
+    assert asset.text.lstrip().startswith("// https://d3js.org")

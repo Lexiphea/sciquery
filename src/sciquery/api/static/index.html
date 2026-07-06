@@ -333,6 +333,71 @@
 
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
+    /* ---------- Top nav ---------- */
+    .top-nav { display: flex; align-items: center; gap: 4px; }
+    .nav-btn[aria-pressed="true"] { color: var(--primary); background: var(--primary-soft); }
+
+    /* ---------- Graph explorer ---------- */
+    #graph-view { padding-top: 30px; }
+    .graph-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+    .graph-head .ask-title { font-size: 26px; }
+    .graph-head .ask-lede { margin-bottom: 0; }
+    .graph-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 16px 0 14px; }
+    .graph-controls .ctl-label { display: inline-flex; align-items: center; gap: 6px; }
+    #graph-conf-val { font-family: var(--mono); font-size: 11px; color: var(--ink-2); text-transform: none; letter-spacing: 0; }
+    #graph-conf { width: 120px; accent-color: var(--primary); cursor: pointer; }
+    .graph-search { position: relative; flex: 1 1 220px; min-width: 180px; }
+    .graph-search input { width: 100%; height: 36px; padding: 0 12px; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 9px; }
+    .graph-search input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+    .graph-suggest { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 25; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 11px; box-shadow: var(--shadow-lg); overflow: hidden; max-height: 280px; overflow-y: auto; }
+    .graph-suggest button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 9px 12px; font-size: 13px; line-height: 1.35; color: var(--ink); border-bottom: 1px solid var(--border); }
+    .graph-suggest button:last-child { border-bottom: 0; }
+    .graph-suggest button:hover, .graph-suggest button.active { background: var(--primary-soft); color: var(--primary); }
+    .graph-suggest .sg-sub { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
+    .graph-suggest .sg-empty { padding: 12px; font-size: 12.5px; color: var(--ink-3); }
+
+    .graph-stage { position: relative; height: min(68vh, 620px); min-height: 400px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
+    .graph-svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; background:
+      radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0) 0 0 / 26px 26px; }
+    .graph-svg:active { cursor: grabbing; }
+    .gnode circle { stroke: var(--surface); stroke-width: 1.5px; cursor: pointer; transition: stroke-width .12s ease; }
+    .gnode:hover circle { stroke: var(--ink); stroke-width: 2px; }
+    .gnode.seed circle { stroke: var(--ink); stroke-width: 2.5px; }
+    .gnode text { font: 600 11px/1 var(--sans); fill: var(--ink); pointer-events: none;
+      paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; }
+    .glink { fill: none; }
+    .glink.citation { stroke: var(--ink-3); stroke-opacity: .55; stroke-width: 1.4px; }
+    .glink.semantic { stroke: var(--primary); stroke-opacity: .5; stroke-width: 1.4px; stroke-dasharray: 4 4; }
+    .graph-arrow { fill: var(--ink-3); fill-opacity: .7; }
+
+    .graph-tooltip { position: absolute; z-index: 20; max-width: 260px; padding: 9px 12px; pointer-events: none;
+      background: var(--ink); color: var(--bg); border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 12px; line-height: 1.45; }
+    .graph-tooltip .tt-title { font-weight: 700; font-family: var(--display); display: block; margin-bottom: 2px; }
+    .graph-tooltip .tt-sub { opacity: .75; }
+    .graph-legend { position: absolute; left: 14px; bottom: 14px; z-index: 15; max-width: calc(100% - 28px);
+      display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px;
+      background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(4px);
+      border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow-sm); }
+    .graph-legend .lg-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-2); }
+    .graph-legend .lg-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+    .graph-legend .lg-line { width: 16px; height: 0; flex: none; border-top: 2px solid var(--ink-3); }
+    .graph-legend .lg-line.semantic { border-top-style: dashed; border-top-color: var(--primary); }
+
+    .graph-truncated { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 16;
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+      color: var(--warn); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 999px; }
+    .graph-loading { position: absolute; inset: 0; z-index: 18; display: flex; align-items: center; justify-content: center;
+      color: var(--ink-2); font-size: 14px; background: color-mix(in srgb, var(--surface) 70%, transparent); }
+    .graph-empty { position: absolute; inset: 0; z-index: 17; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 8px; text-align: center; padding: 32px; background: var(--surface); }
+    .graph-empty .big { font-family: var(--display); font-size: 18px; color: var(--ink); }
+    .graph-empty p { margin: 0; max-width: 46ch; font-size: 13.5px; color: var(--ink-2); }
+    .graph-empty .graph-empty-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .drawer, .scrim, .toast, .result, .btn { transition: none; }
+    }
+
     @media (max-width: 768px) {
       .bar-inner, main { padding-left: 16px; padding-right: 16px; }
       .ask-box { flex-wrap: wrap; padding: 12px; }
@@ -342,6 +407,12 @@
       .ops-panel { top: 60px; right: 12px; left: 12px; width: auto; }
       .drawer { width: 100%; }
       .ask-title { font-size: 24px; }
+      .top-nav .nav-btn { padding: 8px 8px; font-size: 13px; }
+      .graph-head { flex-direction: column; }
+      .graph-controls { gap: 10px 14px; }
+      .graph-search { flex-basis: 100%; }
+      .graph-stage { height: min(64vh, 520px); min-height: 340px; }
+      .graph-legend { font-size: 11px; padding: 8px 10px; }
     }
   </style>
 </head>
@@ -352,11 +423,16 @@
         <span class="glyph" aria-hidden="true">Sc</span>
         <h1>SciQuery</h1>
       </div>
-      <button type="button" class="nav-btn" id="ops-toggle" aria-expanded="false" aria-controls="ops-panel">Operations</button>
+      <nav class="top-nav" aria-label="Views">
+        <button type="button" class="nav-btn" id="nav-ask" aria-pressed="true">Ask</button>
+        <button type="button" class="nav-btn" id="nav-graph" aria-pressed="false">Graph</button>
+        <button type="button" class="nav-btn" id="ops-toggle" aria-expanded="false" aria-controls="ops-panel">Operations</button>
+      </nav>
     </div>
   </header>
 
   <main>
+    <div id="ask-view">
     <section class="ask">
       <h1 class="ask-title">Ask the literature.</h1>
       <p class="ask-lede">Get a grounded answer with every claim traced to a source, then dig into who cites whom.</p>
@@ -470,6 +546,53 @@
         Ask for a grounded synthesis, or search papers directly. Every answer links back to the sources it stands on.
       </div>
     </div>
+    </div>
+
+    <section id="graph-view" hidden aria-label="Citation graph explorer">
+      <div class="graph-head">
+        <div>
+          <h1 class="ask-title">Map the citations.</h1>
+          <p class="ask-lede" id="graph-lede">The most-connected papers in the corpus. Click a node to grow its neighbourhood, double-click to open it.</p>
+        </div>
+        <button type="button" class="btn ghost small" id="graph-back">Back to Ask</button>
+      </div>
+
+      <div class="graph-controls">
+        <div class="ctl">
+          <span class="ctl-label">Edges</span>
+          <div class="seg" id="graph-edge-seg" role="group" aria-label="Edge types">
+            <button type="button" data-edges="both" aria-pressed="true">Both</button>
+            <button type="button" data-edges="citation" aria-pressed="false">Citation</button>
+            <button type="button" data-edges="semantic" aria-pressed="false">Semantic</button>
+          </div>
+        </div>
+        <div class="ctl">
+          <span class="ctl-label">Depth</span>
+          <select id="graph-depth" aria-label="Expansion depth">
+            <option value="1" selected>1 hop</option>
+            <option value="2">2 hops</option>
+          </select>
+        </div>
+        <div class="ctl">
+          <label class="ctl-label" for="graph-conf">Min confidence <span id="graph-conf-val">0.00</span></label>
+          <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
+        </div>
+        <div class="ctl graph-search">
+          <input id="graph-search" type="search" placeholder="Seed from a paper…" aria-label="Search papers to seed the graph" autocomplete="off">
+          <div class="graph-suggest" id="graph-suggest" hidden></div>
+        </div>
+        <button type="button" class="btn ghost small" id="graph-reset">Reset</button>
+      </div>
+
+      <div class="graph-stage" id="graph-stage">
+        <svg class="graph-svg" id="graph-svg" role="img" aria-label="Force-directed citation graph"></svg>
+        <div class="graph-truncated" id="graph-truncated" hidden></div>
+        <div class="graph-legend" id="graph-legend" hidden></div>
+        <div class="graph-loading" id="graph-loading" hidden><span class="spinner"></span>Building the graph…</div>
+        <div class="graph-empty" id="graph-empty" hidden></div>
+        <div class="graph-tooltip" id="graph-tooltip" hidden></div>
+      </div>
+    </section>
   </main>
 
   <aside class="ops-panel" id="ops-panel" aria-label="Operations" hidden>
@@ -496,6 +619,7 @@
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Paper detail" hidden></aside>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="/static/vendor/d3.v7.min.js"></script>
   <script>
   (function () {
     "use strict";
@@ -997,6 +1121,9 @@
       if (paper.doi) pills.appendChild(idLink("DOI", paper.doi, "https://doi.org/" + encodeURIComponent(paper.doi)));
       pills.appendChild(el('<span class="pill">' + esc(paper.paper_id) + '</span>'));
       head.appendChild(pills);
+      var exploreBtn = el('<button type="button" class="btn ghost small" style="margin-top:12px">Explore in graph</button>');
+      exploreBtn.addEventListener("click", function () { closeDrawer(); openGraphSeeded(paper.paper_id, paper.title); });
+      head.appendChild(exploreBtn);
       if (paper.abstract) head.appendChild(el('<div class="drawer-abstract">' + esc(paper.abstract) + '</div>'));
 
       var tabs = el('<div class="tabs" role="tablist"></div>');
@@ -1234,6 +1361,339 @@
       opsToggle.setAttribute("aria-expanded", String(open));
     }
 
+    /* ---------- graph explorer ---------- */
+    var FIELD_PALETTE = ["#5457e6", "#1f9d8f", "#d9a12a", "#d9587a", "#8b6ff0",
+                         "#3f9e57", "#2b8fce", "#e0774f", "#c65bb5", "#5a8f3c"];
+    var FIELD_UNKNOWN = "#9aa2b8";
+    var G = {
+      inited: false, loaded: false, edgeTypes: "both", depth: 1, minConf: 0, seed: null,
+      nodes: [], links: [], byId: {}, linkIds: {}, pendingTitle: null,
+      fieldColors: {}, fieldOrder: [], maxDeg: 1, labelCut: 1, clickTimer: null,
+      svg: null, sim: null, stage: null, zoom: null, zoomLayer: null,
+      linkG: null, nodeG: null, linkSel: null, nodeSel: null, searchTimer: null
+    };
+
+    function fieldColor(field) {
+      if (!field) return FIELD_UNKNOWN;
+      if (!(field in G.fieldColors)) {
+        G.fieldColors[field] = FIELD_PALETTE[G.fieldOrder.length % FIELD_PALETTE.length];
+        G.fieldOrder.push(field);
+      }
+      return G.fieldColors[field];
+    }
+    function deg(d) { return (d.in_citations || 0) + (d.out_citations || 0); }
+    function radius(d) {
+      var s = Math.sqrt(deg(d)) / Math.sqrt(G.maxDeg || 1);
+      return 7 + s * 15;
+    }
+    function labelFor(d) {
+      var t = d.title || d.paper_id;
+      return t.length > 30 ? t.slice(0, 29) + "…" : t;
+    }
+    function persistentLabel(d) { return d.paper_id === G.seed || deg(d) >= G.labelCut; }
+
+    function initGraph() {
+      if (G.inited) return;
+      if (typeof d3 === "undefined") { showToast("Graph library failed to load."); return; }
+      G.stage = $("graph-stage");
+      G.svg = d3.select("#graph-svg");
+      var defs = G.svg.append("defs");
+      defs.append("marker")
+        .attr("id", "graph-arrow").attr("viewBox", "0 -5 10 10")
+        .attr("refX", 8).attr("refY", 0)
+        .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto")
+        .append("path").attr("class", "graph-arrow").attr("d", "M0,-4L8,0L0,4");
+      G.zoomLayer = G.svg.append("g");
+      G.linkG = G.zoomLayer.append("g");
+      G.nodeG = G.zoomLayer.append("g");
+      resizeGraph();
+      G.sim = d3.forceSimulation()
+        .force("link", d3.forceLink().id(function (d) { return d.paper_id; }).distance(74).strength(0.35))
+        .force("charge", d3.forceManyBody().strength(-230))
+        .force("center", d3.forceCenter(G.w / 2, G.h / 2))
+        .force("collide", d3.forceCollide().radius(function (d) { return (d.__r || 8) + 6; }))
+        .on("tick", ticked);
+      G.zoom = d3.zoom().scaleExtent([0.2, 4]).on("zoom", function (ev) {
+        G.zoomLayer.attr("transform", ev.transform);
+      });
+      G.svg.call(G.zoom).on("dblclick.zoom", null);
+      G.inited = true;
+    }
+    function resizeGraph() {
+      if (!G.stage) return;
+      var r = G.stage.getBoundingClientRect();
+      if (r.width > 0) { G.w = r.width; G.h = r.height; }
+      if (G.sim) G.sim.force("center", d3.forceCenter(G.w / 2, G.h / 2));
+    }
+
+    function dragBehavior(sim) {
+      return d3.drag()
+        .on("start", function (ev, d) { if (!ev.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; d._dragged = false; })
+        .on("drag", function (ev, d) { d.fx = ev.x; d.fy = ev.y; d._dragged = true; })
+        .on("end", function (ev, d) { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; });
+    }
+    function bindNodeEvents(sel) {
+      sel.on("click", function (ev, d) {
+        if (d._dragged) { d._dragged = false; return; }
+        if (G.clickTimer) return;
+        G.clickTimer = setTimeout(function () { G.clickTimer = null; expandNode(d); }, 240);
+      }).on("dblclick", function (ev, d) {
+        ev.stopPropagation();
+        if (G.clickTimer) { clearTimeout(G.clickTimer); G.clickTimer = null; }
+        openDetail(d.paper_id);
+      }).on("mouseover", function (ev, d) { showGraphTip(ev, d); })
+        .on("mousemove", moveGraphTip)
+        .on("mouseout", function () { $("graph-tooltip").hidden = true; });
+    }
+    function expandNode(d) { G.pendingTitle = d.title; loadGraph({ seed: d.paper_id, merge: true }); }
+
+    function trimEnd(d) {
+      var dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+      var dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      var pad = (d.target.__r || 8) + (d.type === "citation" ? 7 : 2);
+      return { x: d.target.x - dx / dist * pad, y: d.target.y - dy / dist * pad };
+    }
+    function ticked() {
+      if (G.linkSel) {
+        G.linkSel.each(function (d) {
+          var p = trimEnd(d);
+          d3.select(this).attr("x1", d.source.x).attr("y1", d.source.y).attr("x2", p.x).attr("y2", p.y);
+        });
+      }
+      if (G.nodeSel) G.nodeSel.attr("transform", function (d) { return "translate(" + d.x + "," + d.y + ")"; });
+    }
+
+    function nodeInit(n) {
+      var base = G.seed ? G.byId[G.seed] : null;
+      n.x = (base ? base.x : G.w / 2) + (Math.random() - 0.5) * 90;
+      n.y = (base ? base.y : G.h / 2) + (Math.random() - 0.5) * 90;
+    }
+    function addNode(raw) {
+      var ex = G.byId[raw.paper_id];
+      if (ex) {
+        ex.title = raw.title; ex.year = raw.year; ex.field_of_study = raw.field_of_study;
+        ex.arxiv_id = raw.arxiv_id; ex.doi = raw.doi;
+        ex.in_citations = raw.in_citations; ex.out_citations = raw.out_citations;
+        return;
+      }
+      nodeInit(raw);
+      G.byId[raw.paper_id] = raw;
+      G.nodes.push(raw);
+    }
+    function addLink(raw) {
+      var id = raw.source + "|" + raw.target + "|" + raw.type;
+      if (G.linkIds[id]) return;
+      G.linkIds[id] = true;
+      G.links.push({ _id: id, type: raw.type, confidence: raw.confidence, direction: raw.direction,
+                     source: raw.source, target: raw.target });
+    }
+    function ingest(data, replace) {
+      if (replace) { G.nodes = []; G.links = []; G.byId = {}; G.linkIds = {}; }
+      (data.nodes || []).forEach(addNode);
+      (data.edges || []).forEach(addLink);
+    }
+
+    function currentParams(seed) {
+      var p = { edge_types: G.edgeTypes, depth: G.depth, min_confidence: G.minConf, limit: 150 };
+      if (seed) p.seed = seed;
+      return "?" + Object.keys(p).map(function (k) {
+        return encodeURIComponent(k) + "=" + encodeURIComponent(p[k]);
+      }).join("&");
+    }
+    async function loadGraph(opts) {
+      opts = opts || {};
+      var seed = ("seed" in opts) ? opts.seed : G.seed;
+      setGraphLoading(true);
+      var data;
+      try {
+        data = await api("/graph/explore" + currentParams(seed));
+      } catch (e) {
+        setGraphLoading(false); showToast(e.message); return;
+      }
+      setGraphLoading(false);
+      G.seed = seed || null;
+      ingest(data, !opts.merge);
+      updateLede();
+      renderGraph();
+      updateTruncated(!!data.truncated);
+      updateEmpty();
+      updateLegend();
+    }
+
+    function renderGraph() {
+      G.maxDeg = 1;
+      G.nodes.forEach(function (d) { G.maxDeg = Math.max(G.maxDeg, deg(d)); });
+      var degs = G.nodes.map(deg).sort(function (a, b) { return b - a; });
+      G.labelCut = degs.length ? Math.max(1, degs[Math.min(degs.length - 1, 11)]) : 1;
+
+      var link = G.linkG.selectAll("line").data(G.links, function (d) { return d._id; });
+      link.exit().remove();
+      G.linkSel = link.enter().append("line").merge(link)
+        .attr("class", function (d) { return "glink " + d.type; })
+        .attr("marker-end", function (d) { return d.type === "citation" ? "url(#graph-arrow)" : null; });
+
+      var node = G.nodeG.selectAll("g.gnode").data(G.nodes, function (d) { return d.paper_id; });
+      node.exit().remove();
+      var enter = node.enter().append("g").attr("class", "gnode").call(dragBehavior(G.sim));
+      enter.append("circle");
+      enter.append("text").attr("y", 4);
+      bindNodeEvents(enter);
+      G.nodeSel = enter.merge(node);
+      G.nodeSel.classed("seed", function (d) { return d.paper_id === G.seed; });
+      G.nodeSel.select("circle")
+        .attr("r", function (d) { d.__r = radius(d); return d.__r; })
+        .attr("fill", function (d) { return fieldColor(d.field_of_study); });
+      G.nodeSel.select("text")
+        .attr("x", function (d) { return (d.__r || 8) + 4; })
+        .text(labelFor)
+        .attr("display", function (d) { return persistentLabel(d) ? null : "none"; });
+
+      G.sim.nodes(G.nodes);
+      G.sim.force("link").links(G.links);
+      G.sim.alpha(0.9).restart();
+    }
+
+    function showGraphTip(ev, d) {
+      var tip = $("graph-tooltip");
+      var sub = [];
+      if (d.year) sub.push(d.year);
+      if (d.field_of_study) sub.push(d.field_of_study);
+      tip.innerHTML = '<span class="tt-title">' + esc(d.title || d.paper_id) + "</span>" +
+        (sub.length ? '<span class="tt-sub">' + esc(sub.join(" · ")) + "</span><br>" : "") +
+        '<span class="tt-sub">' + d.in_citations + " cited-by · " + d.out_citations + " references</span>";
+      tip.hidden = false;
+      moveGraphTip(ev);
+    }
+    function moveGraphTip(ev) {
+      var tip = $("graph-tooltip"), r = G.stage.getBoundingClientRect();
+      var x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
+      if (x + tip.offsetWidth > r.width) x = ev.clientX - r.left - tip.offsetWidth - 14;
+      if (y + tip.offsetHeight > r.height) y = ev.clientY - r.top - tip.offsetHeight - 14;
+      tip.style.left = Math.max(4, x) + "px";
+      tip.style.top = Math.max(4, y) + "px";
+    }
+
+    function setGraphLoading(on) { $("graph-loading").hidden = !on; }
+    function updateLede() {
+      var lede = $("graph-lede");
+      if (G.seed) {
+        var n = G.byId[G.seed];
+        var name = (n && n.title) || G.pendingTitle || G.seed;
+        lede.textContent = "Ego network around “" + name + "”. Click a node to grow it, double-click to open the paper.";
+      } else {
+        lede.textContent = "The most-connected papers in the corpus. Click a node to grow its neighbourhood, double-click to open it.";
+      }
+    }
+    function updateTruncated(truncated) {
+      var t = $("graph-truncated");
+      t.hidden = !truncated;
+      if (truncated) t.textContent = "Showing " + G.nodes.length + " papers — refine edges or confidence to narrow the view.";
+    }
+    function updateLegend() {
+      var lg = $("graph-legend");
+      if (!G.nodes.length) { lg.hidden = true; return; }
+      var fields = [];
+      G.nodes.forEach(function (d) {
+        var f = d.field_of_study || "Unknown";
+        if (fields.indexOf(f) < 0) fields.push(f);
+      });
+      lg.hidden = false; lg.innerHTML = "";
+      fields.slice(0, 10).forEach(function (f) {
+        var color = fieldColor(f === "Unknown" ? null : f);
+        lg.appendChild(el('<span class="lg-item"><span class="lg-dot" style="background:' + color + '"></span>' + esc(f) + "</span>"));
+      });
+      if (G.links.some(function (l) { return l.type === "citation"; }))
+        lg.appendChild(el('<span class="lg-item"><span class="lg-line"></span>cites</span>'));
+      if (G.links.some(function (l) { return l.type === "semantic"; }))
+        lg.appendChild(el('<span class="lg-item"><span class="lg-line semantic"></span>similar</span>'));
+    }
+    function updateEmpty() {
+      var e = $("graph-empty");
+      if (G.links.length > 0) { e.hidden = true; return; }
+      e.hidden = false; e.innerHTML = "";
+      var msg = G.edgeTypes === "citation"
+        ? "No citation links resolved in this slice yet. The corpus may not have citation edges — try semantic links, or grow the corpus."
+        : "No links to explore in this slice. Loosen the confidence filter, seed from another paper, or grow the corpus.";
+      e.appendChild(el('<span class="big">Nothing to connect yet.</span>'));
+      e.appendChild(el("<p>" + esc(msg) + "</p>"));
+      var actions = el('<div class="graph-empty-actions"></div>');
+      if (G.edgeTypes !== "semantic") {
+        var semBtn = el('<button type="button" class="btn primary small">Show semantic links</button>');
+        semBtn.addEventListener("click", function () { setEdgeTypes("semantic"); });
+        actions.appendChild(semBtn);
+      }
+      var growBtn = el('<button type="button" class="btn ghost small">Grow the corpus</button>');
+      growBtn.addEventListener("click", function () { showAskView(); startExpand(); });
+      actions.appendChild(growBtn);
+      e.appendChild(actions);
+    }
+
+    function setEdgeTypes(v) {
+      G.edgeTypes = v;
+      $("graph-edge-seg").querySelectorAll("button").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.dataset.edges === v));
+      });
+      loadGraph({});
+    }
+
+    function setView(view) {
+      var isGraph = view === "graph";
+      $("ask-view").hidden = isGraph;
+      $("graph-view").hidden = !isGraph;
+      $("nav-ask").setAttribute("aria-pressed", String(!isGraph));
+      $("nav-graph").setAttribute("aria-pressed", String(isGraph));
+      if (isGraph) initGraph();
+    }
+    function showAskView() { setView("ask"); }
+    function showGraphView() {
+      setView("graph");
+      requestAnimationFrame(function () {
+        resizeGraph();
+        if (!G.loaded) { G.loaded = true; loadGraph({ seed: null }); }
+      });
+    }
+    function openGraphSeeded(paperId, title) {
+      setView("graph");
+      G.pendingTitle = title || null;
+      $("graph-search").value = title || "";
+      requestAnimationFrame(function () {
+        resizeGraph(); G.loaded = true; loadGraph({ seed: paperId });
+      });
+    }
+
+    function onGraphSearch() {
+      var q = $("graph-search").value.trim();
+      var box = $("graph-suggest");
+      if (G.searchTimer) clearTimeout(G.searchTimer);
+      if (!q) { box.hidden = true; box.innerHTML = ""; return; }
+      G.searchTimer = setTimeout(async function () {
+        var papers;
+        try { papers = await api("/papers?limit=8&query=" + encodeURIComponent(q)); }
+        catch (e) { return; }
+        renderSuggest(papers || []);
+      }, 220);
+    }
+    function renderSuggest(papers) {
+      var box = $("graph-suggest");
+      box.innerHTML = "";
+      if (!papers.length) { box.innerHTML = '<div class="sg-empty">No matching papers.</div>'; box.hidden = false; return; }
+      papers.forEach(function (p) {
+        var sub = [];
+        if (p.year) sub.push(p.year);
+        if (p.field_of_study) sub.push(p.field_of_study);
+        var b = el('<button type="button"><span>' + esc(p.title || p.paper_id) + "</span>" +
+          (sub.length ? '<span class="sg-sub">' + esc(sub.join(" · ")) + "</span>" : "") + "</button>");
+        b.addEventListener("click", function () {
+          $("graph-search").value = p.title || p.paper_id;
+          box.hidden = true; box.innerHTML = "";
+          G.pendingTitle = p.title;
+          loadGraph({ seed: p.paper_id });
+        });
+        box.appendChild(b);
+      });
+      box.hidden = false;
+    }
+
     /* ---------- wire up ---------- */
     askForm.addEventListener("submit", runAsk);
     searchBtn.addEventListener("click", runSearch);
@@ -1251,8 +1711,35 @@
     scrim.addEventListener("click", closeDrawer);
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
+      var suggest = $("graph-suggest");
+      if (suggest && !suggest.hidden) { suggest.hidden = true; return; }
       if (!drawer.hidden) closeDrawer();
       else if (!opsPanel.hidden) openOps(false);
+    });
+
+    $("nav-graph").addEventListener("click", showGraphView);
+    $("nav-ask").addEventListener("click", showAskView);
+    $("graph-back").addEventListener("click", showAskView);
+    $("graph-reset").addEventListener("click", function () {
+      $("graph-search").value = ""; $("graph-suggest").hidden = true;
+      G.pendingTitle = null; loadGraph({ seed: null });
+    });
+    $("graph-edge-seg").querySelectorAll("button").forEach(function (b) {
+      b.addEventListener("click", function () { setEdgeTypes(b.dataset.edges); });
+    });
+    $("graph-depth").addEventListener("change", function () { G.depth = num(this.value) || 1; loadGraph({}); });
+    $("graph-conf").addEventListener("input", function () {
+      G.minConf = parseFloat(this.value) || 0;
+      $("graph-conf-val").textContent = G.minConf.toFixed(2);
+    });
+    $("graph-conf").addEventListener("change", function () { loadGraph({}); });
+    $("graph-search").addEventListener("input", onGraphSearch);
+    document.addEventListener("click", function (e) {
+      var box = $("graph-suggest");
+      if (box && !box.hidden && !box.contains(e.target) && e.target.id !== "graph-search") box.hidden = true;
+    });
+    window.addEventListener("resize", function () {
+      if (!$("graph-view").hidden) { resizeGraph(); if (G.sim) G.sim.alpha(0.3).restart(); }
     });
 
     pdfInput.addEventListener("change", function () { uploadPdf(pdfInput.files[0]); });
