@@ -22,6 +22,8 @@ class RawReference(BaseModel):
     year: int | None = None
     doi: str | None = None
     marker: str | None = None
+    extraction_confidence: float | None = None
+    resolution_confidence: float | None = None
 
 
 class CitationContext(BaseModel):
@@ -29,6 +31,7 @@ class CitationContext(BaseModel):
     sentence: str | None = None
     paragraph: str | None = None
     section_name: str | None = None
+    intent: str | None = None
 
 
 class ParsedPaper(BaseModel):
