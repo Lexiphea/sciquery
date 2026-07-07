@@ -58,8 +58,8 @@ class Paper(Base):
     )
 
     __table_args__ = (
-        Index("ix_papers_doi", "doi"),
-        Index("ix_papers_arxiv_id", "arxiv_id"),
+        Index("ix_papers_doi", "doi", unique=True),
+        Index("ix_papers_arxiv_id", "arxiv_id", unique=True),
         Index("ix_papers_pdf_hash", "pdf_hash"),
         Index("ix_papers_content_hash", "content_hash"),
     )

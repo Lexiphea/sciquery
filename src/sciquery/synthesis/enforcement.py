@@ -45,6 +45,7 @@ _STOPWORDS = {
 class EnforcementReport(BaseModel):
     claims: list[Claim] = Field(default_factory=list)
     hallucination_rate: float = 0.0
+    unverified_rate: float = 0.0
     invalid_citation_ids: list[str] = Field(default_factory=list)
 
 
@@ -78,6 +79,7 @@ class CitationEnforcer:
         invalid_ids: list[str] = []
         claim_models: list[Claim] = []
         unsupported = 0
+        cited_unverified = 0
         for claim in claims:
             citation_ids = self.extract_citations(claim)
             invalid_for_claim = [
@@ -94,12 +96,16 @@ class CitationEnforcer:
                 status = "cited_unverified"
             if status == "unsupported":
                 unsupported += 1
+            elif status == "cited_unverified":
+                cited_unverified += 1
             claim_models.append(Claim(claim=claim, source_ids=citation_ids, support_status=status))
 
         rate = unsupported / len(claims) if claims else 0.0
+        unverified_rate = cited_unverified / len(claims) if claims else 0.0
         return EnforcementReport(
             claims=claim_models,
             hallucination_rate=rate,
+            unverified_rate=unverified_rate,
             invalid_citation_ids=invalid_ids,
         )
 

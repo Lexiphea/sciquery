@@ -39,6 +39,17 @@ def test_hnsw_add_search_persistence_and_growth(tmp_path: Path) -> None:
     assert results[0][1] > results[1][1]
 
 
+def test_hnsw_readding_existing_id_replaces_vector() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    index.add([7], np.asarray([[1.0, 0.0]], dtype=np.float32))
+    index.add([8], np.asarray([[1.0, 0.0]], dtype=np.float32))
+
+    index.add([7], np.asarray([[0.0, 1.0]], dtype=np.float32))
+
+    assert index.count == 2
+    assert index.search(np.asarray([0.0, 1.0], dtype=np.float32), k=1)[0][0] == 7
+
+
 def test_bm25_ranking_and_persistence(tmp_path: Path) -> None:
     index = Bm25Index()
     index.build(
@@ -116,6 +127,30 @@ def test_manager_id_mapping_post_filter_and_persistence(tmp_path: Path) -> None:
 
     assert reloaded.search_papers(vectors[0], k=1)[0][0] == "p-old"
     assert reloaded.search_chunks(vectors[0], k=1)[0][0] == "c1"
+
+
+def test_manager_chunks_only_persistence_skips_empty_namespaces(tmp_path: Path) -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+    manager = IndexManager(initial_capacity=2, ef_search=20)
+    manager.add_chunks(["c1", "c2"], vectors)
+    manager.save_all(tmp_path / "indexes")
+
+    reloaded = IndexManager(initial_capacity=2, ef_search=20)
+    reloaded.load_all(tmp_path / "indexes")
+
+    assert reloaded.search_chunks(vectors[0], k=1)[0][0] == "c1"
+    assert reloaded.search_papers(vectors[0], k=1) == []
+    assert reloaded.search_contexts(vectors[0], k=1) == []
+
+
+def test_manager_add_existing_entity_replaces_vector() -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+    manager = IndexManager(dim=2, initial_capacity=2, ef_search=20)
+    manager.add_papers(["p1"], vectors[:1])
+
+    manager.add_papers(["p1"], vectors[1:])
+
+    assert manager.search_papers(vectors[1], k=1)[0][0] == "p1"
 
 
 def test_manager_rebuild_namespace() -> None:

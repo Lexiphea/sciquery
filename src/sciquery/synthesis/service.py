@@ -40,6 +40,7 @@ class Synthesizer(BaseSynthesizer):
                 answer=_REFUSAL,
                 retrieval_debug={"input_items": 0, "sources": 0, "retried": False},
                 hallucination_rate=0.0,
+                unverified_rate=0.0,
             )
 
         context_str, sources, id_map, source_texts = self.assembler.assemble(items)
@@ -52,6 +53,7 @@ class Synthesizer(BaseSynthesizer):
                     "retried": False,
                 },
                 hallucination_rate=0.0,
+                unverified_rate=0.0,
             )
 
         prompt = build_prompt(query, context_str, output_format)
@@ -69,7 +71,10 @@ class Synthesizer(BaseSynthesizer):
             )
             report = self.enforcer.validate(answer, id_map, source_texts)
 
-        if report.hallucination_rate > 0.5:
+        if (
+            report.hallucination_rate > 0.5
+            or (report.hallucination_rate + report.unverified_rate) > 0.5
+        ):
             answer = _REFUSAL
 
         return SynthesisResult(
@@ -83,12 +88,14 @@ class Synthesizer(BaseSynthesizer):
                 "citation_ids": len(id_map),
                 "claims": len(report.claims),
                 "invalid_citation_ids": report.invalid_citation_ids,
+                "unverified_rate": report.unverified_rate,
                 "retried": retried,
             },
             hallucination_rate=report.hallucination_rate,
+            unverified_rate=report.unverified_rate,
         )
 
     def _needs_retry(self, report: object) -> bool:
-        return report.hallucination_rate > self.hallucination_threshold or bool(
-            report.invalid_citation_ids
-        )
+        return (
+            report.hallucination_rate + report.unverified_rate
+        ) > self.hallucination_threshold or bool(report.invalid_citation_ids)

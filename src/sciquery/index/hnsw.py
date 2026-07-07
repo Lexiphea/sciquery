@@ -58,15 +58,21 @@ class HnswVectorIndex(BaseVectorIndex):
             msg = f"expected vectors with dim {self.dim}, got {vectors.shape[1]}"
             raise ValueError(msg)
 
-        new_positions = [pos for pos, item_id in enumerate(ids) if item_id not in self._ids]
-        if not new_positions:
-            return
+        deduped_ids: list[int] = []
+        vector_by_id: dict[int, np.ndarray] = {}
+        for offset, item_id in enumerate(ids):
+            if item_id not in vector_by_id:
+                deduped_ids.append(item_id)
+            vector_by_id[item_id] = vectors[offset]
 
-        new_ids = [ids[pos] for pos in new_positions]
-        new_vectors = _normalize(vectors[new_positions])
+        new_ids = {item_id for item_id in deduped_ids if item_id not in self._ids}
         self._ensure_capacity(self._count + len(new_ids))
-        self._require_index().add_items(new_vectors, np.asarray(new_ids, dtype=np.int64))
-        self._ids.update(new_ids)
+        deduped_vectors = np.vstack([vector_by_id[item_id] for item_id in deduped_ids])
+        self._require_index().add_items(
+            _normalize(deduped_vectors),
+            np.asarray(deduped_ids, dtype=np.int64),
+        )
+        self._ids.update(deduped_ids)
         self._count += len(new_ids)
 
     def search(self, vector: np.ndarray, k: int) -> list[tuple[int, float]]:
@@ -109,13 +115,23 @@ class HnswVectorIndex(BaseVectorIndex):
         with metadata_path.open("r", encoding="utf-8") as file:
             metadata = json.load(file)
 
-        self.dim = int(metadata["dim"])
+        metadata_dim = metadata.get("dim")
+        self.dim = int(metadata_dim) if metadata_dim is not None else None
         self.m = int(metadata["m"])
         self.ef_construction = int(metadata["ef_construction"])
         self.ef_search = int(metadata["ef_search"])
         self._count = int(metadata.get("count", 0))
         self._max_elements = max(1, int(metadata.get("max_elements", self.initial_capacity)))
         self._ids = {int(item_id) for item_id in metadata.get("ids", [])}
+
+        if self.dim is None:
+            if self._count > 0:
+                msg = "persisted non-empty index is missing vector dimension"
+                raise ValueError(msg)
+            self._index = None
+            self._ids.clear()
+            self._count = 0
+            return
 
         self._index = hnswlib.Index(space="cosine", dim=self.dim)
         if self._count > 0:

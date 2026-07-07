@@ -32,6 +32,7 @@ class SynthesisResult(BaseModel):
     source_map: dict[str, str] = Field(default_factory=dict)
     retrieval_debug: dict = Field(default_factory=dict)
     hallucination_rate: float | None = None
+    unverified_rate: float | None = None
 
 
 class BaseLLMProvider(ABC):

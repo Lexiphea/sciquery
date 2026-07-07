@@ -72,6 +72,14 @@ def test_metrics_correctness_and_edge_cases() -> None:
     assert mean_aggregate({"q1": {"a": 1.0}, "q2": {"a": 3.0}}) == {"a": 2.0}
 
 
+def test_ranked_metrics_dedupe_duplicate_doc_ids() -> None:
+    qrels = {"p1": 1}
+    ranked = ["p1", "p1"]
+
+    assert recall_at_k(ranked, qrels, 2) == 1.0
+    assert ndcg_at_k(ranked, qrels, 2) == 1.0
+
+
 def test_paired_t_test_sanity() -> None:
     assert paired_t_test([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]) == (0.0, 1.0)
     t_stat, p_value = paired_t_test([5, 6, 7, 8, 9], [1, 1, 1, 1, 1])

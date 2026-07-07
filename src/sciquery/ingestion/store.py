@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.ingestion.dedup import find_duplicate
@@ -40,7 +41,29 @@ def upsert_paper(
     if resolved_hash:
         paper.pdf_hash = resolved_hash
     paper.metadata_confidence = metadata_confidence(meta, bool(path or resolved_hash))
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError:
+        session.rollback()
+        paper = find_duplicate(
+            session,
+            {
+                "doi": meta.doi,
+                "arxiv_id": meta.arxiv_id,
+                "pdf_hash": resolved_hash,
+                "title": meta.title,
+                "year": meta.year,
+            },
+        )
+        if paper is None:
+            raise
+        _apply_metadata(paper, meta)
+        if path:
+            paper.pdf_path = str(path)
+        if resolved_hash:
+            paper.pdf_hash = resolved_hash
+        paper.metadata_confidence = metadata_confidence(meta, bool(path or resolved_hash))
+        session.flush()
     return paper
 
 
