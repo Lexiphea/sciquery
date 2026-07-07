@@ -3,298 +3,1226 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SciQuery</title>
+  <title>SciQuery — Research Console</title>
   <style>
     :root {
-      color-scheme: light;
-      --bg: #f7f7f4;
-      --panel: #ffffff;
-      --text: #202124;
-      --muted: #5f6368;
-      --line: #d8d9d2;
-      --accent: #176b87;
-      --accent-2: #4b7f52;
-      --warn: #8a5a00;
+      color-scheme: light dark;
+      --bg: #faf9f6;
+      --surface: #ffffff;
+      --surface-2: #f3f1ea;
+      --border: #e2ddd0;
+      --border-strong: #cfc9b9;
+      --ink: #1c1b18;
+      --ink-2: #625e54;
+      --ink-3: #928d80;
+      --accent: #2f6d6a;
+      --accent-ink: #ffffff;
+      --accent-soft: #e4eeec;
+      --direct: #4a7a49;
+      --unverified: #9a6b1f;
+      --unsupported: #a2483f;
+      --focus: #2f6d6a;
+      --radius: 8px;
+      --serif: "Charter", "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, Consolas, monospace;
+      --shadow: 0 1px 2px rgba(28, 27, 24, 0.05), 0 1px 3px rgba(28, 27, 24, 0.04);
     }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #15161a;
+        --surface: #1c1e23;
+        --surface-2: #24272d;
+        --border: #33373e;
+        --border-strong: #454a52;
+        --ink: #e9e7e1;
+        --ink-2: #a6a39b;
+        --ink-3: #74726b;
+        --accent: #5fb0aa;
+        --accent-ink: #10201f;
+        --accent-soft: #1e2f2e;
+        --direct: #79ad76;
+        --unverified: #d0a256;
+        --unsupported: #d67c72;
+        --focus: #5fb0aa;
+        --shadow: none;
+      }
+    }
+
     * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
     body {
       margin: 0;
       background: var(--bg);
-      color: var(--text);
-      font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      font: 15px/1.55 var(--sans);
+      -webkit-font-smoothing: antialiased;
     }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button { font: inherit; cursor: pointer; }
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    /* ---------- Header ---------- */
     header {
-      padding: 18px 24px 12px;
-      border-bottom: 1px solid var(--line);
-      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
     }
-    h1 { margin: 0 0 10px; font-size: 22px; font-weight: 650; letter-spacing: 0; }
-    main {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 360px;
-      gap: 18px;
-      padding: 18px 24px 28px;
-      max-width: 1280px;
+    .header-inner {
+      max-width: 1320px;
       margin: 0 auto;
+      padding: 22px 28px 20px;
     }
-    form {
+    .wordmark {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .wordmark h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 27px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .wordmark .mark-dot { color: var(--accent); }
+    .tagline {
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 13.5px;
+      font-style: italic;
+      font-family: var(--serif);
+    }
+
+    /* ---------- Controls ---------- */
+    .controls {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 16px 28px 20px;
+    }
+    .search-row {
       display: grid;
-      grid-template-columns: minmax(180px, 1fr) 190px 120px 132px;
+      grid-template-columns: minmax(0, 1fr) auto;
       gap: 10px;
-      align-items: center;
     }
-    input, select, button {
-      height: 38px;
-      border: 1px solid var(--line);
-      border-radius: 6px;
-      background: #fff;
-      color: var(--text);
+    .search-field {
+      position: relative;
+      display: flex;
+    }
+    .search-field input {
+      width: 100%;
+      height: 44px;
+      padding: 0 14px;
+      font-size: 15.5px;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+    }
+    .search-field input::placeholder { color: var(--ink-3); }
+    .search-actions { display: flex; gap: 8px; }
+    .btn {
+      height: 44px;
+      padding: 0 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+      font-size: 14.5px;
+      white-space: nowrap;
+      transition: filter .12s ease;
+    }
+    .btn:hover { filter: brightness(0.94); }
+    .btn:disabled { opacity: .5; cursor: default; filter: none; }
+    .btn.ghost {
+      background: var(--surface);
+      color: var(--accent);
+      border-color: var(--border-strong);
+    }
+    .btn.ghost:hover { background: var(--accent-soft); filter: none; }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 14px 18px;
+      margin-top: 14px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .field > label {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+    select, .num input {
+      height: 36px;
       padding: 0 10px;
       font: inherit;
+      font-size: 14px;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
     }
-    button {
-      border-color: var(--accent);
-      background: var(--accent);
-      color: #fff;
-      cursor: pointer;
-      font-weight: 600;
+    select { min-width: 170px; cursor: pointer; }
+    .year-range { display: flex; align-items: center; gap: 6px; }
+    .year-range input { width: 72px; }
+    .num input { width: 68px; text-align: center; }
+    .year-range .sep { color: var(--ink-3); }
+
+    /* ---------- Layout ---------- */
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 8px 28px 48px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 396px;
+      gap: 26px;
+      align-items: start;
     }
-    button.secondary {
-      background: #fff;
-      color: var(--accent);
-    }
-    section, aside {
+    .col-results { min-width: 0; }
+    aside {
+      position: sticky;
+      top: 18px;
       min-width: 0;
     }
-    .toolbar {
+
+    .col-head {
       display: flex;
+      align-items: baseline;
       justify-content: space-between;
       gap: 12px;
+      padding: 6px 2px 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .col-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .col-head .meta { color: var(--ink-3); font-size: 12.5px; }
+
+    /* ---------- States ---------- */
+    .state {
+      padding: 30px 20px;
+      text-align: center;
+      color: var(--ink-2);
+      font-size: 14px;
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .state.error {
+      color: var(--unsupported);
+      border-color: var(--unsupported);
+      border-style: solid;
+      background: var(--surface);
+      text-align: left;
+    }
+    .state.error strong { display: block; margin-bottom: 3px; font-family: var(--serif); }
+    .state .spinner {
+      display: inline-block;
+      width: 15px; height: 15px;
+      margin-right: 8px;
+      vertical-align: -2px;
+      border: 2px solid var(--border-strong);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ---------- Result cards ---------- */
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+    .result {
+      padding: 15px 16px 14px;
+      cursor: pointer;
+      border-left: 3px solid transparent;
+      transition: border-color .12s ease, background .12s ease;
+    }
+    .result:hover { background: var(--surface-2); }
+    .result.active { border-left-color: var(--accent); background: var(--surface-2); }
+    .result-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .result h3 {
+      margin: 0 0 3px;
+      font-family: var(--serif);
+      font-size: 16.5px;
+      font-weight: 600;
+      line-height: 1.32;
+    }
+    .result .paper-meta {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+    .result .paper-meta .dim { color: var(--ink-3); }
+    .score-chip {
+      flex: none;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+    .snippet {
+      margin: 9px 0 0;
+      font-size: 13.5px;
+      color: var(--ink-2);
+      line-height: 1.55;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .explain {
+      margin-top: 9px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .explain .lbl { font-weight: 600; color: var(--ink-2); }
+
+    details.breakdown { margin-top: 10px; }
+    details.breakdown > summary {
+      list-style: none;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      display: inline-flex;
       align-items: center;
-      margin: 0 0 12px;
+      gap: 5px;
+      user-select: none;
     }
-    .muted { color: var(--muted); }
-    .stack { display: grid; gap: 12px; }
-    .item, .answer, .detail {
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 14px;
+    details.breakdown > summary::-webkit-details-marker { display: none; }
+    details.breakdown > summary::before {
+      content: "▸";
+      font-size: 10px;
+      transition: transform .12s ease;
     }
-    .item h2, .detail h2 {
-      margin: 0 0 4px;
-      font-size: 16px;
+    details.breakdown[open] > summary::before { transform: rotate(90deg); }
+    .signals {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 6px 10px;
+      align-items: center;
+    }
+    .signals .sig-name {
+      font-size: 12px;
+      color: var(--ink-2);
+      font-family: var(--mono);
+    }
+    .bar-track {
+      height: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: 3px; }
+    .signals .sig-val {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-3);
+      text-align: right;
+    }
+
+    /* ---------- Detail panel ---------- */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      max-height: calc(100vh - 40px);
+      overflow-y: auto;
+    }
+    .panel-body { padding: 18px 18px 20px; }
+    .detail-title {
+      margin: 0 0 6px;
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 600;
       line-height: 1.3;
     }
-    .item button {
-      height: 30px;
-      padding: 0 9px;
-      margin-top: 8px;
+    .detail-sub {
       font-size: 13px;
+      color: var(--ink-2);
+      line-height: 1.5;
     }
-    .score {
-      color: var(--accent-2);
-      font-weight: 650;
-    }
-    details {
+    .detail-ids {
       margin-top: 8px;
-      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
     }
-    pre {
-      white-space: pre-wrap;
-      margin: 8px 0 0;
+    .id-pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-2);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .detail-section { margin-top: 20px; }
+    .detail-section > h4 {
+      margin: 0 0 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 5px;
+    }
+    .detail-section > h4 .count {
+      color: var(--ink-3);
+      font-weight: 600;
+    }
+    .abstract { font-size: 13.5px; color: var(--ink); line-height: 1.6; }
+    .ref-list { display: flex; flex-direction: column; gap: 9px; }
+    .ref {
       font-size: 13px;
+      line-height: 1.45;
+      padding-left: 11px;
+      border-left: 2px solid var(--border-strong);
     }
+    .ref .ref-title { font-weight: 600; color: var(--ink); }
+    .ref .ref-title.link { color: var(--accent); cursor: pointer; }
+    .ref .ref-title.link:hover { text-decoration: underline; }
+    .ref .ref-sub { color: var(--ink-3); font-size: 12px; margin-top: 1px; }
+    .ref .ctx {
+      margin-top: 4px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      font-style: italic;
+      font-family: var(--serif);
+    }
+    .ref .ctx::before { content: "“"; }
+    .ref .ctx::after { content: "”"; }
+    .intent-tag {
+      display: inline-block;
+      font-size: 10.5px;
+      font-family: var(--mono);
+      color: var(--ink-3);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0 5px;
+      margin-left: 6px;
+      vertical-align: 1px;
+    }
+    .empty-line { color: var(--ink-3); font-size: 13px; font-style: italic; }
+
+    /* ---------- Synthesis ---------- */
+    .synth {
+      margin-bottom: 18px;
+      border-color: var(--border-strong);
+    }
+    .synth-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .synth-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .synth-head .fmt { font-size: 12px; color: var(--ink-3); font-family: var(--mono); }
+    .synth-body { padding: 16px 18px 18px; }
     .answer {
-      margin-bottom: 14px;
-      border-color: #b9c7a8;
+      font-size: 15px;
+      line-height: 1.68;
+      color: var(--ink);
     }
-    .answer h2 { margin: 0 0 8px; font-size: 17px; }
-    .sources {
-      display: grid;
-      gap: 8px;
-      margin-top: 12px;
+    .answer p { margin: 0 0 12px; }
+    .answer h4 {
+      margin: 16px 0 8px;
+      font-family: var(--serif);
+      font-size: 15px;
+    }
+    .answer ul { margin: 0 0 12px; padding-left: 20px; }
+    .answer li { margin-bottom: 4px; }
+    .cite {
+      font-family: var(--mono);
+      font-size: 0.82em;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 1px 4px;
+      border-radius: 4px;
+      vertical-align: 1px;
+      cursor: pointer;
+    }
+    .cite:hover { text-decoration: none; filter: brightness(0.95); }
+    .cite.invalid { color: var(--unsupported); background: transparent; text-decoration: line-through; }
+
+    .synth-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px 26px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .metric { display: flex; flex-direction: column; gap: 2px; }
+    .metric .m-val {
+      font-family: var(--mono);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .metric .m-lbl {
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+    .metric.warn .m-val { color: var(--unsupported); }
+
+    .claims { margin-top: 18px; }
+    .claims-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .claims-head h3 {
+      margin: 0;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot.direct { background: var(--direct); }
+    .dot.cited_unverified { background: var(--unverified); }
+    .dot.unsupported { background: var(--unsupported); }
+    .claim {
+      font-size: 13px;
+      line-height: 1.5;
+      padding: 7px 0 7px 12px;
+      border-left: 2px solid var(--border-strong);
+      color: var(--ink-2);
+    }
+    .claim.direct { border-left-color: var(--direct); }
+    .claim.cited_unverified { border-left-color: var(--unverified); }
+    .claim.unsupported { border-left-color: var(--unsupported); }
+    .claim .status {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-left: 6px;
+      vertical-align: 1px;
+    }
+    .claim.direct .status { color: var(--direct); }
+    .claim.cited_unverified .status { color: var(--unverified); }
+    .claim.unsupported .status { color: var(--unsupported); }
+
+    /* ---------- Sources ---------- */
+    .sources { margin-top: 20px; }
+    .sources > h3 {
+      margin: 0 0 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
     }
     .source {
-      border-left: 3px solid var(--accent-2);
-      padding-left: 10px;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px;
+      padding: 9px 0;
+      border-top: 1px solid var(--border);
     }
-    .status {
-      min-height: 22px;
-      color: var(--warn);
+    .source .s-num {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      padding-top: 1px;
     }
-    ul {
-      padding-left: 18px;
-      margin: 8px 0 0;
+    .source.flash { animation: flash 1.1s ease; }
+    @keyframes flash {
+      0%, 30% { background: var(--accent-soft); }
+      100% { background: transparent; }
     }
+    .source .s-title {
+      font-family: var(--serif);
+      font-weight: 600;
+      font-size: 14px;
+      line-height: 1.35;
+      color: var(--accent);
+      cursor: pointer;
+    }
+    .source .s-title:hover { text-decoration: underline; }
+    .source .s-sub { font-size: 12px; color: var(--ink-3); margin-top: 1px; }
+    .source .s-ctx {
+      margin-top: 4px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      font-style: italic;
+      font-family: var(--serif);
+    }
+
+    .visually-hidden {
+      position: absolute; width: 1px; height: 1px;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    }
+
     @media (max-width: 900px) {
-      main { grid-template-columns: 1fr; padding: 14px; }
-      header { padding: 14px; }
-      form { grid-template-columns: 1fr; }
-      input, select, button { width: 100%; }
+      .header-inner, .controls, main { padding-left: 18px; padding-right: 18px; }
+      main {
+        grid-template-columns: 1fr;
+        gap: 20px;
+      }
+      aside { position: static; }
+      .panel { max-height: none; }
+      .search-row { grid-template-columns: 1fr; }
+      .search-actions { }
+      .search-actions .btn { flex: 1; }
+      .filters { gap: 12px 14px; }
+      select { min-width: 150px; }
     }
   </style>
 </head>
 <body>
   <header>
-    <h1>SciQuery</h1>
-    <form id="search-form">
-      <input id="query" name="query" placeholder="Ask about papers" autocomplete="off" required>
-      <select id="mode" name="mode">
-        <option value="hybrid">Hybrid</option>
-        <option value="semantic_only">Semantic</option>
-        <option value="graph_expanded">Graph expanded</option>
-        <option value="baseline_bm25">BM25</option>
-      </select>
-      <input id="top-k" name="top-k" type="number" min="1" max="50" value="8">
-      <button type="submit">Search</button>
-    </form>
-  </header>
-  <main>
-    <section>
-      <div class="toolbar">
-        <div id="status" class="status"></div>
-        <button id="synthesize" class="secondary" type="button">Synthesize</button>
+    <div class="header-inner">
+      <div class="wordmark">
+        <h1>SciQuery<span class="mark-dot">.</span></h1>
+        <p class="tagline">Graph-aware retrieval and grounded synthesis over the research literature.</p>
       </div>
-      <div id="answer"></div>
-      <div id="results" class="stack"></div>
+    </div>
+  </header>
+
+  <div class="controls">
+    <form id="search-form" autocomplete="off">
+      <div class="search-row">
+        <div class="search-field">
+          <input id="query" name="query" type="search" required
+                 placeholder="Ask a research question — e.g. how does citation-graph expansion affect retrieval recall?">
+        </div>
+        <div class="search-actions">
+          <button type="submit" class="btn" id="search-btn">Search</button>
+          <button type="button" class="btn ghost" id="synth-btn">Synthesize</button>
+        </div>
+      </div>
+
+      <div class="filters">
+        <div class="field">
+          <label for="mode">Retrieval mode</label>
+          <select id="mode" name="mode">
+            <option value="hybrid" selected>Hybrid (dense + BM25 + graph)</option>
+            <option value="semantic_only">Semantic (dense only)</option>
+            <option value="baseline_bm25">BM25 (keyword baseline)</option>
+            <option value="graph_expanded">Graph-expanded</option>
+            <option value="citation_only">Citation graph only</option>
+            <option value="ablation_no_graph">Ablation — no graph</option>
+            <option value="ablation_no_reranker">Ablation — no reranker</option>
+          </select>
+        </div>
+        <div class="field num">
+          <label for="top-k">Top-K</label>
+          <input id="top-k" name="top-k" type="number" min="1" max="50" value="8" inputmode="numeric">
+        </div>
+        <div class="field">
+          <label for="year-min">Year range</label>
+          <div class="year-range">
+            <input id="year-min" type="number" min="1900" max="2100" placeholder="from" inputmode="numeric" aria-label="Year from">
+            <span class="sep">—</span>
+            <input id="year-max" type="number" min="1900" max="2100" placeholder="to" inputmode="numeric" aria-label="Year to">
+          </div>
+        </div>
+        <div class="field">
+          <label for="output-format">Synthesis format</label>
+          <select id="output-format" name="output-format">
+            <option value="literature_summary" selected>Literature summary</option>
+            <option value="direct_answer">Direct answer</option>
+            <option value="related_work">Related work</option>
+            <option value="method_comparison">Method comparison</option>
+            <option value="research_gap_summary">Research-gap summary</option>
+          </select>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <main>
+    <section class="col-results" aria-label="Results and synthesis">
+      <div class="col-head">
+        <h2>Results</h2>
+        <span class="meta" id="results-meta"></span>
+      </div>
+      <div id="synth-region"></div>
+      <div id="results-region">
+        <div class="state">Enter a research question above to retrieve ranked passages.</div>
+      </div>
     </section>
-    <aside>
-      <div id="detail" class="detail">
-        <h2>Paper Detail</h2>
-        <p class="muted">Select a result to inspect metadata and graph neighbors.</p>
+
+    <aside aria-label="Paper detail">
+      <div class="col-head">
+        <h2>Paper detail</h2>
+        <span class="meta" id="detail-meta"></span>
+      </div>
+      <div id="detail-region">
+        <div class="state">Select a result to inspect its metadata, abstract, citations, and graph neighbors.</div>
       </div>
     </aside>
   </main>
+
   <script>
-    const form = document.querySelector("#search-form");
-    const statusEl = document.querySelector("#status");
-    const resultsEl = document.querySelector("#results");
-    const answerEl = document.querySelector("#answer");
-    const detailEl = document.querySelector("#detail");
-    const synthesizeBtn = document.querySelector("#synthesize");
-    let lastResults = [];
+  (function () {
+    "use strict";
 
-    function setStatus(text) {
-      statusEl.textContent = text || "";
+    var MODE_LABELS = {
+      hybrid: "Hybrid", semantic_only: "Semantic", baseline_bm25: "BM25",
+      graph_expanded: "Graph-expanded", citation_only: "Citation-only",
+      ablation_no_graph: "No-graph ablation", ablation_no_reranker: "No-reranker ablation"
+    };
+    var SIGNAL_ORDER = ["semantic", "bm25", "graph", "cross_encoder"];
+    var SIGNAL_LABELS = {
+      semantic: "semantic", bm25: "bm25", graph: "graph", cross_encoder: "cross-encoder"
+    };
+    var STATUS_LABEL = {
+      direct: "direct", cited_unverified: "cited · unverified", unsupported: "unsupported"
+    };
+
+    var $ = function (id) { return document.getElementById(id); };
+    var form = $("search-form");
+    var resultsRegion = $("results-region");
+    var synthRegion = $("synth-region");
+    var detailRegion = $("detail-region");
+    var resultsMeta = $("results-meta");
+    var detailMeta = $("detail-meta");
+    var searchBtn = $("search-btn");
+    var synthBtn = $("synth-btn");
+
+    var metaCache = {};        // paper_id -> PaperOut (or false when unavailable)
+    var activePaperId = null;
+
+    /* ---------- utilities ---------- */
+    function esc(v) {
+      return String(v == null ? "" : v)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function el(html) {
+      var t = document.createElement("template");
+      t.innerHTML = html.trim();
+      return t.content.firstElementChild;
+    }
+    function num(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n; }
+    function fmtScore(s) { return (typeof s === "number" ? s : 0).toFixed(3); }
+    function fmtMs(v) { return (typeof v === "number") ? (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" : "—"; }
+
+    function loadingState(msg) {
+      return '<div class="state"><span class="spinner"></span>' + esc(msg) + "</div>";
+    }
+    function errorState(msg) {
+      return '<div class="state error"><strong>Request failed</strong>' + esc(msg) + "</div>";
+    }
+    function emptyState(msg) {
+      return '<div class="state">' + esc(msg) + "</div>";
     }
 
-    async function api(path, options = {}) {
-      const response = await fetch(path, {
-        headers: {"Content-Type": "application/json", ...(options.headers || {})},
-        ...options
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.detail || `${response.status} ${response.statusText}`);
+    async function api(path, opts) {
+      opts = opts || {};
+      var res;
+      try {
+        res = await fetch(path, {
+          method: opts.method || "GET",
+          headers: opts.body ? { "Content-Type": "application/json" } : undefined,
+          body: opts.body ? JSON.stringify(opts.body) : undefined
+        });
+      } catch (e) {
+        throw new Error("Network error — is the API running? (" + e.message + ")");
       }
-      return response.json();
+      var data = null;
+      try { data = await res.json(); } catch (e) { /* non-JSON */ }
+      if (!res.ok) {
+        var detail = data && data.detail;
+        if (Array.isArray(detail)) {
+          detail = detail.map(function (d) { return d.msg || JSON.stringify(d); }).join("; ");
+        }
+        throw new Error(detail || (res.status + " " + res.statusText));
+      }
+      return data;
     }
 
-    function payload() {
+    function readControls() {
       return {
-        query: document.querySelector("#query").value,
-        retrieval_mode: document.querySelector("#mode").value,
-        top_k: Number(document.querySelector("#top-k").value || 8)
+        query: $("query").value.trim(),
+        mode: $("mode").value,
+        topK: num($("top-k").value) || 8,
+        yearMin: num($("year-min").value),
+        yearMax: num($("year-max").value),
+        format: $("output-format").value
       };
     }
 
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      setStatus("Searching");
-      answerEl.innerHTML = "";
-      try {
-        const data = await api("/search", {
-          method: "POST",
-          body: JSON.stringify({...payload(), max_results: payload().top_k})
-        });
-        lastResults = data.results || [];
-        renderResults(lastResults);
-        setStatus(`${lastResults.length} results`);
-      } catch (error) {
-        setStatus(error.message);
+    function metaLine(m) {
+      if (!m) return "";
+      var parts = [];
+      if (m.authors && m.authors.length) {
+        parts.push(m.authors.slice(0, 4).join(", ") + (m.authors.length > 4 ? " et al." : ""));
       }
-    });
+      var tail = [];
+      if (m.year) tail.push(m.year);
+      if (m.venue) tail.push(m.venue);
+      if (m.source && !m.venue) tail.push(m.source);
+      if (tail.length) parts.push(tail.join(" · "));
+      return parts.join("  ");
+    }
 
-    synthesizeBtn.addEventListener("click", async () => {
-      setStatus("Synthesizing");
+    /* ---------- search ---------- */
+    async function runSearch(ev) {
+      if (ev) ev.preventDefault();
+      var c = readControls();
+      if (!c.query) { $("query").focus(); return; }
+
+      searchBtn.disabled = true;
+      resultsMeta.textContent = "";
+      resultsRegion.innerHTML = loadingState("Retrieving ranked passages…");
+
+      var body = { query: c.query, retrieval_mode: c.mode, top_k: c.topK, max_results: c.topK };
+      if (c.yearMin != null) body.year_min = c.yearMin;
+      if (c.yearMax != null) body.year_max = c.yearMax;
+
       try {
-        const data = await api("/synthesize", {
-          method: "POST",
-          body: JSON.stringify({...payload(), expand_citations: true, output_format: "markdown"})
-        });
-        renderAnswer(data);
-        setStatus("Synthesis complete");
-      } catch (error) {
-        setStatus(error.message);
+        var data = await api("/search", { method: "POST", body: body });
+        var results = (data && data.results) || [];
+        resultsMeta.textContent = results.length + " result" + (results.length === 1 ? "" : "s") +
+          " · " + (MODE_LABELS[data.mode] || data.mode || c.mode);
+        renderResults(results);
+      } catch (e) {
+        resultsRegion.innerHTML = errorState(e.message);
+        resultsMeta.textContent = "";
+      } finally {
+        searchBtn.disabled = false;
       }
-    });
+    }
 
     function renderResults(results) {
-      resultsEl.innerHTML = "";
-      for (const item of results) {
-        const node = document.createElement("article");
-        node.className = "item";
-        node.innerHTML = `
-          <h2>${escapeHtml(item.paper_id)}</h2>
-          <div><span class="score">${Number(item.score).toFixed(3)}</span>
-          <span class="muted">${escapeHtml(item.explanation || "")}</span></div>
-          <p>${escapeHtml(item.text || "").slice(0, 420)}</p>
-          <details><summary>Score breakdown</summary><pre>${escapeHtml(JSON.stringify(item.score_breakdown || {}, null, 2))}</pre></details>
-          <button type="button">Details</button>
-        `;
-        node.querySelector("button").addEventListener("click", () => loadPaper(item.paper_id));
-        resultsEl.appendChild(node);
+      resultsRegion.innerHTML = "";
+      if (!results.length) {
+        resultsRegion.innerHTML = emptyState("No passages matched this query. Try another phrasing, a broader mode, or a wider year range.");
+        return;
       }
+      var wrap = document.createElement("div");
+      wrap.className = "stack";
+      results.forEach(function (item) {
+        wrap.appendChild(resultCard(item));
+      });
+      resultsRegion.appendChild(wrap);
+      // Enrich metadata lazily from /papers/{id}.
+      var ids = [];
+      results.forEach(function (r) { if (ids.indexOf(r.paper_id) < 0) ids.push(r.paper_id); });
+      ids.forEach(enrichMeta);
     }
 
-    function renderAnswer(data) {
-      const sources = data.sources || [];
-      answerEl.innerHTML = `
-        <article class="answer">
-          <h2>Answer</h2>
-          <div>${escapeHtml(data.answer || "").replace(/\n/g, "<br>")}</div>
-          <div class="sources">
-            ${sources.map((source, index) => `
-              <div class="source">
-                <strong>[S${index + 1}] ${escapeHtml(source.title || source.paper_id)}</strong>
-                <div class="muted">${escapeHtml([source.year, source.doi].filter(Boolean).join(" · "))}</div>
-                <div>${escapeHtml(source.citation_context || "")}</div>
-              </div>
-            `).join("")}
-          </div>
-        </article>
-      `;
+    function resultCard(item) {
+      var card = el('<article class="card result" tabindex="0"></article>');
+      card.dataset.paperId = item.paper_id;
+
+      var titleText = esc(item.paper_id);
+      var top = el(
+        '<div class="result-top">' +
+          '<div style="min-width:0">' +
+            '<h3 data-role="title">' + titleText + '</h3>' +
+            '<div class="paper-meta" data-role="meta"><span class="dim">' + esc(item.paper_id) + '</span></div>' +
+          '</div>' +
+          '<span class="score-chip" title="Fused retrieval score">' + fmtScore(item.score) + '</span>' +
+        '</div>'
+      );
+      card.appendChild(top);
+
+      if (item.text) {
+        card.appendChild(el('<p class="snippet">' + esc(item.text) + '</p>'));
+      }
+      if (item.explanation) {
+        card.appendChild(el('<div class="explain"><span class="lbl">Why</span><span>' + esc(item.explanation) + '</span></div>'));
+      }
+
+      var breakdown = item.score_breakdown || {};
+      var keys = SIGNAL_ORDER.filter(function (k) { return k in breakdown; });
+      Object.keys(breakdown).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+      if (keys.length) {
+        var det = el('<details class="breakdown"><summary>Score breakdown</summary></details>');
+        var grid = document.createElement("div");
+        grid.className = "signals";
+        var max = 0;
+        keys.forEach(function (k) { max = Math.max(max, Math.abs(breakdown[k] || 0)); });
+        if (max <= 0) max = 1;
+        keys.forEach(function (k) {
+          var v = breakdown[k] || 0;
+          var pct = Math.max(0, Math.min(100, (Math.abs(v) / max) * 100));
+          grid.appendChild(el('<div class="sig-name">' + esc(SIGNAL_LABELS[k] || k) + '</div>'));
+          grid.appendChild(el('<div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>'));
+          grid.appendChild(el('<div class="sig-val">' + v.toFixed(3) + '</div>'));
+        });
+        det.appendChild(grid);
+        det.addEventListener("click", function (e) { e.stopPropagation(); });
+        card.appendChild(det);
+      }
+
+      card.addEventListener("click", function () { openDetail(item.paper_id, card); });
+      card.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail(item.paper_id, card); }
+      });
+
+      // Fill from cache immediately if present.
+      if (metaCache[item.paper_id]) applyMetaToCard(card, metaCache[item.paper_id]);
+      return card;
     }
 
-    async function loadPaper(paperId) {
-      setStatus("Loading paper");
+    function applyMetaToCard(card, m) {
+      if (!m) return;
+      var titleEl = card.querySelector('[data-role="title"]');
+      var metaEl = card.querySelector('[data-role="meta"]');
+      if (m.title) titleEl.textContent = m.title;
+      var line = metaLine(m);
+      metaEl.innerHTML = line ? esc(line) : '<span class="dim">' + esc(m.paper_id) + '</span>';
+    }
+
+    async function enrichMeta(paperId) {
+      if (paperId in metaCache) {
+        applyMetaToCards(paperId);
+        return;
+      }
       try {
-        const [paper, neighbors] = await Promise.all([
-          api(`/papers/${encodeURIComponent(paperId)}`),
-          api(`/papers/${encodeURIComponent(paperId)}/neighbors?depth=1`)
-        ]);
-        detailEl.innerHTML = `
-          <h2>${escapeHtml(paper.title || paper.paper_id)}</h2>
-          <div class="muted">${escapeHtml([paper.year, paper.venue, paper.source].filter(Boolean).join(" · "))}</div>
-          <p>${escapeHtml(paper.abstract || "")}</p>
-          <strong>Neighbors</strong>
-          <ul>${neighbors.map((item) => `<li>${escapeHtml(item.metadata?.title || item.paper_id)}</li>`).join("") || "<li class=\"muted\">None</li>"}</ul>
-        `;
-        setStatus("");
-      } catch (error) {
-        setStatus(error.message);
+        var m = await api("/papers/" + encodeURIComponent(paperId));
+        metaCache[paperId] = m;
+      } catch (e) {
+        metaCache[paperId] = false;
+      }
+      applyMetaToCards(paperId);
+    }
+
+    function applyMetaToCards(paperId) {
+      var m = metaCache[paperId];
+      if (!m) return;
+      var cards = resultsRegion.querySelectorAll('.result[data-paper-id]');
+      cards.forEach(function (c) {
+        if (c.dataset.paperId === paperId) applyMetaToCard(c, m);
+      });
+    }
+
+    /* ---------- detail panel ---------- */
+    async function openDetail(paperId, card) {
+      activePaperId = paperId;
+      resultsRegion.querySelectorAll(".result.active").forEach(function (c) { c.classList.remove("active"); });
+      if (card) card.classList.add("active");
+
+      detailMeta.textContent = "";
+      detailRegion.innerHTML = loadingState("Loading paper…");
+
+      try {
+        var paperP = api("/papers/" + encodeURIComponent(paperId));
+        var citP = api("/papers/" + encodeURIComponent(paperId) + "/citations").catch(function () { return []; });
+        var citedByP = api("/papers/" + encodeURIComponent(paperId) + "/cited-by").catch(function () { return []; });
+        var neighP = api("/papers/" + encodeURIComponent(paperId) + "/neighbors?depth=1").catch(function () { return []; });
+
+        var paper = await paperP;
+        metaCache[paperId] = paper;
+        var citations = await citP, citedBy = await citedByP, neighbors = await neighP;
+        if (activePaperId !== paperId) return; // superseded
+        renderDetail(paper, citations || [], citedBy || [], neighbors || []);
+      } catch (e) {
+        detailRegion.innerHTML = errorState(e.message);
       }
     }
 
-    function escapeHtml(value) {
-      return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
+    function citationRef(cit, dir) {
+      var title = cit.normalized_title || cit.raw_reference ||
+        (dir === "out" ? (cit.cited_paper_id || "Unresolved reference") : cit.citing_paper_id);
+      var resolvedId = dir === "out" ? cit.cited_paper_id : cit.citing_paper_id;
+      var canLink = !!resolvedId;
+      var sub = [];
+      if (cit.year) sub.push(cit.year);
+      if (cit.doi) sub.push(cit.doi);
+      if (cit.section_name) sub.push(cit.section_name);
+
+      var node = el('<div class="ref"></div>');
+      var titleEl = el('<div class="ref-title' + (canLink ? ' link' : '') + '">' + esc(title) +
+        (cit.intent ? '<span class="intent-tag">' + esc(cit.intent) + '</span>' : '') + '</div>');
+      if (canLink) {
+        titleEl.addEventListener("click", function () { openDetail(resolvedId, null); window.scrollTo({ top: 0, behavior: "smooth" }); });
+      }
+      node.appendChild(titleEl);
+      if (sub.length) node.appendChild(el('<div class="ref-sub">' + esc(sub.join(" · ")) + '</div>'));
+      if (cit.context_sentence) node.appendChild(el('<div class="ctx">' + esc(cit.context_sentence) + '</div>'));
+      return node;
     }
+
+    function neighborRef(n) {
+      var m = n.metadata || {};
+      var title = m.title || n.paper_id;
+      var sub = [];
+      if (m.year) sub.push(m.year);
+      if (m.source) sub.push(m.source);
+      var node = el('<div class="ref"></div>');
+      var titleEl = el('<div class="ref-title link">' + esc(title) + '</div>');
+      titleEl.addEventListener("click", function () { openDetail(n.paper_id, null); window.scrollTo({ top: 0, behavior: "smooth" }); });
+      node.appendChild(titleEl);
+      sub.push(n.paper_id);
+      node.appendChild(el('<div class="ref-sub">' + esc(sub.join(" · ")) + '</div>'));
+      return node;
+    }
+
+    function refSection(title, items, renderer, emptyMsg) {
+      var sec = el('<div class="detail-section"><h4>' + esc(title) +
+        ' <span class="count">(' + items.length + ')</span></h4></div>');
+      if (!items.length) {
+        sec.appendChild(el('<div class="empty-line">' + esc(emptyMsg) + '</div>'));
+      } else {
+        var list = document.createElement("div");
+        list.className = "ref-list";
+        items.forEach(function (it) { list.appendChild(renderer(it)); });
+        sec.appendChild(list);
+      }
+      return sec;
+    }
+
+    function renderDetail(paper, citations, citedBy, neighbors) {
+      detailMeta.textContent = paper.paper_id;
+      var panel = el('<div class="panel"><div class="panel-body"></div></div>');
+      var body = panel.querySelector(".panel-body");
+
+      body.appendChild(el('<h2 class="detail-title">' + esc(paper.title || paper.paper_id) + '</h2>'));
+      var subLine = metaLine(paper);
+      if (subLine) body.appendChild(el('<div class="detail-sub">' + esc(subLine) + '</div>'));
+
+      var ids = el('<div class="detail-ids"></div>');
+      if (paper.doi) ids.appendChild(el('<span class="id-pill">DOI ' + esc(paper.doi) + '</span>'));
+      if (paper.arxiv_id) ids.appendChild(el('<span class="id-pill">arXiv ' + esc(paper.arxiv_id) + '</span>'));
+      if (paper.field_of_study) ids.appendChild(el('<span class="id-pill">' + esc(paper.field_of_study) + '</span>'));
+      ids.appendChild(el('<span class="id-pill">' + esc(paper.paper_id) + '</span>'));
+      body.appendChild(ids);
+
+      var abs = el('<div class="detail-section"><h4>Abstract</h4></div>');
+      abs.appendChild(paper.abstract
+        ? el('<div class="abstract">' + esc(paper.abstract) + '</div>')
+        : el('<div class="empty-line">No abstract on record.</div>'));
+      body.appendChild(abs);
+
+      body.appendChild(refSection("References (outgoing)", citations, function (c) { return citationRef(c, "out"); }, "No outgoing citations recorded."));
+      body.appendChild(refSection("Cited by (incoming)", citedBy, function (c) { return citationRef(c, "in"); }, "No incoming citations recorded."));
+      body.appendChild(refSection("Graph neighbors", neighbors, neighborRef, "No graph neighbors — the graph may be empty for this paper."));
+
+      detailRegion.innerHTML = "";
+      detailRegion.appendChild(panel);
+    }
+
+    /* ---------- synthesis ---------- */
+    async function runSynthesize() {
+      var c = readControls();
+      if (!c.query) { $("query").focus(); return; }
+
+      synthBtn.disabled = true;
+      synthRegion.innerHTML = loadingState("Synthesizing a grounded answer…");
+      synthRegion.scrollIntoView({ block: "nearest", behavior: "smooth" });
+
+      var body = {
+        query: c.query, retrieval_mode: c.mode, top_k: c.topK,
+        output_format: c.format, expand_citations: true, include_citation_contexts: true
+      };
+      if (c.yearMin != null) body.year_min = c.yearMin;
+      if (c.yearMax != null) body.year_max = c.yearMax;
+
+      try {
+        var data = await api("/synthesize", { method: "POST", body: body });
+        renderSynthesis(data, c.format);
+      } catch (e) {
+        synthRegion.innerHTML = errorState(e.message);
+      } finally {
+        synthBtn.disabled = false;
+      }
+    }
+
+    function renderSynthesis(data, format) {
+      var sources = data.sources || [];
+      var claims = data.claims || [];
+      var dbg = data.retrieval_debug || {};
+
+      var card = el('<article class="card synth"></article>');
+      card.appendChild(el(
+        '<div class="synth-head"><h2>Synthesis</h2><span class="fmt">' + esc(format) + '</span></div>'
+      ));
+      var bodyEl = el('<div class="synth-body"></div>');
+
+      var answer = el('<div class="answer"></div>');
+      answer.innerHTML = renderAnswer(data.answer || "", sources.length);
+      bodyEl.appendChild(answer);
+
+      // metrics
+      var metrics = el('<div class="synth-metrics"></div>');
+      metrics.appendChild(metric(fmtMs(dbg.retrieval_ms), "Retrieval"));
+      metrics.appendChild(metric(fmtMs(dbg.synthesis_ms), "Synthesis"));
+      if (typeof dbg.retrieved_count === "number") metrics.appendChild(metric(String(dbg.retrieved_count), "Retrieved"));
+      var hr = data.hallucination_rate;
+      if (typeof hr === "number") {
+        metrics.appendChild(metric((hr * 100).toFixed(0) + "%", "Hallucination", hr > 0));
+      }
+      if (dbg.mode) metrics.appendChild(metric(MODE_LABELS[dbg.mode] || String(dbg.mode), "Mode"));
+      bodyEl.appendChild(metrics);
+
+      // claims
+      if (claims.length) {
+        var cl = el('<div class="claims"></div>');
+        cl.appendChild(el(
+          '<div class="claims-head"><h3>Claim support (' + claims.length + ')</h3>' +
+          '<div class="legend">' +
+            '<span><span class="dot direct"></span>direct</span>' +
+            '<span><span class="dot cited_unverified"></span>cited · unverified</span>' +
+            '<span><span class="dot unsupported"></span>unsupported</span>' +
+          '</div></div>'
+        ));
+        claims.forEach(function (cm) {
+          var st = cm.support_status || "unsupported";
+          var refs = (cm.source_ids || []).join(", ");
+          var node = el('<div class="claim ' + esc(st) + '"></div>');
+          node.appendChild(el('<span>' + esc(cm.claim) +
+            (refs ? ' <span style="color:var(--ink-3);font-family:var(--mono);font-size:11px">' + esc(refs) + '</span>' : '') +
+            '</span><span class="status">' + esc(STATUS_LABEL[st] || st) + '</span>'));
+          cl.appendChild(node);
+        });
+        bodyEl.appendChild(cl);
+      }
+
+      // sources
+      var src = el('<div class="sources"></div>');
+      src.appendChild(el('<h3>Sources (' + sources.length + ')</h3>'));
+      if (!sources.length) {
+        src.appendChild(el('<div class="empty-line">No sources were returned for this synthesis.</div>'));
+      } else {
+        sources.forEach(function (s, i) {
+          var n = i + 1;
+          var node = el('<div class="source" id="src-' + n + '"></div>');
+          node.appendChild(el('<div class="s-num">S' + n + '</div>'));
+          var main = el('<div style="min-width:0"></div>');
+          var titleEl = el('<div class="s-title">' + esc(s.title || s.paper_id) + '</div>');
+          titleEl.addEventListener("click", function () {
+            openDetail(s.paper_id, null);
+            document.querySelector("main").scrollIntoView({ behavior: "smooth", block: "start" });
+          });
+          main.appendChild(titleEl);
+          var sub = [];
+          if (s.authors && s.authors.length) sub.push(s.authors.slice(0, 3).join(", ") + (s.authors.length > 3 ? " et al." : ""));
+          if (s.year) sub.push(s.year);
+          if (s.doi) sub.push(s.doi);
+          if (typeof s.retrieval_score === "number") sub.push("score " + s.retrieval_score.toFixed(3));
+          if (sub.length) main.appendChild(el('<div class="s-sub">' + esc(sub.join(" · ")) + '</div>'));
+          if (s.citation_context) main.appendChild(el('<div class="s-ctx">' + esc(s.citation_context) + '</div>'));
+          node.appendChild(main);
+          src.appendChild(node);
+        });
+      }
+      bodyEl.appendChild(src);
+
+      card.appendChild(bodyEl);
+      synthRegion.innerHTML = "";
+      synthRegion.appendChild(card);
+
+      // wire citation markers
+      card.querySelectorAll(".cite[data-src]").forEach(function (a) {
+        a.addEventListener("click", function () {
+          var target = $("src-" + a.dataset.src);
+          if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "center" });
+            target.classList.remove("flash");
+            void target.offsetWidth;
+            target.classList.add("flash");
+          }
+        });
+      });
+    }
+
+    function metric(val, lbl, warn) {
+      return el('<div class="metric' + (warn ? ' warn' : '') + '">' +
+        '<span class="m-val">' + esc(val) + '</span><span class="m-lbl">' + esc(lbl) + '</span></div>');
+    }
+
+    // Minimal, safe markdown-ish renderer: escapes, then linkifies [S#] markers.
+    function renderAnswer(text, sourceCount) {
+      var blocks = text.replace(/\r\n/g, "\n").split(/\n{2,}/);
+      return blocks.map(function (block) {
+        var lines = block.split("\n");
+        // bullet list
+        if (lines.every(function (l) { return /^\s*[-*]\s+/.test(l) || l.trim() === ""; }) &&
+            lines.some(function (l) { return /^\s*[-*]\s+/.test(l); })) {
+          var items = lines.filter(function (l) { return /^\s*[-*]\s+/.test(l); })
+            .map(function (l) { return "<li>" + inline(l.replace(/^\s*[-*]\s+/, ""), sourceCount) + "</li>"; });
+          return "<ul>" + items.join("") + "</ul>";
+        }
+        var h = block.match(/^\s*(#{1,6})\s+(.*)$/);
+        if (h && lines.length === 1) return "<h4>" + inline(h[2], sourceCount) + "</h4>";
+        return "<p>" + lines.map(function (l) { return inline(l, sourceCount); }).join("<br>") + "</p>";
+      }).join("");
+    }
+
+    function inline(text, sourceCount) {
+      var out = esc(text).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      out = out.replace(/\[S(\d+)\]/g, function (_, n) {
+        var idx = parseInt(n, 10);
+        var valid = idx >= 1 && idx <= sourceCount;
+        return '<span class="cite' + (valid ? '' : ' invalid') + '"' +
+          (valid ? ' data-src="' + idx + '" title="Jump to source S' + idx + '"' : ' title="Unresolved citation"') +
+          '>[S' + n + ']</span>';
+      });
+      return out;
+    }
+
+    /* ---------- wire up ---------- */
+    form.addEventListener("submit", runSearch);
+    synthBtn.addEventListener("click", runSynthesize);
+  })();
   </script>
 </body>
 </html>
