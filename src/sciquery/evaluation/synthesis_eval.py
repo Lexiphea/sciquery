@@ -44,11 +44,13 @@ def evaluate_synthesis(results: list[SynthesisResult]) -> dict:
     refused = 0
 
     for result in results:
-        valid_sources = {source.paper_id for source in result.sources}
+        valid_sources = _valid_source_ids(result)
         unsupported = 0
         for claim in result.claims:
             claim_count += 1
-            if all(source_id in valid_sources for source_id in claim.source_ids):
+            if claim.source_ids and all(
+                source_id in valid_sources for source_id in claim.source_ids
+            ):
                 valid_claims += 1
             bucket = _support_bucket(claim.support_status)
             support_counts[bucket] += 1
@@ -72,6 +74,14 @@ def evaluate_synthesis(results: list[SynthesisResult]) -> dict:
         },
         "answers_refused": refused,
     }
+
+
+def _valid_source_ids(result: SynthesisResult) -> set[str]:
+    if result.source_map:
+        return set(result.source_map) | set(result.source_map.values())
+    citation_ids = {f"S{index}" for index, _source in enumerate(result.sources, start=1)}
+    paper_ids = {source.paper_id for source in result.sources}
+    return citation_ids | paper_ids
 
 
 def fleiss_kappa(ratings_matrix: Sequence[Sequence[int]]) -> float:

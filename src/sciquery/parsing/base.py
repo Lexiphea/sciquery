@@ -21,6 +21,7 @@ class RawReference(BaseModel):
     authors: list[str] = Field(default_factory=list)
     year: int | None = None
     doi: str | None = None
+    arxiv_id: str | None = None
     marker: str | None = None
     extraction_confidence: float | None = None
     resolution_confidence: float | None = None

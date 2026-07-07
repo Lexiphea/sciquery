@@ -5,6 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
@@ -16,6 +17,7 @@ from sciquery.evaluation import (
     save_run,
 )
 from sciquery.evaluation.base import EvalResult
+from sciquery.models import Paper
 from sciquery.retrieval.base import RetrievalMode
 from sciquery.synthesis.base import SynthesisResult
 
@@ -47,7 +49,7 @@ def evaluate_retrieval(
     if request.benchmark == "beir":
         if not request.dataset_dir:
             raise HTTPException(status_code=422, detail="dataset_dir is required for BEIR")
-        benchmark = BeirBenchmark(Path(request.dataset_dir))
+        benchmark = BeirBenchmark(Path(request.dataset_dir), id_mapper=_beir_id_mapper(state))
     elif request.benchmark == "citation_pairs":
         with state.session_factory() as session:
             benchmark = CitationPairsBenchmark(session=session)
@@ -63,6 +65,17 @@ def evaluate_retrieval(
         )
         session.commit()
     return result
+
+
+def _beir_id_mapper(state: AppState):
+    with state.session_factory() as session:
+        rows = session.scalars(select(Paper)).all()
+        mapping = {
+            paper.paper_id: paper.external_ids.get("beir_id")
+            for paper in rows
+            if paper.external_ids and paper.external_ids.get("beir_id")
+        }
+    return mapping.get
 
 
 @router.post("/citations")

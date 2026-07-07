@@ -169,6 +169,7 @@ class IndexManager:
         if k <= 0:
             return []
         state = self._state(namespace)
+        # Filters are applied after HNSW search, so overfetch by a bounded 4x.
         fetch_k = k * 4 if filters else k
         raw_results = state.index.search(vector, fetch_k)
         results: list[tuple[str, float]] = []
@@ -185,7 +186,7 @@ class IndexManager:
 
     def _matches_filters(self, entity_id: str, filters: dict[str, Any]) -> bool:
         if self.metadata_lookup is None:
-            return False
+            return True
         metadata = self.metadata_lookup(entity_id) or {}
         year = metadata.get("year")
         if filters.get("year_min") is not None and (year is None or year < filters["year_min"]):

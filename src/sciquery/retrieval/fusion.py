@@ -13,6 +13,8 @@ def normalize_scores(scores: list[float]) -> list[float]:
     minimum = min(scores)
     maximum = max(scores)
     if maximum == minimum:
+        if maximum == 0.0:
+            return [0.0 for _ in scores]
         return [1.0 for _ in scores]
     scale = maximum - minimum
     return [(score - minimum) / scale for score in scores]

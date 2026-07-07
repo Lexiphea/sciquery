@@ -29,6 +29,7 @@ class SynthesisResult(BaseModel):
     answer: str
     claims: list[Claim] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
+    source_map: dict[str, str] = Field(default_factory=dict)
     retrieval_debug: dict = Field(default_factory=dict)
     hallucination_rate: float | None = None
 

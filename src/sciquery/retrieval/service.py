@@ -216,7 +216,9 @@ class Retriever(BaseRetriever):
             key = (item.paper_id, item.chunk_id)
             existing = grouped.get(key)
             if existing is None:
-                grouped[key] = item
+                grouped[key] = item.model_copy(
+                    update={"score_breakdown": dict(item.score_breakdown)}
+                )
                 continue
             breakdown = {**existing.score_breakdown, **item.score_breakdown}
             explanation = existing.explanation or item.explanation

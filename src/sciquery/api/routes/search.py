@@ -19,6 +19,7 @@ class SearchApiRequest(SearchRequest):
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
     top_k: int | None = Field(default=None, ge=1, le=100)
     filters: dict[str, Any] | None = None
+    expand_citations: bool = False
     year_min: int | None = None
     year_max: int | None = None
     max_hops: int = Field(default=2, ge=0, le=5)
@@ -28,7 +29,7 @@ class RetrieveRequest(BaseModel):
     query: str
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
     top_k: int = Field(default=10, ge=1, le=100)
-    expand_citations: bool = True
+    expand_citations: bool = False
     max_hops: int = Field(default=2, ge=0, le=5)
     year_min: int | None = None
     year_max: int | None = None
@@ -41,7 +42,7 @@ def search(
     state: StateDep,
 ) -> dict[str, object]:
     top_k = request.top_k or request.max_results
-    mode = _mode(request.retrieval_mode, expand_citations=True)
+    mode = _mode(request.retrieval_mode, request.expand_citations)
     items = state.retriever.retrieve(
         request.query,
         mode=mode,
@@ -109,12 +110,6 @@ def _retrieve_items(
 def _mode(mode: RetrievalMode, expand_citations: bool) -> RetrievalMode:
     if expand_citations and mode == RetrievalMode.semantic_only:
         return RetrievalMode.graph_expanded
-    if not expand_citations and mode in {
-        RetrievalMode.citation_only,
-        RetrievalMode.graph_expanded,
-        RetrievalMode.hybrid,
-    }:
-        return RetrievalMode.semantic_only
     return mode
 
 

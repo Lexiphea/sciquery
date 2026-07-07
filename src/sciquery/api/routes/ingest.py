@@ -2,21 +2,24 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
+from sciquery.embedding import EmbeddingRegistry
 from sciquery.embedding.chunker import chunk_sections
 from sciquery.index import Bm25Index
 from sciquery.ingestion import upsert_paper
-from sciquery.models import Chunk, Citation, IngestionJob
-from sciquery.parsing.base import CitationContext, ParsedPaper
+from sciquery.ingestion.dedup import normalize_title
+from sciquery.models import Chunk, Citation, IngestionJob, Paper
+from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference
 from sciquery.schemas import JobStatus, PaperMetadata
 
 router = APIRouter(tags=["ingest"])
@@ -33,7 +36,7 @@ class SourceIngestRequest(BaseModel):
 
 
 @router.post("/ingest/upload")
-async def upload_pdf(
+def upload_pdf(
     file: Annotated[UploadFile, File()],
     *,
     title: Annotated[str | None, Form()] = None,
@@ -49,7 +52,7 @@ async def upload_pdf(
     content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
     if content_type not in PDF_TYPES:
         raise HTTPException(status_code=422, detail="Uploaded file must be a PDF")
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="PDF exceeds the 50MB size limit")
     if not content.startswith(b"%PDF"):
@@ -85,6 +88,8 @@ async def upload_pdf(
         paper.language = parsed.language
         paper.metadata_confidence = parsed.parse_confidence or paper.metadata_confidence
         session.flush()
+        session.execute(delete(Chunk).where(Chunk.paper_id == paper.paper_id))
+        session.execute(delete(Citation).where(Citation.citing_paper_id == paper.paper_id))
         chunk_rows = [
             Chunk(**chunk)
             for chunk in chunk_sections(
@@ -102,6 +107,7 @@ async def upload_pdf(
         chunk_payload = [(chunk.chunk_id, chunk.text) for chunk in chunk_rows]
 
     indexing = _index_uploaded_chunks(state, chunk_payload)
+    state.rebuild_graph()
     return {
         "paper_id": paper_id,
         "chunks": len(chunk_payload),
@@ -158,6 +164,8 @@ def _run_source_job(state: AppState, adapter: object, job_id: str) -> None:
             state.session_factory,
             Path(state.settings.data_dir) / "pdfs",
         )
+        _rebuild_bm25(state)
+        state.rebuild_graph()
     except Exception as exc:
         with state.session_factory() as session:
             job = session.get(IngestionJob, job_id)
@@ -196,12 +204,14 @@ def _metadata_from_upload(
 
 
 def _store_citations(session: object, paper_id: str, parsed: ParsedPaper) -> None:
-    contexts = {context.marker: context for context in parsed.citation_contexts}
+    contexts = _citation_contexts(parsed.citation_contexts)
     for reference in parsed.references:
-        context = contexts.get(reference.marker or "")
+        context = _context_for_reference(contexts, reference)
+        cited_paper_id, resolution_confidence = _resolve_reference(session, paper_id, reference)
         session.add(
             Citation(
                 citing_paper_id=paper_id,
+                cited_paper_id=cited_paper_id,
                 raw_reference=reference.raw_text,
                 normalized_title=reference.title,
                 normalized_authors=reference.authors,
@@ -213,22 +223,50 @@ def _store_citations(session: object, paper_id: str, parsed: ParsedPaper) -> Non
                 section_name=_context_field(context, "section_name"),
                 intent=_context_field(context, "intent"),
                 extraction_confidence=reference.extraction_confidence,
-                resolution_confidence=reference.resolution_confidence,
+                resolution_confidence=resolution_confidence or reference.resolution_confidence,
             )
         )
 
 
 def _index_uploaded_chunks(state: AppState, chunks: list[tuple[str, str]]) -> dict[str, object]:
     if not chunks:
+        _rebuild_bm25(state)
         return {"indexed": False, "reason": "no chunks"}
     try:
-        vectors = state.embedder.embed_texts([text for _, text in chunks])
-        state.index_manager.add_chunks([chunk_id for chunk_id, _ in chunks], vectors)
-        state.index_manager.save_all(Path(state.settings.index_dir))
+        _rebuild_chunk_index(state)
         _rebuild_bm25(state)
     except Exception as exc:
         return {"indexed": False, "reason": str(exc)}
     return {"indexed": True, "chunks": len(chunks)}
+
+
+def _rebuild_chunk_index(state: AppState) -> None:
+    with state.session_factory() as session:
+        chunk_rows = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
+        chunk_ids = [chunk.chunk_id for chunk in chunk_rows]
+        texts = [chunk.text for chunk in chunk_rows]
+        if not chunk_ids:
+            state.index_manager.rebuild("chunks")
+            state.index_manager.save_all(Path(state.settings.index_dir))
+            return
+        vectors = state.embedder.embed_texts(texts)
+        state.index_manager.rebuild("chunks", chunk_ids, vectors)
+        for embedding_id, chunk in enumerate(chunk_rows):
+            chunk.embedding_id = embedding_id
+            chunk.embedding_model = getattr(
+                state.embedder,
+                "model_name",
+                state.settings.paper_embedding_model,
+            )
+        session.commit()
+        state.index_manager.save_all(Path(state.settings.index_dir))
+        EmbeddingRegistry(state.settings.index_dir).set_entry(
+            "chunks",
+            getattr(state.embedder, "model_name", state.settings.paper_embedding_model),
+            int(vectors.shape[1]),
+            count=len(chunk_ids),
+        )
+        state.refresh_retrieval()
 
 
 def _rebuild_bm25(state: AppState) -> None:
@@ -237,7 +275,77 @@ def _rebuild_bm25(state: AppState) -> None:
         bm25 = Bm25Index()
         bm25.build([chunk.chunk_id for chunk in chunks], [chunk.text for chunk in chunks])
         bm25.save(Path(state.settings.index_dir) / "bm25")
-        state._bm25 = bm25  # noqa: SLF001
+        state.set_bm25(bm25)
+
+
+def _citation_contexts(
+    contexts: list[CitationContext],
+) -> dict[str, list[CitationContext]]:
+    grouped: dict[str, list[CitationContext]] = defaultdict(list)
+    for context in contexts:
+        grouped[context.marker or ""].append(context)
+    return grouped
+
+
+def _context_for_reference(
+    contexts: dict[str, list[CitationContext]],
+    reference: RawReference,
+) -> CitationContext | None:
+    marker_contexts = contexts.get(reference.marker or "")
+    if marker_contexts:
+        return marker_contexts[0]
+    if not reference.title:
+        return None
+    needle = normalize_title(reference.title)
+    for candidates in contexts.values():
+        for context in candidates:
+            haystack = " ".join(value for value in (context.sentence, context.paragraph) if value)
+            if needle and needle in normalize_title(haystack):
+                return context
+    return None
+
+
+def _resolve_reference(
+    session: object,
+    citing_paper_id: str,
+    reference: RawReference,
+) -> tuple[str | None, float | None]:
+    if not hasattr(session, "scalars"):
+        return None, None
+    papers = [
+        paper for paper in session.scalars(select(Paper)).all() if paper.paper_id != citing_paper_id
+    ]
+    if reference.doi:
+        needle = _normalize_doi(reference.doi)
+        for paper in papers:
+            dois = [paper.doi, *(paper.external_ids or {}).values()]
+            if any(_normalize_doi(str(doi)) == needle for doi in dois if doi):
+                return paper.paper_id, 0.95
+    if reference.arxiv_id:
+        needle = reference.arxiv_id.strip().lower()
+        for paper in papers:
+            external_ids = paper.external_ids or {}
+            candidates = [
+                paper.arxiv_id,
+                external_ids.get("arxiv_id"),
+                external_ids.get("ArXiv"),
+                external_ids.get("arxiv"),
+            ]
+            if any(
+                str(candidate).strip().lower() == needle for candidate in candidates if candidate
+            ):
+                return paper.paper_id, 0.9
+    if reference.title and reference.year is not None:
+        needle_title = normalize_title(reference.title)
+        for paper in papers:
+            if paper.year == reference.year and paper.title:
+                if normalize_title(paper.title) == needle_title:
+                    return paper.paper_id, 0.75
+    return None, None
+
+
+def _normalize_doi(doi: str) -> str:
+    return doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/").lower()
 
 
 def _job_status(job: IngestionJob) -> JobStatus:

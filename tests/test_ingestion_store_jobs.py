@@ -155,7 +155,8 @@ def test_job_runner_logs_failures_and_reprocesses(tmp_path: Path) -> None:
         tmp_path,
     )
 
-    assert failed.status == "failed"
+    assert failed.status == "completed"
+    assert failed.papers_processed == 1
     assert failed.papers_failed == 1
     assert failed.error_log and "Failure Paper" in failed.error_log[0]
 

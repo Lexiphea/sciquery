@@ -27,18 +27,21 @@ class ContextAssembler:
     ) -> None:
         self.metadata_lookup = metadata_lookup
         self.token_budget = token_budget
-        self.source_texts: dict[str, str] = {}
 
-    def assemble(self, items: list[RetrievedItem]) -> tuple[str, list[SourceRef], dict[str, str]]:
+    def assemble(
+        self,
+        items: list[RetrievedItem],
+    ) -> tuple[str, list[SourceRef], dict[str, str], dict[str, str]]:
         groups = self._group_items(items)
         groups = self._fit_budget(groups)
-        self.source_texts = {
+        source_texts = {
             group.citation_id: "\n".join(chunk.text for chunk in group.chunks) for group in groups
         }
         return (
             self._render(groups),
             [group.source for group in groups],
             {group.citation_id: group.source.paper_id for group in groups},
+            source_texts,
         )
 
     def _group_items(self, items: list[RetrievedItem]) -> list[_SourceGroup]:

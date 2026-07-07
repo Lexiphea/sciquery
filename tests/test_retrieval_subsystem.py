@@ -286,6 +286,10 @@ def test_hybrid_fusion_weights_and_missing_bm25_renormalization(world: Retrieval
         {"semantic": 1.0, "graph": 0.0},
         {"semantic": 0.5, "bm25": 0.2, "graph": 0.3},
     ) == pytest.approx(0.625)
+    assert fuse(
+        {"semantic": 1.0, "graph": 0.0},
+        {"semantic": 0.5, "graph": 0.5},
+    ) == pytest.approx(0.5)
 
 
 def test_ablation_modes_differ_from_hybrid_as_specified(world: RetrievalWorld) -> None:
@@ -359,8 +363,23 @@ def test_diversify_caps_per_paper_chunks() -> None:
 
 def test_normalize_scores_edge_cases() -> None:
     assert normalize_scores([]) == []
+    assert normalize_scores([0.0, 0.0]) == [0.0, 0.0]
     assert normalize_scores([3.0, 3.0]) == [1.0, 1.0]
     assert normalize_scores([2.0, 4.0, 6.0]) == [0.0, 0.5, 1.0]
+
+
+def test_merge_items_does_not_mutate_inputs(world: RetrievalWorld) -> None:
+    item = RetrievedItem(
+        paper_id="p1",
+        chunk_id="c1",
+        text="modern neural retrieval",
+        score=0.0,
+        score_breakdown={"semantic": 0.0},
+    )
+
+    world.retriever._merge_items([item], {"semantic": 1.0})  # noqa: SLF001
+
+    assert item.score_breakdown == {"semantic": 0.0}
 
 
 def _token_overlap_scores(_query: str, texts: list[str]) -> list[float]:

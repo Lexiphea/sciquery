@@ -42,7 +42,7 @@ class Synthesizer(BaseSynthesizer):
                 hallucination_rate=0.0,
             )
 
-        context_str, sources, id_map = self.assembler.assemble(items)
+        context_str, sources, id_map, source_texts = self.assembler.assemble(items)
         if not sources:
             return SynthesisResult(
                 answer=_REFUSAL,
@@ -56,7 +56,7 @@ class Synthesizer(BaseSynthesizer):
 
         prompt = build_prompt(query, context_str, output_format)
         answer = self.provider.complete(SYSTEM_PROMPT, prompt, max_tokens=1500, temperature=0.0)
-        report = self.enforcer.validate(answer, id_map, self.assembler.source_texts)
+        report = self.enforcer.validate(answer, id_map, source_texts)
         retried = False
 
         if self._needs_retry(report):
@@ -67,7 +67,7 @@ class Synthesizer(BaseSynthesizer):
                 max_tokens=1500,
                 temperature=0.0,
             )
-            report = self.enforcer.validate(answer, id_map, self.assembler.source_texts)
+            report = self.enforcer.validate(answer, id_map, source_texts)
 
         if report.hallucination_rate > 0.5:
             answer = _REFUSAL
@@ -76,6 +76,7 @@ class Synthesizer(BaseSynthesizer):
             answer=answer,
             claims=report.claims,
             sources=sources,
+            source_map=id_map,
             retrieval_debug={
                 "input_items": len(items),
                 "sources": len(sources),

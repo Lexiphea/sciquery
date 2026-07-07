@@ -128,6 +128,7 @@ def _paper_out(paper: Paper) -> PaperOut:
         arxiv_id=paper.arxiv_id,
         source=paper.source,
         field_of_study=paper.field_of_study,
+        external_ids=paper.external_ids or {},
     )
 
 
