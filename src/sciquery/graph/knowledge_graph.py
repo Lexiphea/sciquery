@@ -1,5 +1,3 @@
-"""NetworkX-backed knowledge graph."""
-
 from __future__ import annotations
 
 import inspect
@@ -19,8 +17,6 @@ SEMANTICALLY_SIMILAR_TO = "SEMANTICALLY_SIMILAR_TO"
 
 
 class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
-    """Single MultiDiGraph storing citation and semantic paper relationships."""
-
     def __init__(self) -> None:
         self.graph: nx.MultiDiGraph = nx.MultiDiGraph()
 
@@ -100,7 +96,7 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         if a not in self.graph or b not in self.graph:
             return []
 
-        directed = self._citation_digraph()
+        directed = self.citation_projection()
         try:
             return list(nx.shortest_path(directed, a, b))
         except (nx.NetworkXNoPath, nx.NodeNotFound):
@@ -171,9 +167,6 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
             if edge_types is None or key in edge_types:
                 neighbors.add(source)
         return neighbors
-
-    def _citation_digraph(self) -> nx.DiGraph:
-        return self.citation_projection()
 
 
 def _merge_context_sentences(

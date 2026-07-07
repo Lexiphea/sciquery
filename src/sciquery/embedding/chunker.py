@@ -1,5 +1,3 @@
-"""Section-aware text chunking utilities."""
-
 from __future__ import annotations
 
 import re
@@ -17,7 +15,6 @@ def chunk_sections(
     chunk_size_tokens: int,
     overlap_tokens: int,
 ) -> list[dict[str, Any]]:
-    """Chunk sections using whitespace token counts as a fast approximation."""
     if chunk_size_tokens <= 0:
         msg = "chunk_size_tokens must be positive"
         raise ValueError(msg)
@@ -48,7 +45,6 @@ def build_paper_text(
     abstract: str | None,
     key_sections: Iterable[Section | str],
 ) -> str:
-    """Build weighted paper-level embedding text."""
     parts: list[str] = []
     clean_title = _clean(title)
     clean_abstract = _clean(abstract)

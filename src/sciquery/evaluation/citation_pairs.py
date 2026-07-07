@@ -1,5 +1,3 @@
-"""Benchmarks derived from resolved citation links."""
-
 from __future__ import annotations
 
 import time

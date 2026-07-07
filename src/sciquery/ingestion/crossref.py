@@ -1,5 +1,3 @@
-"""Crossref source adapter."""
-
 from __future__ import annotations
 
 import re
@@ -8,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.schemas import PaperMetadata
 
@@ -35,7 +34,7 @@ class CrossrefAdapter(BaseSourceAdapter):
         if not meta.pdf_url:
             return None
         dest_dir.mkdir(parents=True, exist_ok=True)
-        path = dest_dir / f"{_safe_filename(meta.doi or meta.title)}.pdf"
+        path = dest_dir / f"{safe_filename(meta.doi or meta.title)}.pdf"
         response = self.client.get(meta.pdf_url)
         response.raise_for_status()
         path.write_bytes(response.content)
@@ -99,8 +98,3 @@ def _clean_abstract(value: str | None) -> str | None:
     if not value:
         return None
     return " ".join(TAG_RE.sub("", value).split())
-
-
-def _safe_filename(value: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in ".-_" else "_" for char in value)
-    return cleaned.strip("_") or "paper"

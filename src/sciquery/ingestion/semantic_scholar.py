@@ -1,5 +1,3 @@
-"""Semantic Scholar source adapter."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.schemas import PaperMetadata
 
@@ -74,13 +73,8 @@ class SemanticScholarAdapter(BaseSourceAdapter):
         filename = (
             meta.arxiv_id or meta.doi or meta.external_ids.get("semantic_scholar_id") or meta.title
         )
-        path = dest_dir / f"{_safe_filename(filename)}.pdf"
+        path = dest_dir / f"{safe_filename(filename)}.pdf"
         response = self.client.get(meta.pdf_url)
         response.raise_for_status()
         path.write_bytes(response.content)
         return path
-
-
-def _safe_filename(value: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in ".-_" else "_" for char in value)
-    return cleaned.strip("_") or "paper"

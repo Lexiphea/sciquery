@@ -1,5 +1,3 @@
-"""SciQuery graph subpackage."""
-
 from __future__ import annotations
 
 from sciquery.graph.builder import add_semantic_edges, build_graph, persist_edges

@@ -1,5 +1,3 @@
-"""Retrieval metrics and lightweight significance testing."""
-
 from __future__ import annotations
 
 import math

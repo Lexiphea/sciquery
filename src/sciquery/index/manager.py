@@ -1,5 +1,3 @@
-"""Index namespace manager."""
-
 from __future__ import annotations
 
 import json
@@ -26,8 +24,6 @@ class _NamespaceState:
 
 
 class IndexManager:
-    """Manage vector indexes and id maps for SciQuery retrieval namespaces."""
-
     def __init__(
         self,
         dim: int | None = None,

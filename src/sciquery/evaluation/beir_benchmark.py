@@ -1,5 +1,3 @@
-"""BEIR-format retrieval benchmark."""
-
 from __future__ import annotations
 
 import time

@@ -1,5 +1,3 @@
-"""Store normalized ingestion metadata."""
-
 from __future__ import annotations
 
 import hashlib

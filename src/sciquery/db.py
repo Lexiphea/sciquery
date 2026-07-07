@@ -1,5 +1,3 @@
-"""Database engine and session management."""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -17,7 +15,6 @@ _SessionLocal: sessionmaker[Session] | None = None
 
 
 def _ensure_sqlite_dir(db_url: str) -> None:
-    """Create the parent directory for a file-backed SQLite database."""
     prefix = "sqlite:///"
     if db_url.startswith(prefix):
         path = db_url[len(prefix) :]
@@ -26,7 +23,6 @@ def _ensure_sqlite_dir(db_url: str) -> None:
 
 
 def get_engine(settings: Settings | None = None) -> Engine:
-    """Return the process-wide SQLAlchemy engine, creating it on first use."""
     global _engine, _SessionLocal
     if settings is not None and _engine is not None and str(_engine.url) != settings.db_url:
         _ensure_sqlite_dir(settings.db_url)
@@ -42,7 +38,6 @@ def get_engine(settings: Settings | None = None) -> Engine:
 
 
 def get_sessionmaker() -> sessionmaker[Session]:
-    """Return the configured session factory."""
     if _SessionLocal is None:
         get_engine()
     assert _SessionLocal is not None
@@ -51,7 +46,6 @@ def get_sessionmaker() -> sessionmaker[Session]:
 
 @contextmanager
 def session_scope() -> Iterator[Session]:
-    """Provide a transactional session scope."""
     session = get_sessionmaker()()
     try:
         yield session
@@ -64,7 +58,6 @@ def session_scope() -> Iterator[Session]:
 
 
 def init_db(settings: Settings | None = None) -> Engine:
-    """Create all tables and return the engine."""
     engine = get_engine(settings)
     Base.metadata.create_all(engine)
     return engine

@@ -1,5 +1,3 @@
-"""HTTP logging and in-process metrics."""
-
 from __future__ import annotations
 
 import hashlib

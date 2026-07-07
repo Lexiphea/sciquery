@@ -1,5 +1,3 @@
-"""Deduplication helpers for ingested papers."""
-
 from __future__ import annotations
 
 import re

@@ -1,5 +1,3 @@
-"""Small threaded load-test harness."""
-
 from __future__ import annotations
 
 import statistics

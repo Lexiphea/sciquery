@@ -1,5 +1,3 @@
-"""BEIR dataset loader and adapter."""
-
 from __future__ import annotations
 
 import csv

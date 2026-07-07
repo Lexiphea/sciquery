@@ -1,5 +1,3 @@
-"""FastAPI application factory."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +14,6 @@ from sciquery.logging import configure_logging
 
 
 def create_app(state: AppState | None = None) -> FastAPI:
-    """Build and configure the SciQuery FastAPI application."""
     configure_logging()
     app_state = state or AppState()
     metrics = MetricsRegistry()

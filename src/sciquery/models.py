@@ -1,5 +1,3 @@
-"""SQLAlchemy ORM models."""
-
 from __future__ import annotations
 
 import uuid
@@ -27,7 +25,7 @@ def _now() -> datetime:
 
 
 class Base(DeclarativeBase):
-    """Declarative base for all ORM models."""
+    pass
 
 
 class Paper(Base):
@@ -120,7 +118,6 @@ class IngestionJob(Base):
 
     job_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     source: Mapped[str | None] = mapped_column(String)
-    # pending / running / completed / failed
     status: Mapped[str] = mapped_column(String, default="pending")
     params: Mapped[dict | None] = mapped_column(JSON)
     started_at: Mapped[datetime | None] = mapped_column()

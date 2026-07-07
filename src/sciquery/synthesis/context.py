@@ -1,5 +1,3 @@
-"""Context assembly for cited synthesis."""
-
 from __future__ import annotations
 
 from collections import defaultdict

@@ -1,5 +1,3 @@
-"""Citation enforcement for synthesized answers."""
-
 from __future__ import annotations
 
 import re

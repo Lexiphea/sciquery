@@ -1,5 +1,3 @@
-"""Ingestion job runner."""
-
 from __future__ import annotations
 
 import time
@@ -107,13 +105,12 @@ class IngestionJobRunner:
 
         for meta in papers:
             try:
-                paper_id = self._store_metadata(session_factory, meta)
+                self._store_metadata(session_factory, meta)
                 self._increment_job(session_factory, job_id, "papers_processed")
                 pdf_path = self._retry(lambda meta=meta: source_adapter.fetch_pdf(meta, pdf_dir))
                 if pdf_path:
                     self._store_pdf(session_factory, meta, pdf_path)
                     self._increment_job(session_factory, job_id, "papers_downloaded")
-                _ = paper_id
             except Exception as exc:
                 self._record_paper_failure(session_factory, job_id, meta.title, exc)
 
@@ -130,12 +127,10 @@ class IngestionJobRunner:
         self,
         session_factory: Callable[[], Session],
         meta: PaperMetadata,
-    ) -> str:
+    ) -> None:
         with session_factory() as session:
-            paper = upsert_paper(session, meta)  # type: ignore[arg-type]
-            paper_id = paper.paper_id
+            upsert_paper(session, meta)  # type: ignore[arg-type]
             session.commit()
-            return paper_id
 
     def _store_pdf(
         self,

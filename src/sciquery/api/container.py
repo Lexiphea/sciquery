@@ -1,5 +1,3 @@
-"""Application service container."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -36,7 +34,7 @@ _UNSET = object()
 
 
 class ComponentUnavailable(RuntimeError):
-    """Raised when a requested runtime component is not configured."""
+    pass
 
 
 class AppState:

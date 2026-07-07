@@ -1,5 +1,3 @@
-"""Evaluation run persistence and report export."""
-
 from __future__ import annotations
 
 import csv

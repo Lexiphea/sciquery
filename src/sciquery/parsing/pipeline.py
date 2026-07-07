@@ -1,5 +1,3 @@
-"""End-to-end PDF parsing and citation extraction."""
-
 from __future__ import annotations
 
 from pathlib import Path

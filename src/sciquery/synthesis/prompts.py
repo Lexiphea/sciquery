@@ -1,5 +1,3 @@
-"""Prompt templates for grounded synthesis."""
-
 from __future__ import annotations
 
 SYSTEM_PROMPT = (

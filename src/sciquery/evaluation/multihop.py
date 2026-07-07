@@ -1,5 +1,3 @@
-"""Multi-hop evaluation query loader."""
-
 from __future__ import annotations
 
 import json

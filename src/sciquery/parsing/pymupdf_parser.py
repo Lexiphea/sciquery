@@ -1,5 +1,3 @@
-"""PyMuPDF-backed PDF parser."""
-
 from __future__ import annotations
 
 import math
@@ -55,8 +53,6 @@ ENGLISH_STOPWORDS = {
 
 
 class PyMuPdfParser(BasePdfParser):
-    """Extract structured paper text using PyMuPDF."""
-
     def parse(self, pdf_path: Path) -> ParsedPaper:
         pages = _extract_page_lines(pdf_path)
         cleaned_pages = _clean_pages(pages)
