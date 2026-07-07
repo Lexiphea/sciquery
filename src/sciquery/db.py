@@ -31,9 +31,7 @@ def get_engine(settings: Settings | None = None) -> Engine:
     if _engine is None:
         settings = settings or get_settings()
         _ensure_sqlite_dir(settings.db_url)
-        connect_args = (
-            {"check_same_thread": False} if settings.db_url.startswith("sqlite") else {}
-        )
+        connect_args = {"check_same_thread": False} if settings.db_url.startswith("sqlite") else {}
         _engine = create_engine(settings.db_url, future=True, connect_args=connect_args)
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _engine

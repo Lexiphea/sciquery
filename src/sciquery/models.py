@@ -85,9 +85,7 @@ class Citation(Base):
 
     citation_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     citing_paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
-    cited_paper_id: Mapped[str | None] = mapped_column(
-        ForeignKey("papers.paper_id"), index=True
-    )
+    cited_paper_id: Mapped[str | None] = mapped_column(ForeignKey("papers.paper_id"), index=True)
     raw_reference: Mapped[str | None] = mapped_column(Text)
     normalized_title: Mapped[str | None] = mapped_column(Text)
     normalized_authors: Mapped[list | None] = mapped_column(JSON)
@@ -121,7 +119,8 @@ class IngestionJob(Base):
 
     job_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     source: Mapped[str | None] = mapped_column(String)
-    status: Mapped[str] = mapped_column(String, default="pending")  # pending/running/completed/failed
+    # pending / running / completed / failed
+    status: Mapped[str] = mapped_column(String, default="pending")
     params: Mapped[dict | None] = mapped_column(JSON)
     started_at: Mapped[datetime | None] = mapped_column()
     completed_at: Mapped[datetime | None] = mapped_column()

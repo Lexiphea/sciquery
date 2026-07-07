@@ -37,9 +37,7 @@ class BaseLLMProvider(ABC):
     """Text-completion provider used by synthesizers."""
 
     @abstractmethod
-    def complete(
-        self, system: str, prompt: str, max_tokens: int, temperature: float
-    ) -> str:
+    def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         """Return the model completion for ``prompt`` under ``system``."""
 
 
