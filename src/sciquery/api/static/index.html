@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SciQuery</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7f7f4;
+      --panel: #ffffff;
+      --text: #202124;
+      --muted: #5f6368;
+      --line: #d8d9d2;
+      --accent: #176b87;
+      --accent-2: #4b7f52;
+      --warn: #8a5a00;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      padding: 18px 24px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+    }
+    h1 { margin: 0 0 10px; font-size: 22px; font-weight: 650; letter-spacing: 0; }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 18px;
+      padding: 18px 24px 28px;
+      max-width: 1280px;
+      margin: 0 auto;
+    }
+    form {
+      display: grid;
+      grid-template-columns: minmax(180px, 1fr) 190px 120px 132px;
+      gap: 10px;
+      align-items: center;
+    }
+    input, select, button {
+      height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      padding: 0 10px;
+      font: inherit;
+    }
+    button {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #fff;
+      color: var(--accent);
+    }
+    section, aside {
+      min-width: 0;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      margin: 0 0 12px;
+    }
+    .muted { color: var(--muted); }
+    .stack { display: grid; gap: 12px; }
+    .item, .answer, .detail {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .item h2, .detail h2 {
+      margin: 0 0 4px;
+      font-size: 16px;
+      line-height: 1.3;
+    }
+    .item button {
+      height: 30px;
+      padding: 0 9px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    .score {
+      color: var(--accent-2);
+      font-weight: 650;
+    }
+    details {
+      margin-top: 8px;
+      color: var(--muted);
+    }
+    pre {
+      white-space: pre-wrap;
+      margin: 8px 0 0;
+      font-size: 13px;
+    }
+    .answer {
+      margin-bottom: 14px;
+      border-color: #b9c7a8;
+    }
+    .answer h2 { margin: 0 0 8px; font-size: 17px; }
+    .sources {
+      display: grid;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .source {
+      border-left: 3px solid var(--accent-2);
+      padding-left: 10px;
+    }
+    .status {
+      min-height: 22px;
+      color: var(--warn);
+    }
+    ul {
+      padding-left: 18px;
+      margin: 8px 0 0;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; padding: 14px; }
+      header { padding: 14px; }
+      form { grid-template-columns: 1fr; }
+      input, select, button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SciQuery</h1>
+    <form id="search-form">
+      <input id="query" name="query" placeholder="Ask about papers" autocomplete="off" required>
+      <select id="mode" name="mode">
+        <option value="hybrid">Hybrid</option>
+        <option value="semantic_only">Semantic</option>
+        <option value="graph_expanded">Graph expanded</option>
+        <option value="baseline_bm25">BM25</option>
+      </select>
+      <input id="top-k" name="top-k" type="number" min="1" max="50" value="8">
+      <button type="submit">Search</button>
+    </form>
+  </header>
+  <main>
+    <section>
+      <div class="toolbar">
+        <div id="status" class="status"></div>
+        <button id="synthesize" class="secondary" type="button">Synthesize</button>
+      </div>
+      <div id="answer"></div>
+      <div id="results" class="stack"></div>
+    </section>
+    <aside>
+      <div id="detail" class="detail">
+        <h2>Paper Detail</h2>
+        <p class="muted">Select a result to inspect metadata and graph neighbors.</p>
+      </div>
+    </aside>
+  </main>
+  <script>
+    const form = document.querySelector("#search-form");
+    const statusEl = document.querySelector("#status");
+    const resultsEl = document.querySelector("#results");
+    const answerEl = document.querySelector("#answer");
+    const detailEl = document.querySelector("#detail");
+    const synthesizeBtn = document.querySelector("#synthesize");
+    let lastResults = [];
+
+    function setStatus(text) {
+      statusEl.textContent = text || "";
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        headers: {"Content-Type": "application/json", ...(options.headers || {})},
+        ...options
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.detail || `${response.status} ${response.statusText}`);
+      }
+      return response.json();
+    }
+
+    function payload() {
+      return {
+        query: document.querySelector("#query").value,
+        retrieval_mode: document.querySelector("#mode").value,
+        top_k: Number(document.querySelector("#top-k").value || 8)
+      };
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setStatus("Searching");
+      answerEl.innerHTML = "";
+      try {
+        const data = await api("/search", {
+          method: "POST",
+          body: JSON.stringify({...payload(), max_results: payload().top_k})
+        });
+        lastResults = data.results || [];
+        renderResults(lastResults);
+        setStatus(`${lastResults.length} results`);
+      } catch (error) {
+        setStatus(error.message);
+      }
+    });
+
+    synthesizeBtn.addEventListener("click", async () => {
+      setStatus("Synthesizing");
+      try {
+        const data = await api("/synthesize", {
+          method: "POST",
+          body: JSON.stringify({...payload(), expand_citations: true, output_format: "markdown"})
+        });
+        renderAnswer(data);
+        setStatus("Synthesis complete");
+      } catch (error) {
+        setStatus(error.message);
+      }
+    });
+
+    function renderResults(results) {
+      resultsEl.innerHTML = "";
+      for (const item of results) {
+        const node = document.createElement("article");
+        node.className = "item";
+        node.innerHTML = `
+          <h2>${escapeHtml(item.paper_id)}</h2>
+          <div><span class="score">${Number(item.score).toFixed(3)}</span>
+          <span class="muted">${escapeHtml(item.explanation || "")}</span></div>
+          <p>${escapeHtml(item.text || "").slice(0, 420)}</p>
+          <details><summary>Score breakdown</summary><pre>${escapeHtml(JSON.stringify(item.score_breakdown || {}, null, 2))}</pre></details>
+          <button type="button">Details</button>
+        `;
+        node.querySelector("button").addEventListener("click", () => loadPaper(item.paper_id));
+        resultsEl.appendChild(node);
+      }
+    }
+
+    function renderAnswer(data) {
+      const sources = data.sources || [];
+      answerEl.innerHTML = `
+        <article class="answer">
+          <h2>Answer</h2>
+          <div>${escapeHtml(data.answer || "").replace(/\n/g, "<br>")}</div>
+          <div class="sources">
+            ${sources.map((source, index) => `
+              <div class="source">
+                <strong>[S${index + 1}] ${escapeHtml(source.title || source.paper_id)}</strong>
+                <div class="muted">${escapeHtml([source.year, source.doi].filter(Boolean).join(" · "))}</div>
+                <div>${escapeHtml(source.citation_context || "")}</div>
+              </div>
+            `).join("")}
+          </div>
+        </article>
+      `;
+    }
+
+    async function loadPaper(paperId) {
+      setStatus("Loading paper");
+      try {
+        const [paper, neighbors] = await Promise.all([
+          api(`/papers/${encodeURIComponent(paperId)}`),
+          api(`/papers/${encodeURIComponent(paperId)}/neighbors?depth=1`)
+        ]);
+        detailEl.innerHTML = `
+          <h2>${escapeHtml(paper.title || paper.paper_id)}</h2>
+          <div class="muted">${escapeHtml([paper.year, paper.venue, paper.source].filter(Boolean).join(" · "))}</div>
+          <p>${escapeHtml(paper.abstract || "")}</p>
+          <strong>Neighbors</strong>
+          <ul>${neighbors.map((item) => `<li>${escapeHtml(item.metadata?.title || item.paper_id)}</li>`).join("") || "<li class=\"muted\">None</li>"}</ul>
+        `;
+        setStatus("");
+      } catch (error) {
+        setStatus(error.message);
+      }
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
