@@ -1,0 +1,57 @@
+"""Cross-encoder reranking."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from sciquery.retrieval.base import RetrievedItem
+
+Scorer = Callable[[str, list[str]], list[float]]
+
+
+class CrossEncoderReranker:
+    """Lazy CrossEncoder wrapper with an injectable scorer for tests."""
+
+    def __init__(self, model_name: str, scorer: Scorer | None = None) -> None:
+        self.model_name = model_name
+        self.scorer = scorer
+        self._model: object | None = None
+
+    def rerank(
+        self,
+        query: str,
+        items: list[RetrievedItem],
+        top_k: int,
+    ) -> list[RetrievedItem]:
+        if top_k <= 0 or not items:
+            return []
+
+        scores = self._score(query, [item.text for item in items])
+        reranked: list[RetrievedItem] = []
+        for item, score in zip(items, scores, strict=True):
+            breakdown = dict(item.score_breakdown)
+            breakdown["cross_encoder"] = float(score)
+            reranked.append(
+                item.model_copy(
+                    update={
+                        "score": float(score),
+                        "score_breakdown": breakdown,
+                    }
+                )
+            )
+        return sorted(reranked, key=lambda item: item.score, reverse=True)[:top_k]
+
+    def _score(self, query: str, texts: list[str]) -> list[float]:
+        if self.scorer is not None:
+            return [float(score) for score in self.scorer(query, texts)]
+
+        model = self._load_model()
+        scores = model.predict([(query, text) for text in texts])  # type: ignore[attr-defined]
+        return [float(score) for score in scores]
+
+    def _load_model(self) -> object:
+        if self._model is None:
+            from sentence_transformers import CrossEncoder
+
+            self._model = CrossEncoder(self.model_name)
+        return self._model
