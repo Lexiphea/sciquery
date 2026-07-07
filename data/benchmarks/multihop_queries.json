@@ -1,0 +1,162 @@
+[
+  {
+    "id": "mh-001",
+    "query": "How did the attention mechanism from Bahdanau et al. influence the Transformer architecture, and which design choices changed between neural machine translation with recurrent decoders and Vaswani et al.'s self-attention model?",
+    "topic": "neural machine translation",
+    "difficulty": "easy",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting Bahdanau attention to the Transformer paper through method lineage."
+  },
+  {
+    "id": "mh-002",
+    "query": "What is the methodological path from word2vec negative sampling to GloVe, and how did later contextual embedding papers such as ELMo or BERT depart from those static embedding assumptions?",
+    "topic": "representation learning",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires comparing static embeddings with contextual models across cited predecessor papers."
+  },
+  {
+    "id": "mh-003",
+    "query": "Which ideas from ResNet made DenseNet plausible, and how do their connectivity patterns differ in addressing vanishing gradients and feature reuse?",
+    "topic": "computer vision architectures",
+    "difficulty": "easy",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires traversing CNN architecture lineage from residual to dense connections."
+  },
+  {
+    "id": "mh-004",
+    "query": "How did Faster R-CNN build on Fast R-CNN and R-CNN, and which component replaced selective search in the detection pipeline?",
+    "topic": "object detection",
+    "difficulty": "easy",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting three papers in the R-CNN family and identifying the region proposal network."
+  },
+  {
+    "id": "mh-005",
+    "query": "How did Mask R-CNN extend Faster R-CNN, and why was RoIAlign important for the segmentation branch compared with prior RoIPool behavior?",
+    "topic": "instance segmentation",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires linking detection lineage to instance segmentation and an architectural correction."
+  },
+  {
+    "id": "mh-006",
+    "query": "How did U-Net adapt fully convolutional networks for biomedical segmentation, and what role did skip connections play relative to the original FCN design?",
+    "topic": "medical image segmentation",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting FCN and U-Net through encoder-decoder and skip-connection design."
+  },
+  {
+    "id": "mh-007",
+    "query": "How did AlphaGo combine Monte Carlo tree search with deep policy and value networks, and which earlier reinforcement learning or planning ideas does that combination depend on?",
+    "topic": "reinforcement learning",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting neural network evaluation with MCTS and value/policy learning antecedents."
+  },
+  {
+    "id": "mh-008",
+    "query": "What is the connection between DQN's use of experience replay and target networks and later actor-critic methods such as DDPG for continuous control?",
+    "topic": "deep reinforcement learning",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires tracing stabilizing techniques from DQN into deterministic policy gradient variants."
+  },
+  {
+    "id": "mh-009",
+    "query": "How did Graph Convolutional Networks by Kipf and Welling relate to spectral graph convolution methods, and how did GraphSAGE change the setting for inductive node representation learning?",
+    "topic": "graph neural networks",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting spectral GCN simplification to inductive neighborhood sampling."
+  },
+  {
+    "id": "mh-010",
+    "query": "How did the Neural Turing Machine and Memory Networks anticipate later memory-augmented question answering models, and which mechanisms were preserved or replaced?",
+    "topic": "memory-augmented neural networks",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires comparing two memory lineages and later QA model usage."
+  },
+  {
+    "id": "mh-011",
+    "query": "How did sequence-to-sequence learning with LSTMs lead to attention-based translation models, and why did attention reduce the fixed-vector bottleneck?",
+    "topic": "sequence modeling",
+    "difficulty": "easy",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires linking Sutskever et al. seq2seq to Bahdanau-style attention."
+  },
+  {
+    "id": "mh-012",
+    "query": "How did variational autoencoders and GANs propose different solutions for generative modeling, and how did adversarial autoencoders connect the two ideas?",
+    "topic": "generative models",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires comparing likelihood-based latent variable modeling with adversarial matching."
+  },
+  {
+    "id": "mh-013",
+    "query": "How did BERT's pretraining objectives build on ELMo and the Transformer encoder, and which assumptions from GPT-style left-to-right language modeling did it change?",
+    "topic": "language model pretraining",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting ELMo, Transformer, GPT, and BERT objective choices."
+  },
+  {
+    "id": "mh-014",
+    "query": "How did RoBERTa reinterpret BERT's training recipe, and which empirical changes were attributed to optimization and data scale rather than architectural novelty?",
+    "topic": "language model scaling",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires linking BERT to RoBERTa and separating architecture from training protocol."
+  },
+  {
+    "id": "mh-015",
+    "query": "How did SimCLR and MoCo address contrastive visual representation learning differently, and what earlier noise-contrastive or instance discrimination ideas do they draw on?",
+    "topic": "self-supervised vision",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting contrastive losses, memory queues, batch negatives, and instance discrimination."
+  },
+  {
+    "id": "mh-016",
+    "query": "How did CLIP combine contrastive language-image pretraining with ideas from earlier zero-shot transfer and visual representation learning papers?",
+    "topic": "vision-language learning",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires bridging image-text contrastive learning and zero-shot classification."
+  },
+  {
+    "id": "mh-017",
+    "query": "How did seq2seq summarization with attention influence pointer-generator networks, and why did coverage mechanisms help with repetition?",
+    "topic": "text summarization",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires linking attention-based summarization to copying and coverage mechanisms."
+  },
+  {
+    "id": "mh-018",
+    "query": "How did Latent Dirichlet Allocation influence neural topic models, and which assumptions changed when variational autoencoder machinery was introduced?",
+    "topic": "topic modeling",
+    "difficulty": "hard",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting probabilistic topic models to neural variational inference."
+  },
+  {
+    "id": "mh-019",
+    "query": "How did PageRank and HITS frame graph authority differently, and how did later graph embedding methods move from ranking nodes to learning vector representations?",
+    "topic": "web graphs and embeddings",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires comparing link-analysis papers with representation-learning successors."
+  },
+  {
+    "id": "mh-020",
+    "query": "How did BLEU shape machine translation evaluation, and why did later learned metrics such as BERTScore challenge n-gram overlap as a proxy for semantic adequacy?",
+    "topic": "evaluation metrics",
+    "difficulty": "medium",
+    "expected_capabilities": ["semantic_search", "citation_traversal", "multi_hop", "synthesis", "citation_attribution"],
+    "notes": "Requires connecting classic MT evaluation to contextual embedding-based evaluation."
+  }
+]
