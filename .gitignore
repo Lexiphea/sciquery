@@ -15,5 +15,6 @@ data/index/
 data/*.pdf
 reports/*
 !reports/.gitkeep
+!reports/feature_gap_matrix.csv
 !data/.gitkeep
 !data/benchmarks/.gitkeep
