@@ -1,0 +1,1 @@
+"""SciQuery index subpackage."""
