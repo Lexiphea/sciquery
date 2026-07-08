@@ -264,8 +264,6 @@ def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) ->
     runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
     adapter = PagingAdapter()
 
-    # First run: crash after the first page by making processing raise once the
-    # cursor has advanced to 1.
     with factory() as session:
         job = IngestionJob(
             source="paging",
@@ -304,7 +302,7 @@ def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) ->
     resumed = runner.reprocess_failed(job_id, adapter, factory, tmp_path, process_paper=flaky)
 
     assert resumed.status == "completed"
-    assert 0 not in adapter.fetched_starts  # page 0 not re-fetched
+    assert 0 not in adapter.fetched_starts
     # Resumes at cursor 1 and fetches through max_results (offsets 1 and 2).
     assert adapter.fetched_starts == [1, 2]
     with factory() as session:

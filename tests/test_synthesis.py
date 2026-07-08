@@ -209,7 +209,6 @@ def test_evidence_json_escapes_close_delimiter() -> None:
         max_evidence_tokens=12000,
     )
     serialized = evidence_json(package)
-    # The literal close delimiter must not survive inside the serialized data.
     assert EVIDENCE_CLOSE not in serialized
     envelope = render_evidence_envelope(package)
     assert envelope.count(EVIDENCE_CLOSE) == 1  # only the real terminator
@@ -231,7 +230,7 @@ def test_synthesize_persists_evidence_package_before_provider_call() -> None:
 
     result = synth.synthesize("how does graph retrieval help?", _items(), "direct_answer")
 
-    assert provider.saw_persisted == [True]  # package persisted before the call
+    assert provider.saw_persisted == [True]
     assert len(recorder) == 1
     assert result.evidence_package_id == recorder[0].evidence_package_id
 
@@ -862,7 +861,6 @@ def test_span_provenance_is_none_safe_when_absent() -> None:
     assert span.page_start is None
     assert span.page_end is None
     assert span.location() is None
-    # No locator key is emitted when provenance is absent.
     assert "location" not in evidence_json(package)
 
 

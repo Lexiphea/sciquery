@@ -30,22 +30,24 @@ def _run_with_timeout(fn, timeout_seconds: float | None):
     """
     if not timeout_seconds or timeout_seconds <= 0:
         return fn()
-    box: dict[str, object] = {}
+    result: object = None
+    error: BaseException | None = None
 
     def target() -> None:
+        nonlocal result, error
         try:
-            box["value"] = fn()
+            result = fn()
         except BaseException as exc:  # noqa: BLE001 - re-raised on the caller thread
-            box["error"] = exc
+            error = exc
 
     thread = threading.Thread(target=target, daemon=True)
     thread.start()
     thread.join(timeout_seconds)
     if thread.is_alive():
         raise ParseTimeoutError(f"PDF parse exceeded {timeout_seconds}s")
-    if "error" in box:
-        raise box["error"]  # type: ignore[misc]
-    return box.get("value")
+    if error is not None:
+        raise error
+    return result
 
 
 def _default_parse_timeout() -> float:

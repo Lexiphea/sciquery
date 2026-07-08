@@ -528,7 +528,6 @@ def test_bm25_rebuild_swaps_reference_leaving_old_index_queryable() -> None:
     new = Bm25Index()
     new.build(["d1", "d2"], ["neural retrieval", "citation graph"])
 
-    assert old is not new
     assert old.search("neural", k=1)[0][0] == "d1"
     assert new.search("citation", k=1)[0][0] == "d2"
 

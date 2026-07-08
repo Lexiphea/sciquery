@@ -214,8 +214,7 @@ def test_api_state_reloads_indexes_after_worker_rebuild(tmp_path: Path) -> None:
     assert worker_state.index_manager.namespaces["chunks"].index.count == 1
 
     # The API state picks up the worker's persisted indexes on next access.
-    reloaded = api_state.retriever
-    assert reloaded is not None
+    assert api_state.retriever is not None
     assert api_state.index_manager.namespaces["chunks"].index.count == 1
     assert api_state.index_manager.namespaces["papers"].index.count == 1
 

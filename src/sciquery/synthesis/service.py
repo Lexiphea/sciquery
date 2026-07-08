@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from sciquery.retrieval.base import RetrievedItem
-from sciquery.synthesis.base import BaseLLMProvider, BaseSynthesizer, SynthesisResult
+from sciquery.synthesis.base import BaseLLMProvider, BaseSynthesizer, SourceRef, SynthesisResult
 from sciquery.synthesis.context import ContextAssembler
 from sciquery.synthesis.enforcement import CitationEnforcer, EnforcementReport
 from sciquery.synthesis.evidence import (
@@ -112,14 +112,12 @@ class Synthesizer(BaseSynthesizer):
             answer, prompt, package, sources, id_map, source_texts, input_items=len(items)
         )
 
-    # ---- Versioned JSON path (FR-033) --------------------------------------
-
     def _finish_versioned(
         self,
         document_obj: dict,
         prompt: str,
         package: EvidencePackage,
-        sources: list[Any],
+        sources: list[SourceRef],
         id_map: dict[str, str],
         *,
         input_items: int,
@@ -196,14 +194,12 @@ class Synthesizer(BaseSynthesizer):
             },
         )
 
-    # ---- Legacy [S#] text path (backward compatible) -----------------------
-
     def _finish_legacy(
         self,
         answer: str,
         prompt: str,
         package: EvidencePackage,
-        sources: list[Any],
+        sources: list[SourceRef],
         id_map: dict[str, str],
         source_texts: dict[str, str],
         *,

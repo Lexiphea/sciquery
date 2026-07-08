@@ -71,7 +71,6 @@
     :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
     [hidden] { display: none !important; }
 
-    /* ---------- Buttons ---------- */
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 7px;
       height: 44px; padding: 0 20px;
@@ -86,7 +85,6 @@
     .btn.small { height: 36px; padding: 0 15px; font-size: 13.5px; }
     .btn:disabled { opacity: .5; cursor: default; filter: none; }
 
-    /* ---------- Top bar ---------- */
     .topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
     .bar-inner { max-width: 1080px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     .brand { display: flex; align-items: center; gap: 10px; }
@@ -100,7 +98,6 @@
     .nav-btn { background: none; border: 0; color: var(--ink-2); font-weight: 600; font-size: 14px; padding: 8px 10px; border-radius: 8px; }
     .nav-btn:hover { color: var(--ink); background: var(--surface-2); }
 
-    /* ---------- Ask hero ---------- */
     main { max-width: 1080px; margin: 0 auto; padding: 0 24px 72px; }
     .ask { padding: 34px 0 22px; }
     .ask-title { margin: 0 0 4px; font-family: var(--display); font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
@@ -148,7 +145,6 @@
     .adv-grid .field > label { font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
     .adv-grid .field input { width: 88px; }
 
-    /* ---------- Grow the corpus ---------- */
     .grow-body { margin-top: 12px; display: grid; grid-template-columns: 1fr; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 16px; }
     .grow-card h3 { margin: 0 0 4px; font-family: var(--display); font-size: 14.5px; font-weight: 700; }
     .grow-card p { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
@@ -171,7 +167,6 @@
     .status-line.error { color: var(--bad); }
     .divider { height: 1px; background: var(--border); margin: 2px 0; }
 
-    /* ---------- Feed / states ---------- */
     .state {
       padding: 40px 24px; text-align: center; color: var(--ink-2); font-size: 14.5px;
       border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface);
@@ -186,7 +181,6 @@
     .section-label h2 { margin: 0; font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
     .section-label .meta { color: var(--ink-3); font-size: 12.5px; }
 
-    /* ---------- Answer card ---------- */
     .answer-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; margin-top: 8px; }
     .answer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
     .answer-head h2 { margin: 0; font-family: var(--display); font-size: 17px; font-weight: 700; }
@@ -249,7 +243,6 @@
     .metric .m-lbl { font-size: 11px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
     .metric.warn .m-val { color: var(--bad); }
 
-    /* ---------- Result cards ---------- */
     .stack { display: flex; flex-direction: column; gap: 12px; }
     .result { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 16px 18px; cursor: pointer; transition: border-color .12s ease, transform .08s ease; }
     .result:hover { border-color: var(--border-strong); transform: translateY(-1px); }
@@ -273,7 +266,6 @@
     .bar-fill { height: 100%; background: var(--primary); }
     .signals .sig-val { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); text-align: right; }
 
-    /* ---------- Drawer (citations view) ---------- */
     .scrim { position: fixed; inset: 0; background: rgba(16, 18, 28, 0.42); z-index: 40; opacity: 0; transition: opacity .18s ease; }
     .scrim.show { opacity: 1; }
     .drawer {
@@ -314,7 +306,6 @@
     .empty-tab .big { display: block; font-family: var(--display); font-size: 15px; color: var(--ink); margin-bottom: 6px; }
     .empty-tab p { margin: 0 0 14px; font-size: 13px; color: var(--ink-2); }
 
-    /* ---------- Operations panel ---------- */
     .ops-panel { position: fixed; top: 64px; right: 20px; width: min(380px, calc(100% - 32px)); z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 16px 18px 18px; }
     .ops-panel h2 { margin: 0 0 4px; font-family: var(--display); font-size: 16px; font-weight: 700; }
     .ops-panel .ops-lede { margin: 0 0 14px; font-size: 12.5px; color: var(--ink-2); }
@@ -327,17 +318,14 @@
     .ops-out .ops-key { color: var(--ink-3); min-width: 108px; }
     .ops-out.error { color: var(--bad); }
 
-    /* ---------- Toast ---------- */
     .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(12px); z-index: 50; background: var(--ink); color: var(--bg); padding: 11px 18px; border-radius: 999px; font-size: 13.5px; font-weight: 500; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; max-width: min(90vw, 460px); }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-    /* ---------- Top nav ---------- */
     .top-nav { display: flex; align-items: center; gap: 4px; }
     .nav-btn[aria-pressed="true"] { color: var(--primary); background: var(--primary-soft); }
 
-    /* ---------- Graph explorer ---------- */
     #graph-view { padding-top: 30px; }
     .graph-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
     .graph-head .ask-title { font-size: 26px; }
@@ -653,7 +641,6 @@
     var lastFocus = null;
     var toastTimer = null;
 
-    /* ---------- utilities ---------- */
     function esc(v) {
       return String(v == null ? "" : v)
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -735,7 +722,6 @@
       return parts.join("  ·  ");
     }
 
-    /* ---------- ask / search ---------- */
     function baseBody(c) {
       var body = { query: c.query, retrieval_mode: c.retrievalMode, top_k: c.topK };
       if (c.yearMin != null) body.year_min = c.yearMin;
@@ -959,7 +945,6 @@
       });
     }
 
-    /* ---------- answer card ---------- */
     function renderAnswer(data) {
       var sources = data.sources || [];
       var claims = data.claims || [];
@@ -1085,7 +1070,6 @@
       return out;
     }
 
-    /* ---------- drawer: paper detail + citations ---------- */
     async function openDetail(paperId) {
       activePaperId = paperId;
       lastFocus = document.activeElement;
@@ -1214,7 +1198,6 @@
       if (lastFocus && lastFocus.focus) lastFocus.focus();
     }
 
-    /* ---------- grow the corpus ---------- */
     function setStatus(node, msg, kind) {
       node.textContent = msg;
       node.className = "status-line" + (kind ? " " + kind : "");
@@ -1306,7 +1289,6 @@
       showToast("Job " + jobId.slice(0, 8) + "… queued");
     }
 
-    /* ---------- operations ---------- */
     function opsLine(key, value) {
       return '<div class="ops-line"><span class="ops-key">' + esc(key) + '</span><span>' + esc(value) + '</span></div>';
     }
@@ -1361,7 +1343,6 @@
       opsToggle.setAttribute("aria-expanded", String(open));
     }
 
-    /* ---------- graph explorer ---------- */
     var FIELD_PALETTE = ["#5457e6", "#1f9d8f", "#d9a12a", "#d9587a", "#8b6ff0",
                          "#3f9e57", "#2b8fce", "#e0774f", "#c65bb5", "#5a8f3c"];
     var FIELD_UNKNOWN = "#9aa2b8";
@@ -1694,7 +1675,6 @@
       box.hidden = false;
     }
 
-    /* ---------- wire up ---------- */
     askForm.addEventListener("submit", runAsk);
     searchBtn.addEventListener("click", runSearch);
     modeSeg.querySelectorAll("button").forEach(function (b) {
