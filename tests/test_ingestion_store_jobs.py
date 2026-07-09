@@ -458,6 +458,9 @@ def test_oversized_source_pdf_is_rejected_with_failure_code(tmp_path: Path) -> N
     assert job.papers_downloaded == 0
     # Metadata-only processing still completes despite the rejected PDF.
     assert job.papers_processed == 1
+    # The rejected PDF is fetched straight into pdf_dir (no per-adapter
+    # subdirectory) and must be unlinked, not left behind on disk.
+    assert not (tmp_path / "big.pdf").exists()
 
 
 class _BadMagicPdfAdapter(BaseSourceAdapter):

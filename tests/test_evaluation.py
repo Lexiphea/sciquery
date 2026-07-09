@@ -35,6 +35,7 @@ from sciquery.evaluation import (
     extract_key_phrases,
     fleiss_kappa,
     generate_citation_pairs,
+    git_provenance,
     load_citation_gold,
     load_multihop_queries,
     mask_leakage,
@@ -56,7 +57,10 @@ from sciquery.evaluation import (
 )
 from sciquery.evaluation.base import BaseBenchmark, EvalResult
 from sciquery.evaluation.beir_benchmark import DATASET_REGISTRY, resolve_beir_dataset
-from sciquery.evaluation.self_consistency import fallback_query_from_abstract
+from sciquery.evaluation.self_consistency import (
+    fallback_query_from_abstract,
+    generate_self_consistency_query,
+)
 from sciquery.models import (
     Base,
     Citation,
@@ -1042,3 +1046,536 @@ def test_html_report_contains_expected_sections(tmp_path: Path) -> None:
     out = tmp_path / "report.html"
     export_html({"run": result}, out)
     assert "<h2>Metrics</h2>" in out.read_text(encoding="utf-8")
+
+
+# --- metrics.py: k<=0 and no-relevant-docs guards --------------------------
+
+
+def test_ranked_metrics_reject_non_positive_k() -> None:
+    qrels = {"d1": 1}
+    assert precision_at_k(["d1"], qrels, 0) == 0.0
+    assert recall_at_k(["d1"], qrels, -1) == 0.0
+    assert ndcg_at_k(["d1"], qrels, 0) == 0.0
+    assert average_precision_at_k(["d1"], qrels, 0) == 0.0
+
+
+def test_precision_at_k_empty_ranked_list_with_positive_k() -> None:
+    assert precision_at_k([], {"d1": 1}, 2) == 0.0
+
+
+def test_metrics_with_no_judged_relevant_docs() -> None:
+    qrels = {"d1": 0, "d2": 0}
+    assert recall_at_k(["d1"], qrels, 2) == 0.0
+    assert ndcg_at_k(["d1"], qrels, 2) == 0.0
+    assert average_precision_at_k(["d1"], qrels, 2) == 0.0
+
+
+def test_mean_average_precision_empty_rankings_returns_zero() -> None:
+    assert mean_average_precision([], [], 5) == 0.0
+
+
+# --- metrics.py: paired_t_test edge cases and error paths -------------------
+
+
+def test_paired_t_test_rejects_mismatched_lengths() -> None:
+    with pytest.raises(ValueError, match="same length"):
+        paired_t_test([1.0, 2.0], [1.0])
+
+
+def test_paired_t_test_rejects_empty_samples() -> None:
+    with pytest.raises(ValueError, match="not be empty"):
+        paired_t_test([], [])
+
+
+def test_paired_t_test_single_pair_returns_signed_infinite_statistic() -> None:
+    assert paired_t_test([5.0], [1.0]) == (math.inf, 0.0)
+    assert paired_t_test([1.0], [5.0]) == (-math.inf, 0.0)
+
+
+def test_paired_t_test_zero_stdev_nonzero_mean_returns_signed_infinite_statistic() -> None:
+    # Every pairwise difference is identically 1.0: stdev is 0 but the mean is not,
+    # so the test must report a maximally significant (infinite) statistic rather
+    # than dividing by zero.
+    assert paired_t_test([2.0, 3.0, 4.0], [1.0, 2.0, 3.0]) == (math.inf, 0.0)
+
+
+def test_paired_t_test_zero_observed_statistic_yields_p_value_one() -> None:
+    # Diffs are [-2, -1, 0, 1, 2]: mean is exactly zero (t_stat == 0) but the
+    # samples are not identical, exercising the incomplete-beta boundary at x == 1.
+    assert paired_t_test([1.0, 2.0, 3.0, 4.0, 5.0], [3.0, 3.0, 3.0, 3.0, 3.0]) == (0.0, 1.0)
+
+
+def test_paired_t_test_weak_effect_small_sample_takes_incomplete_beta_else_branch() -> None:
+    # A small, noisy but nonzero difference with n=5 lands the incomplete-beta
+    # argument above its branch threshold (the strong-effect test above lands
+    # below it), exercising the incomplete-beta's other return path.
+    a = [1.02, 0.98, 1.05, 0.97, 1.01]
+    b = [1.0, 1.0, 1.0, 1.0, 1.0]
+    t_stat, p_value = paired_t_test(a, b)
+    assert t_stat == pytest.approx(0.4180398085749707)
+    assert p_value == pytest.approx(0.6973848372768224)
+
+
+def test_paired_t_test_uses_normal_approximation_for_large_samples() -> None:
+    a = [30.0 + (0.1 if i % 2 == 0 else -0.1) for i in range(30)]
+    b = [0.0] * 30
+    t_stat, p_value = paired_t_test(a, b)
+    assert t_stat > 0
+    assert 0.0 <= p_value <= 1.0
+    assert p_value < 0.01
+    # Deterministic: no randomness involved in the closed-form computation.
+    assert paired_t_test(a, b) == (t_stat, p_value)
+
+
+# --- metrics.py: paired_permutation_test error paths and Monte Carlo path ---
+
+
+def test_paired_permutation_test_rejects_mismatched_lengths() -> None:
+    with pytest.raises(ValueError, match="same length"):
+        paired_permutation_test([1.0, 2.0], [1.0])
+
+
+def test_paired_permutation_test_rejects_empty_samples() -> None:
+    with pytest.raises(ValueError, match="not be empty"):
+        paired_permutation_test([], [])
+
+
+def test_paired_permutation_test_monte_carlo_path_counts_extreme_permutations() -> None:
+    # 19 pairs (above the exact-enumeration threshold of 18) with unit-magnitude
+    # diffs: since 19 is odd, every random sign-flip sum is an odd integer, so its
+    # magnitude is always >= 1 -- always at least as extreme as the observed
+    # statistic. This deterministically exercises the Monte Carlo "count" branch
+    # rather than leaving it structurally unreachable.
+    a = ([1.0, -1.0] * 9) + [1.0]
+    b = [0.0] * 19
+    assert len(a) == 19
+
+    stat, p_value = paired_permutation_test(a, b, seed=7)
+
+    assert stat == pytest.approx(1 / 19)
+    assert p_value == pytest.approx(1.0)
+    assert paired_permutation_test(a, b, seed=7) == (stat, p_value)
+
+
+# --- citation_quality.py: normalization, gold loader validation, PRF edges --
+
+
+def test_norm_joins_list_valued_fields() -> None:
+    gold = [
+        {
+            "citing_paper_id": "a",
+            "cited_paper_id": "b",
+            "author": ["Ada", "Bob"],
+        }
+    ]
+    predicted = [
+        {
+            "citing_paper_id": "a",
+            "cited_paper_id": "b",
+            "author": ["Ada", "Bob"],
+        }
+    ]
+    result = evaluate_citation_extraction(predicted, gold)
+    assert result["field_accuracy"]["author"] == 1.0
+
+
+def test_bootstrap_ci_empty_values_returns_zero_interval() -> None:
+    assert bootstrap_ci([]) == (0.0, 0.0)
+
+
+def test_normalized_field_returns_empty_string_for_none_record() -> None:
+    from sciquery.evaluation.citation_quality import _normalized_field
+
+    assert _normalized_field(None, "title") == ""
+
+
+def test_field_precision_recall_f1_counts_predicted_only_field_as_false_positive() -> None:
+    # Matched edge, but "venue" is present only on the predicted side: this must
+    # count as a false positive without also counting a false negative.
+    gold = [{"citing_paper_id": "a", "cited_paper_id": "b", "title": "Same Title"}]
+    predicted = [
+        {
+            "citing_paper_id": "a",
+            "cited_paper_id": "b",
+            "title": "Same Title",
+            "venue": "NeurIPS",
+        }
+    ]
+    result = evaluate_citation_extraction(predicted, gold)
+    assert result["field_precision_recall_f1"]["venue"] == {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        ({"not": "papers"}, "must be a list or an object with a 'papers' list"),
+        (["not-a-dict"], "must be an object"),
+        ([{"references": []}], "must include paper_id or pdf_path"),
+        ([{"paper_id": "p1", "references": "nope"}], "must include a references list"),
+        (
+            [{"paper_id": "p1", "references": ["not-a-dict"]}],
+            "must be an object",
+        ),
+        (
+            [{"paper_id": "p1", "references": [{"author": "a"}]}],
+            "missing keys",
+        ),
+    ],
+)
+def test_load_citation_gold_validation_errors(
+    tmp_path: Path, payload: object, match: str
+) -> None:
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        load_citation_gold(gold_path)
+
+
+# --- report.py: plain-mapping results, git failure fallback, row shapes ----
+
+
+def test_save_run_accepts_plain_mapping_result() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        run = save_run(
+            session,
+            {"benchmark_name": "b1", "retrieval_mode": "hybrid", "metrics": {"ndcg_at_k": 0.5}},
+        )
+        session.commit()
+        saved = session.scalar(select(EvaluationRun).where(EvaluationRun.run_id == run.run_id))
+    assert saved is not None
+    assert saved.benchmark_name == "b1"
+    assert saved.metrics == {"ndcg_at_k": 0.5}
+
+
+def test_git_provenance_falls_back_when_git_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sciquery.evaluation.report as report_module
+
+    def _raise(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError("git not installed")
+
+    monkeypatch.setattr(report_module.subprocess, "run", _raise)
+    assert report_module.git_provenance() == ("unknown", False)
+    assert git_provenance() is not None  # re-exported from the package too
+
+
+def test_render_report_handles_plain_mapping_and_bare_metrics_rows() -> None:
+    results = {
+        "mapping_with_metrics": {
+            "benchmark_name": "b1",
+            "retrieval_mode": "hybrid",
+            "metrics": {"ndcg_at_k": 0.5},
+        },
+        "bare_metrics_dict": {"ndcg_at_k": 0.9},
+    }
+    markdown = render_report(results)
+    assert "mapping_with_metrics" in markdown
+    assert "bare_metrics_dict" in markdown
+    assert "0.5000" in markdown
+    assert "0.9000" in markdown
+
+
+# --- load_test.py: input validation, empty-queries edge case, RSS fallbacks
+
+
+def test_run_load_test_rejects_non_positive_concurrency() -> None:
+    with pytest.raises(ValueError, match="concurrency must be positive"):
+        run_load_test(lambda query: query, ["a"], concurrency=0)
+
+
+def test_run_load_test_empty_queries_returns_zeroed_summary() -> None:
+    result = run_load_test(lambda query: query, [], concurrency=2, clock=FakeClock())
+    assert result["requests"] == 0
+    assert result["failures"] == 0
+    assert result["failure_rate"] == 0.0
+    assert result["p50_latency"] == 0.0
+    assert result["p95_latency"] == 0.0
+    assert result["p99_latency"] == 0.0
+    assert result["throughput_qps"] == 0.0
+
+
+def test_rss_mb_falls_back_to_peak_rss_when_psutil_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sciquery.evaluation.load_test as load_test_module
+
+    monkeypatch.setattr(load_test_module, "psutil", None)
+    assert load_test_module._rss_mb() == load_test_module._peak_rss_mb()
+
+
+def test_rss_mb_uses_psutil_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sciquery.evaluation.load_test as load_test_module
+
+    class FakeMemInfo:
+        rss = 2 * 1024 * 1024
+
+    class FakeProcess:
+        def memory_info(self) -> FakeMemInfo:
+            return FakeMemInfo()
+
+    class FakePsutil:
+        @staticmethod
+        def Process() -> FakeProcess:
+            return FakeProcess()
+
+    monkeypatch.setattr(load_test_module, "psutil", FakePsutil())
+    assert load_test_module._rss_mb() == pytest.approx(2.0)
+
+
+def test_peak_rss_mb_non_darwin_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sciquery.evaluation.load_test as load_test_module
+
+    monkeypatch.setattr(load_test_module, "platform", "linux")
+    assert load_test_module._peak_rss_mb() >= 0.0
+
+
+# --- context_relevance.py: empty input and zero-vector cosine guard --------
+
+
+class ZeroVectorEmbedder(BaseEmbedder):
+    model_name = "zero"
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        return np.zeros((len(texts), 2), dtype=np.float32)
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return np.zeros(2, dtype=np.float32)
+
+
+def test_evaluate_context_relevance_empty_records_returns_zeroed_result() -> None:
+    result = evaluate_context_relevance([], VectorEmbedder())
+    assert result == {
+        "mean_context_relevance": 0.0,
+        "context_relevance_ci95": (0.0, 0.0),
+        "per_pair": [],
+        "num_pairs": 0,
+    }
+
+
+def test_evaluate_context_relevance_records_missing_fields_are_dropped() -> None:
+    result = evaluate_context_relevance(
+        [{"context_sentence": "", "cited_abstract": "abstract"}], VectorEmbedder()
+    )
+    assert result["num_pairs"] == 0
+
+
+def test_evaluate_context_relevance_zero_vectors_score_as_zero_similarity() -> None:
+    result = evaluate_context_relevance(
+        [{"context_sentence": "topic", "cited_abstract": "topic"}],
+        ZeroVectorEmbedder(),
+        n_boot=5,
+        seed=1,
+    )
+    assert result["mean_context_relevance"] == 0.0
+    assert result["per_pair"][0]["similarity"] == 0.0
+
+
+# --- citation_pairs.py: masking edge cases and generation guards -----------
+
+
+def test_mask_leakage_skips_authors_with_no_extractable_tokens() -> None:
+    cited = SimpleNamespace(doi=None, arxiv_id=None, title="", authors=["", "  ", "Kim"])
+    masked = mask_leakage("Deep learning models improve retrieval accuracy.", cited)
+    assert "kim" not in masked.lower()
+    assert "deep learning models improve retrieval accuracy" in masked.lower()
+
+
+def test_generate_citation_pairs_safety_net_catches_title_surviving_whitespace_mismatch() -> None:
+    # The title in the citation context has an irregular double space, so the
+    # exact-match regex substitution in mask_leakage cannot strip it -- but the
+    # final whitespace collapse still leaves the literal title recognizable, and
+    # the leaky/short safety-net check must still reject the pair.
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add_all(
+            [
+                Paper(paper_id="p1", title="Citing", abstract="a"),
+                Paper(paper_id="cited", title="Attention Is All You Need", abstract="t"),
+                Citation(
+                    citation_id="c1",
+                    citing_paper_id="p1",
+                    cited_paper_id="cited",
+                    context_sentence=(
+                        "See Attention  Is All You Need for gradient flow analysis."
+                    ),
+                ),
+            ]
+        )
+        session.commit()
+        pairs = generate_citation_pairs(session, mask=True)
+    assert pairs == []
+
+
+def test_extract_key_phrases_empty_input_returns_empty_list() -> None:
+    assert extract_key_phrases("") == []
+    assert extract_key_phrases("substantive words here", max_phrases=0) == []
+
+
+def test_generate_citation_pairs_stops_at_max_pairs_without_processing_remainder() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Paper(paper_id="p1", title="Citing", abstract="a"))
+        session.add(Paper(paper_id="cited", title="Target", abstract="t"))
+        for index in range(3):
+            session.add(
+                Citation(
+                    citation_id=f"c{index}",
+                    citing_paper_id="p1",
+                    cited_paper_id="cited",
+                    context_sentence=f"Distinct substantive context about methods variant {index}.",
+                )
+            )
+        session.commit()
+        pairs = generate_citation_pairs(session, max_pairs=2, mask=False)
+    assert {pair["query_id"] for pair in pairs} == {"c0", "c1"}
+
+
+def test_generate_citation_pairs_rejects_when_context_and_abstract_both_empty() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Paper(paper_id="p1", title="Citing", abstract=""))
+        session.add(Paper(paper_id="cited", title="Target", abstract="t"))
+        session.add(
+            Citation(
+                citation_id="c1",
+                citing_paper_id="p1",
+                cited_paper_id="cited",
+                context_sentence=None,
+            )
+        )
+        session.commit()
+        pairs = generate_citation_pairs(session, mask=False)
+    assert pairs == []
+
+
+def test_is_introduction_treats_missing_or_blank_section_as_not_introduction() -> None:
+    from sciquery.evaluation.citation_pairs import _is_introduction
+
+    assert _is_introduction(None) is False
+    assert _is_introduction("") is False
+    assert _is_introduction("Intro") is True
+    assert _is_introduction("INTRODUCTION") is True
+
+
+def test_citation_pairs_benchmark_requires_pairs_or_session() -> None:
+    with pytest.raises(ValueError, match="pairs or session is required"):
+        CitationPairsBenchmark()
+
+
+# --- synthesis_eval.py: fleiss_kappa edge cases -----------------------------
+
+
+def test_fleiss_kappa_empty_matrix_returns_zero() -> None:
+    assert fleiss_kappa([]) == 0.0
+
+
+def test_fleiss_kappa_single_rater_returns_zero() -> None:
+    assert fleiss_kappa([[1, 0, 0]]) == 0.0
+
+
+def test_fleiss_kappa_rejects_inconsistent_rater_counts() -> None:
+    with pytest.raises(ValueError, match="same number of ratings"):
+        fleiss_kappa([[2, 0, 0], [1, 0, 0]])
+
+
+def test_fleiss_kappa_perfect_one_hot_agreement_returns_one() -> None:
+    # Every subject's ratings concentrate entirely on the same single category,
+    # so p_e == 1.0 and the kappa formula's own denominator vanishes; the
+    # special case must return 1.0 instead of dividing by zero.
+    assert fleiss_kappa([[5, 0, 0], [5, 0, 0], [5, 0, 0]]) == 1.0
+
+
+# --- ablation.py: baseline fallback when hybrid mode is absent -------------
+
+
+def test_run_ablation_falls_back_to_first_mode_as_baseline_without_hybrid() -> None:
+    result = run_ablation(
+        FakeRetriever({}),
+        FixedBenchmark(),
+        [RetrievalMode.ablation_no_graph, RetrievalMode.ablation_no_reranker],
+        k=10,
+    )
+    assert set(result["comparison"]) == {"ablation_no_graph", "ablation_no_reranker"}
+    # The first mode in the list becomes the implicit baseline, so its own
+    # delta against itself is zero.
+    assert result["comparison"]["ablation_no_graph"]["deltas_vs_hybrid"]["ndcg_at_k"] == 0.0
+
+
+# --- self_consistency.py: LLM provider failure falls back to heuristic -----
+
+
+class RaisingLLMProvider:
+    def complete(
+        self, system: str, prompt: str, max_tokens: int, temperature: float
+    ) -> str:
+        del system, prompt, max_tokens, temperature
+        raise RuntimeError("provider unavailable")
+
+
+def test_generate_self_consistency_query_falls_back_when_provider_raises() -> None:
+    abstract = "Neural retrieval search methods for scientific literature."
+    query = generate_self_consistency_query(
+        {"abstract": abstract}, llm_provider=RaisingLLMProvider()
+    )
+    assert query == fallback_query_from_abstract(abstract)
+
+
+def test_run_self_consistency_subsamples_when_candidates_exceed_sample_size() -> None:
+    papers = [
+        {"paper_id": f"p{i}", "title": f"T{i}", "abstract": f"Neural retrieval search variant {i}."}
+        for i in range(5)
+    ]
+    result = run_self_consistency(papers, FakeRetriever({}), sample_size=2, seed=1, k=2)
+    assert result["metrics"]["num_queries"] == 2
+    assert len(result["per_query"]) == 2
+    # Sampling is deterministic given a fixed seed.
+    repeat = run_self_consistency(papers, FakeRetriever({}), sample_size=2, seed=1, k=2)
+    assert set(result["per_query"]) == set(repeat["per_query"])
+
+
+# --- beir_benchmark.py: generic missing-dataset message --------------------
+
+
+def test_resolve_beir_dataset_generic_message_for_unregistered_path(tmp_path: Path) -> None:
+    from sciquery.evaluation.beir_benchmark import resolve_beir_dataset as _resolve
+
+    missing = tmp_path / "totally-unknown-dataset"
+    with pytest.raises(FileNotFoundError, match="BEIR dataset directory is missing"):
+        _resolve(missing)
+
+
+def test_beir_id_mapper_only_maps_papers_with_a_beir_id() -> None:
+    from sciquery.evaluation.beir_benchmark import beir_id_mapper
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add_all(
+            [
+                Paper(paper_id="p1", title="Has beir id", external_ids={"beir_id": "d1"}),
+                Paper(paper_id="p2", title="No external ids"),
+                Paper(
+                    paper_id="p3",
+                    title="External ids without beir_id",
+                    external_ids={"doi": "x"},
+                ),
+            ]
+        )
+        session.commit()
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    mapper = beir_id_mapper(factory)
+
+    assert mapper("p1") == "d1"
+    assert mapper("p2") is None
+    assert mapper("p3") is None

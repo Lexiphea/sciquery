@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+import pytest
 
 from sciquery.ingestion import (
     ArxivAdapter,
@@ -68,6 +69,8 @@ def test_parse_arxiv_id_splits_base_and_version() -> None:
     assert parse_arxiv_id("2401.00001") == ("2401.00001", None)
     assert parse_arxiv_id("cs.CL/9901001v1") == ("cs.CL/9901001", "1")
     assert parse_arxiv_id("hep-th/9901001") == ("hep-th/9901001", None)
+    # Ids that match neither arXiv form pass through unchanged (no version).
+    assert parse_arxiv_id("not-an-arxiv-id") == ("not-an-arxiv-id", None)
 
 
 def test_semantic_scholar_adapter_parses_json_fixture() -> None:
@@ -311,6 +314,448 @@ def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) ->
     assert sorted(p.doi for p in papers) == ["10.1/p0", "10.1/p1", "10.1/p2"]
 
 
+def test_crossref_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://example.test/cross.pdf"
+        return httpx.Response(200, content=b"%PDF-1.4 crossref")
+
+    adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    meta = PaperMetadata(
+        title="Crossref Paper", doi="10.2/cross", source="crossref",
+        pdf_url="https://example.test/cross.pdf",
+    )
+
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path == tmp_path / "10.2_cross.pdf"
+    assert path.read_bytes() == b"%PDF-1.4 crossref"
+
+
+def test_crossref_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={})
+    )))
+    meta = PaperMetadata(title="No PDF", source="crossref")
+
+    assert adapter.fetch_pdf(meta, tmp_path) is None
+
+
+def test_crossref_search_raises_on_http_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom")
+
+    adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        adapter.search("rag", 1)
+
+
+def test_crossref_maps_year_from_published_print_before_issued() -> None:
+    payload = {
+        "message": {
+            "items": [
+                {
+                    "DOI": "10.2/year",
+                    "title": ["Year Paper"],
+                    "published-print": {"date-parts": [[2019]]},
+                    "issued": {"date-parts": [[2020]]},
+                }
+            ]
+        }
+    }
+    adapter = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.year == 2019
+
+
+def test_crossref_missing_date_parts_yields_no_year() -> None:
+    payload = {"message": {"items": [{"DOI": "10.2/no-year", "title": ["No Year"]}]}}
+    adapter = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.year is None
+
+
+def test_crossref_license_and_deposited_extracted_from_item() -> None:
+    payload = {
+        "message": {
+            "items": [
+                {
+                    "DOI": "10.2/lic",
+                    "title": ["Licensed Paper"],
+                    "license": [{"URL": "https://example.test/license"}],
+                    "deposited": {"date-time": "2024-03-01T12:00:00Z"},
+                }
+            ]
+        }
+    }
+    adapter = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.license == "https://example.test/license"
+    assert paper.source_updated_at is not None
+    assert paper.source_updated_at.year == 2024
+
+
+def test_crossref_deposited_falls_back_to_none_on_bad_timestamp() -> None:
+    payload = {
+        "message": {
+            "items": [
+                {
+                    "DOI": "10.2/bad-date",
+                    "title": ["Bad Date"],
+                    "deposited": {"date-time": "not-a-date"},
+                }
+            ]
+        }
+    }
+    adapter = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.source_updated_at is None
+    assert paper.license is None
+
+
+def test_openalex_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"%PDF-1.4 openalex")
+
+    adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    meta = PaperMetadata(
+        title="OpenAlex Paper", doi="10.3/open", source="openalex",
+        pdf_url="https://example.test/open.pdf",
+    )
+
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path == tmp_path / "10.3_open.pdf"
+    assert path.read_bytes() == b"%PDF-1.4 openalex"
+
+
+def test_openalex_fetch_pdf_falls_back_to_openalex_id_without_doi(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, content=b"%PDF-1.4")
+    )))
+    meta = PaperMetadata(
+        title="No DOI",
+        source="openalex",
+        pdf_url="https://example.test/nodoi.pdf",
+        external_ids={"openalex_id": "https://openalex.org/W99"},
+    )
+
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path.name == "https___openalex.org_W99.pdf"
+
+
+def test_openalex_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={})
+    )))
+    meta = PaperMetadata(title="No PDF", source="openalex")
+
+    assert adapter.fetch_pdf(meta, tmp_path) is None
+
+
+def test_openalex_search_raises_on_http_error() -> None:
+    adapter = OpenAlexAdapter(client=httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(503, text="unavailable"))
+    ))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        adapter.search("rag", 1)
+
+
+def test_openalex_falls_back_to_host_venue_when_primary_location_source_absent() -> None:
+    payload = {
+        "results": [
+            {
+                "id": "https://openalex.org/W2",
+                "title": "Host Venue Paper",
+                "primary_location": {},
+                "host_venue": {"display_name": "Legacy Venue"},
+            }
+        ]
+    }
+    adapter = OpenAlexAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.venue == "Legacy Venue"
+
+
+def test_openalex_doi_prefix_is_stripped() -> None:
+    payload = {
+        "results": [
+            {
+                "id": "https://openalex.org/W3",
+                "doi": "https://doi.org/10.9/prefixed",
+                "title": "Prefixed DOI",
+            }
+        ]
+    }
+    adapter = OpenAlexAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.doi == "10.9/prefixed"
+    assert paper.external_ids["doi"] == "10.9/prefixed"
+
+
+def test_openalex_updated_date_falls_back_to_none_on_bad_value() -> None:
+    payload = {
+        "results": [
+            {
+                "id": "https://openalex.org/W4",
+                "title": "Bad Updated",
+                "updated_date": "not-a-date",
+            }
+        ]
+    }
+    adapter = OpenAlexAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    paper = adapter.search("rag", 1)[0]
+
+    assert paper.source_updated_at is None
+
+
+def test_semantic_scholar_fetch_pdf_writes_bytes_and_names_by_arxiv_id(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = SemanticScholarAdapter(client=httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, content=b"%PDF-1.4 s2")
+    )))
+    meta = PaperMetadata(
+        title="S2 Paper", arxiv_id="2301.1", doi="10.1/s2", source="semantic_scholar",
+        pdf_url="https://example.test/s2.pdf",
+    )
+
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path == tmp_path / "2301.1.pdf"
+    assert path.read_bytes() == b"%PDF-1.4 s2"
+
+
+def test_semantic_scholar_fetch_pdf_falls_back_through_id_chain(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = SemanticScholarAdapter(client=httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, content=b"%PDF-1.4")
+    )))
+    meta = PaperMetadata(
+        title="No Arxiv No Doi",
+        source="semantic_scholar",
+        pdf_url="https://example.test/s2.pdf",
+        external_ids={"semantic_scholar_id": "S2-42"},
+    )
+
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path.name == "S2-42.pdf"
+
+
+def test_semantic_scholar_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = SemanticScholarAdapter()
+    meta = PaperMetadata(title="No PDF", source="semantic_scholar")
+
+    assert adapter.fetch_pdf(meta, tmp_path) is None
+
+
+def test_semantic_scholar_uses_settings_api_key_when_none_passed_explicitly() -> None:
+    settings = type("S", (), {"semantic_scholar_api_key": "from-settings"})()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["x-api-key"] == "from-settings"
+        return httpx.Response(200, json={"data": []})
+
+    adapter = SemanticScholarAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler)), settings=settings
+    )
+
+    adapter.search("rag", 1)
+
+
+def test_semantic_scholar_search_raises_on_http_error() -> None:
+    adapter = SemanticScholarAdapter(client=httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(429, text="rate limited"))
+    ))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        adapter.search("rag", 1)
+
+
+def test_arxiv_fetch_pdf_writes_bytes_and_slashes_legacy_id(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://arxiv.org/pdf/cs.CL/9901001"
+        return httpx.Response(200, content=b"%PDF-1.4 legacy")
+
+    adapter = ArxivAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    from sciquery.schemas import PaperMetadata
+
+    meta = PaperMetadata(title="Legacy", arxiv_id="cs.CL/9901001", source="arxiv")
+
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path == tmp_path / "cs.CL_9901001.pdf"
+    assert path.read_bytes() == b"%PDF-1.4 legacy"
+
+
+def test_arxiv_fetch_pdf_uses_explicit_pdf_url_over_derived_one(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://custom.test/paper.pdf"
+        return httpx.Response(200, content=b"%PDF-1.4")
+
+    adapter = ArxivAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    from sciquery.schemas import PaperMetadata
+
+    meta = PaperMetadata(
+        title="Custom URL", arxiv_id="2401.00001", source="arxiv",
+        pdf_url="https://custom.test/paper.pdf",
+    )
+
+    adapter.fetch_pdf(meta, tmp_path)
+
+
+def test_arxiv_fetch_pdf_returns_none_without_arxiv_id(tmp_path: Path) -> None:
+    from sciquery.schemas import PaperMetadata
+
+    adapter = ArxivAdapter()
+    meta = PaperMetadata(title="No Arxiv Id", source="arxiv")
+
+    assert adapter.fetch_pdf(meta, tmp_path) is None
+
+
+def test_arxiv_fetch_pdf_rejects_oversized_payload(tmp_path: Path) -> None:
+    from sciquery.ingestion.base import SourcePdfError
+    from sciquery.schemas import PaperMetadata
+
+    adapter = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=b"%PDF-1.4" + b"0" * 4096)
+        )),
+        max_pdf_bytes=64,
+    )
+    meta = PaperMetadata(title="Too Big", arxiv_id="2401.00002", source="arxiv")
+
+    with pytest.raises(SourcePdfError) as excinfo:
+        adapter.fetch_pdf(meta, tmp_path)
+    assert excinfo.value.failure_code == "oversized_pdf"
+    # Rejected before being written to disk.
+    assert not (tmp_path / "2401.00002.pdf").exists()
+
+
+def test_arxiv_fetch_pdf_rejects_bad_signature(tmp_path: Path) -> None:
+    from sciquery.ingestion.base import SourcePdfError
+    from sciquery.schemas import PaperMetadata
+
+    adapter = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=b"<html>not a pdf</html>")
+        )),
+    )
+    meta = PaperMetadata(title="Fake", arxiv_id="2401.00003", source="arxiv")
+
+    with pytest.raises(SourcePdfError) as excinfo:
+        adapter.fetch_pdf(meta, tmp_path)
+    assert excinfo.value.failure_code == "invalid_pdf_signature"
+
+
+def test_arxiv_search_stops_early_when_a_page_returns_empty() -> None:
+    def feed(entries: str) -> str:
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<feed xmlns="http://www.w3.org/2005/Atom">' + entries + "</feed>"
+        )
+
+    def entry(n: int) -> str:
+        return f"""
+      <entry>
+        <id>http://arxiv.org/abs/2401.{n:05d}v1</id>
+        <title>Paper {n}</title>
+        <summary>Abstract {n}.</summary>
+        <published>2024-01-02T00:00:00Z</published>
+      </entry>"""
+
+    seen_starts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params["start"])
+        seen_starts.append(start)
+        if start == 0:
+            return httpx.Response(200, text=feed(entry(1)))
+        return httpx.Response(200, text=feed(""))
+
+    adapter = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler)), page_size=1
+    )
+
+    papers = adapter.search("rag", 5)
+
+    assert len(papers) == 1
+    assert seen_starts == [0, 1]
+
+
+def test_arxiv_year_parsing_handles_short_and_malformed_published() -> None:
+    from sciquery.ingestion.arxiv import _year
+
+    assert _year(None) is None
+    assert _year("202") is None
+    assert _year("abcd-01-01") is None
+    assert _year("2024-01-02T00:00:00Z") == 2024
+
+
+def test_arxiv_timestamp_parsing_returns_none_on_malformed_value() -> None:
+    from sciquery.ingestion.arxiv import _timestamp
+
+    assert _timestamp(None) is None
+    assert _timestamp("not-a-timestamp") is None
+
+
 def test_pymupdf_parser_times_out_with_failure_code(monkeypatch, tmp_path: Path) -> None:
     import time
 
@@ -323,8 +768,6 @@ def test_pymupdf_parser_times_out_with_failure_code(monkeypatch, tmp_path: Path)
 
     monkeypatch.setattr(parser_mod, "_extract_page_lines", slow_extract)
     parser = PyMuPdfParser(timeout_seconds=0.05)
-
-    import pytest
 
     with pytest.raises(ParseTimeoutError) as excinfo:
         parser.parse(tmp_path / "does-not-matter.pdf")

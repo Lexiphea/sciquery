@@ -621,6 +621,52 @@ def test_merge_items_does_not_mutate_inputs(world: RetrievalWorld) -> None:
     assert item.score_breakdown == {"semantic": 0.0}
 
 
+def test_reranker_top_k_non_positive_or_empty_items_returns_empty() -> None:
+    reranker = CrossEncoderReranker("fake", scorer=_token_overlap_scores)
+    item = RetrievedItem(paper_id="p1", text="neural retrieval", score=1.0)
+
+    assert reranker.rerank("q", [item], top_k=0) == []
+    assert reranker.rerank("q", [], top_k=5) == []
+
+
+def test_reranker_without_scorer_uses_stubbed_model() -> None:
+    class FakeCrossEncoderModel:
+        def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+            return [
+                float(len(set(query.split()) & set(text.split()))) for query, text in pairs
+            ]
+
+    reranker = CrossEncoderReranker("fake-model")
+    reranker._model = FakeCrossEncoderModel()  # avoid loading a real model
+    items = [
+        RetrievedItem(paper_id="p1", text="unrelated text", score=10.0),
+        RetrievedItem(paper_id="p2", text="neural retrieval methods", score=1.0),
+    ]
+
+    results = reranker.rerank("neural retrieval", items, top_k=2)
+
+    assert [item.paper_id for item in results] == ["p2", "p1"]
+
+
+def test_rank_channels_handles_mixed_tuple_and_scalar_keys() -> None:
+    breakdowns = {
+        ("p1", "c1"): {"semantic": 0.5},
+        "p2": {"semantic": 0.5},
+    }
+    rankings = rank_channels(breakdowns)
+    assert set(rankings["semantic"]) == {("p1", "c1"), "p2"}
+
+
+def test_fuse_returns_zero_when_no_weight_overlaps_breakdown() -> None:
+    assert fuse({"bm25": 1.0}, {"semantic": 1.0}) == 0.0
+    assert fuse({"semantic": 1.0}, {"semantic": 0.0}) == 0.0
+
+
+def test_diversify_non_positive_cap_returns_empty() -> None:
+    items = [RetrievedItem(paper_id="p1", text="a", score=1.0)]
+    assert diversify(items, max_per_paper=0) == []
+
+
 def _chain_retriever() -> Retriever:
     papers: dict[str, dict[str, object]] = {
         "a": {"title": "Modern Neural Retrieval", "year": 2024, "abstract": "seed paper"},
@@ -1095,6 +1141,275 @@ def test_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> N
     assert items  # sparse channel still produced results
     assert all("bm25" in item.score_breakdown for item in items)
     assert "semantic_channel_failed" in report.degradations
+
+
+def test_sequential_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> None:
+    retriever = Retriever(
+        embedder=_BoomEmbedder(),
+        index_manager=world.retriever.index_manager,
+        bm25=world.retriever.bm25,
+        graph=None,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+        parallel_channels=False,
+    )
+
+    items, report = retriever.retrieve_with_diagnostics(
+        "bayesian statistics", RetrievalMode.hybrid, top_k=3
+    )
+
+    assert items
+    assert all("bm25" in item.score_breakdown for item in items)
+    assert "semantic_channel_failed" in report.degradations
+
+
+def test_retrieve_with_diagnostics_non_positive_top_k_returns_empty(
+    world: RetrievalWorld,
+) -> None:
+    items, report = world.retriever.retrieve_with_diagnostics(
+        "modern neural retrieval", RetrievalMode.hybrid, top_k=0
+    )
+    assert items == []
+    assert report.stage_timings_ms == {}
+
+
+def test_baseline_tfidf_empty_index_raises(world: RetrievalWorld) -> None:
+    empty_tfidf = TfidfKeywordIndex()
+    empty_tfidf.build([], [])
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        tfidf=empty_tfidf,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    with pytest.raises(ComponentUnavailable, match="TF-IDF baseline index is empty"):
+        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_tfidf, top_k=2)
+
+
+def test_baseline_dense_general_missing_embedder_raises(world: RetrievalWorld) -> None:
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        general_embedder=None,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    with pytest.raises(ComponentUnavailable, match="General dense baseline embedder"):
+        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_dense_general, top_k=2)
+
+
+def test_citation_only_without_graph_degrades_to_empty(world: RetrievalWorld) -> None:
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        graph=None,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    items, report = retriever.retrieve_with_diagnostics(
+        "modern neural retrieval", RetrievalMode.citation_only, top_k=3
+    )
+
+    assert items == []
+    assert "graph_unavailable" in report.degradations
+
+
+def test_graph_expanded_without_graph_returns_semantic_seeds_only(
+    world: RetrievalWorld,
+) -> None:
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        graph=None,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    items, report = retriever.retrieve_with_diagnostics(
+        "modern neural retrieval", RetrievalMode.graph_expanded, top_k=3
+    )
+
+    assert items
+    assert all("graph" not in item.score_breakdown for item in items)
+    assert "graph_unavailable" in report.degradations
+
+
+def test_dedupe_keeps_highest_scoring_duplicate(world: RetrievalWorld) -> None:
+    items = [
+        RetrievedItem(paper_id="p1", chunk_id="c1", text="a", score=0.4),
+        RetrievedItem(paper_id="p1", chunk_id="c1", text="a", score=0.9),
+    ]
+
+    deduped = world.retriever._dedupe(items)  # noqa: SLF001
+
+    assert len(deduped) == 1
+    assert deduped[0].score == pytest.approx(0.9)
+
+
+def test_keyword_item_falls_back_to_paper_metadata_when_not_a_chunk(
+    world: RetrievalWorld,
+) -> None:
+    item = world.retriever._keyword_item("p1", 0.7, "bm25")  # noqa: SLF001
+
+    assert item.chunk_id is None
+    assert item.paper_id == "p1"
+    assert item.explanation == "keyword match on metadata"
+
+
+def test_semantic_only_filters_by_year_max_venue_source_and_categories() -> None:
+    papers: dict[str, dict[str, object]] = {
+        "p1": {
+            "title": "A",
+            "year": 2024,
+            "venue": "SIGIR",
+            "source": "arxiv",
+            "abstract": "modern neural retrieval",
+        },
+        "p2": {
+            "title": "B",
+            "year": 2018,
+            "venue": "KDD",
+            "source": "crossref",
+            "abstract": "modern neural retrieval",
+            "field_of_study": "Biology",
+        },
+    }
+    embedder = KeywordEmbedder()
+    manager = IndexManager(dim=len(TERMS), initial_capacity=2, ef_search=20)
+    manager.add_papers(
+        list(papers),
+        embedder.embed_texts([f"{p['title']} {p['abstract']}" for p in papers.values()]),
+    )
+    retriever = Retriever(
+        embedder=embedder,
+        index_manager=manager,
+        metadata_lookup=papers.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    def ids_for(filters: dict) -> set[str]:
+        return {
+            item.paper_id
+            for item in retriever.retrieve(
+                "modern neural retrieval",
+                RetrievalMode.semantic_only,
+                top_k=5,
+                filters=filters,
+            )
+        }
+
+    assert ids_for({"year_max": 2020}) == {"p2"}
+    assert ids_for({"venue": "KDD"}) == {"p2"}
+    assert ids_for({"source": "arxiv"}) == {"p1"}
+    assert ids_for({"categories": ["biology"]}) == {"p2"}
+
+
+def test_first_connected_seed_without_graph_returns_none(world: RetrievalWorld) -> None:
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        graph=None,
+        metadata_lookup=world.papers.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+    assert retriever._first_connected_seed("p1", ["p2"]) is None  # noqa: SLF001
+
+
+def test_paper_title_handles_missing_paper_id(world: RetrievalWorld) -> None:
+    assert world.retriever._paper_title(None) == "seed paper"  # noqa: SLF001
+
+
+def test_citation_explanation_falls_back_when_no_seeds() -> None:
+    retriever = _chain_retriever()
+    assert retriever._citation_explanation("c", []) == "citation expansion"  # noqa: SLF001
+
+
+def test_citation_context_scores_empty_candidates_returns_empty(world: RetrievalWorld) -> None:
+    assert world.retriever._citation_context_scores("q", []) == {}  # noqa: SLF001
+
+
+def test_citation_context_scores_swallows_embedding_dimension_mismatch() -> None:
+    manager = IndexManager(dim=4, initial_capacity=2, ef_search=20)
+    manager.add_contexts(["x1"], np.asarray([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32))
+    retriever = Retriever(
+        embedder=_FixedVectorEmbedder(np.zeros(6, dtype=np.float32)),
+        index_manager=manager,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+    assert retriever._citation_context_scores("q", ["p1"]) == {}  # noqa: SLF001
+
+
+def test_textual_relevance_empty_paper_ids_returns_empty(world: RetrievalWorld) -> None:
+    assert world.retriever._textual_relevance("q", []) == {}  # noqa: SLF001
+
+
+def test_textual_relevance_swallows_embedding_dimension_mismatch() -> None:
+    manager = IndexManager(dim=4, initial_capacity=2, ef_search=20)
+    manager.add_papers(["p1"], np.asarray([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32))
+    retriever = Retriever(
+        embedder=_FixedVectorEmbedder(np.zeros(6, dtype=np.float32)),
+        index_manager=manager,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+    assert retriever._textual_relevance("q", ["p1"]) == {}  # noqa: SLF001
+
+
+def test_citation_candidates_zero_max_hops_returns_empty(world: RetrievalWorld) -> None:
+    report = RetrievalReport()
+    result = world.retriever._citation_candidates(  # noqa: SLF001
+        ["p1"], policy_for("fast"), report, max_hops=0
+    )
+    assert result == []
+
+
+def test_graph_expansion_without_seeds_returns_empty(world: RetrievalWorld) -> None:
+    report = RetrievalReport()
+    assert (
+        world.retriever._graph_expansion(  # noqa: SLF001
+            [], policy_for("fast"), report, max_hops=2
+        )
+        == []
+    )
+
+
+def test_graph_expansion_skips_bridges_past_deadline() -> None:
+    graph = _RecordingGraph(delay=0.05, fan=1)
+    retriever = _graph_budget_retriever(graph)
+    policy = ModePolicy(
+        name="tight-time",
+        candidate_k=None,
+        rerank_cap=None,
+        graph_depth=2,
+        graph_fan_out=None,
+        graph_node_budget=None,
+        graph_time_budget_s=0.01,
+    )
+    report = RetrievalReport()
+
+    result = retriever._graph_expansion(  # noqa: SLF001
+        ["s1"], policy, report, max_hops=2
+    )
+
+    assert result  # neighbours from the completed citation_candidates call survive
+    assert "graph_bridge_skipped_deadline" in report.degradations
 
 
 def _token_overlap_scores(_query: str, texts: list[str]) -> list[float]:

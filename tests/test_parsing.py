@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import fitz
@@ -8,17 +9,42 @@ import httpx
 import pytest
 
 from sciquery.parsing.base import RawReference, Section
-from sciquery.parsing.contexts import classify_intent, extract_citation_contexts
-from sciquery.parsing.pipeline import parse_and_extract
-from sciquery.parsing.pymupdf_parser import PyMuPdfParser
+from sciquery.parsing.contexts import (
+    _locate_marker,
+    _section_name,
+    classify_intent,
+    extract_citation_contexts,
+)
+from sciquery.parsing.pipeline import parse_and_extract, record_parser_run
+from sciquery.parsing.pymupdf_parser import (
+    ParseTimeoutError,
+    PyMuPdfParser,
+    _clean_section_text,
+    _heading_name,
+)
 from sciquery.parsing.references import (
+    CitationMarker,
+    _expand_numeric_marker,
+    _extract_authors,
+    _first_author_surname,
+    _marker_number,
     detect_markers,
     extract_arxiv_id,
     extract_doi,
     extract_references,
     link_markers,
 )
-from sciquery.parsing.resolve import ReferenceResolver
+from sciquery.parsing.resolve import (
+    ReferenceResolver,
+    _crossref_year,
+    _first,
+    _surnames,
+    _title_matches,
+    author_overlap,
+    normalize_authors,
+    normalize_title,
+    title_similarity,
+)
 
 
 @pytest.fixture
@@ -92,6 +118,48 @@ def test_pymupdf_parser_sections_cleaning_and_page_mapping(sample_pdf: Path) -> 
     assert len(parsed.references) == 3
 
 
+def test_parser_timeout_disabled_runs_inline(sample_pdf: Path) -> None:
+    parsed = PyMuPdfParser(timeout_seconds=0).parse(sample_pdf)
+    assert parsed.parse_confidence is not None
+
+
+def test_parser_raises_parse_timeout_on_slow_parse(monkeypatch, sample_pdf: Path) -> None:
+    def slow_parse(self: PyMuPdfParser, pdf_path: Path):
+        time.sleep(0.3)
+        return None
+
+    monkeypatch.setattr(PyMuPdfParser, "_parse", slow_parse)
+    with pytest.raises(ParseTimeoutError):
+        PyMuPdfParser(timeout_seconds=0.02).parse(sample_pdf)
+
+
+def test_parser_propagates_worker_thread_exception(monkeypatch, sample_pdf: Path) -> None:
+    def failing_parse(self: PyMuPdfParser, pdf_path: Path):
+        raise ValueError("corrupt pdf")
+
+    monkeypatch.setattr(PyMuPdfParser, "_parse", failing_parse)
+    with pytest.raises(ValueError, match="corrupt pdf"):
+        PyMuPdfParser(timeout_seconds=5).parse(sample_pdf)
+
+
+def test_heading_name_numbered_non_common_heading() -> None:
+    assert _heading_name("4 Ablation Study") == "Ablation Study"
+    # Too many words to plausibly be a heading.
+    assert (
+        _heading_name("4.2 Very Long Heading With Nine Different Words Overflowing Words Here")
+        is None
+    )
+    # A trailing period marks it as prose, not a heading.
+    assert _heading_name("4. Trailing period.") is None
+
+
+def test_clean_section_text_collapses_blank_line_paragraph_breaks() -> None:
+    text = _clean_section_text(
+        ["First sentence.", "", "Second paragraph continues.", ""]
+    )
+    assert text == "First sentence.\n\nSecond paragraph continues."
+
+
 def test_reference_splitting_numbered_and_author_year_styles() -> None:
     numbered = extract_references(
         """
@@ -138,6 +206,7 @@ def test_reference_splitting_numbered_and_author_year_styles() -> None:
         # Implausible YYMM (month 14, pre-2007 year) is rejected.
         ("Ref 2014.56789 here.", None),
         ("No identifier here, just prose.", None),
+        ("", None),
     ],
 )
 def test_extract_arxiv_id_forms(text: str, expected: str | None) -> None:
@@ -169,6 +238,67 @@ def test_extract_references_populates_identifiers() -> None:
 
     assert [ref.arxiv_id for ref in refs] == ["1706.03762", "math.GT/0309136", None]
     assert refs[2].doi == "10.1234/deep.query"
+
+
+def test_author_year_references_split_without_blank_line_separators() -> None:
+    # Entries run together on consecutive lines rather than separated by a
+    # blank line, forcing the regex-boundary fallback splitter.
+    refs = extract_references(
+        "Lewis, A. 2020. Deep Query Systems. Journal.\n"
+        "Smith, J. 2019. Neural Retrieval. Conference.\n"
+        "Adams, R. 2018. Citation Graphs. Graph Journal."
+    )
+    assert [ref.title for ref in refs] == [
+        "Deep Query Systems",
+        "Neural Retrieval",
+        "Citation Graphs",
+    ]
+    assert [ref.year for ref in refs] == [2020, 2019, 2018]
+
+
+def test_malformed_reference_entries_degrade_gracefully() -> None:
+    # A numbered entry whose year appears immediately after the marker has
+    # no author segment to parse.
+    no_author = extract_references("[1] 2020. Some Title Without Authors. Journal.")[0]
+    assert no_author.authors == []
+    assert no_author.title == "Some Title Without Authors"
+
+    # A numbered entry with nothing at all after the year.
+    bare = extract_references("[1] Smith, J. 2020.")[0]
+    assert bare.title is None
+    assert bare.venue is None
+
+    # "In Proceedings of ..." is recognized as a venue even without a
+    # trailing DOI or page range.
+    proceedings = extract_references(
+        "[1] Author, A. 2019. Some Paper Title. In Proceedings of the Conference on Testing, "
+        "pp. 1-10."
+    )[0]
+    assert proceedings.venue == "Proceedings of the Conference on Testing"
+
+    # No recognizable venue segment: the leftover trailing text is used as-is.
+    no_formal_venue = extract_references("[1] Smith, J. 2020. A Title Here. Something Extra")[0]
+    assert no_formal_venue.title == "A Title Here"
+    assert no_formal_venue.venue == "Something Extra"
+
+    # Only a title, nothing left over at all once it's stripped out: venue
+    # is genuinely absent rather than an empty string.
+    title_only = extract_references("[1] Smith, J. 2020. A Title Here.")[0]
+    assert title_only.title == "A Title Here"
+    assert title_only.venue is None
+
+
+def test_expand_numeric_marker_handles_reversed_and_mixed_ranges() -> None:
+    assert _expand_numeric_marker("5-3") == [5, 4, 3]
+    assert _expand_numeric_marker("1,3-5,9") == [1, 3, 4, 5, 9]
+
+
+def test_marker_number_and_surname_helpers_on_empty_input() -> None:
+    assert _marker_number(None) is None
+    assert _marker_number("") is None
+    assert _first_author_surname([]) == ""
+    assert _first_author_surname(["Grace Hopper"]) == "Hopper"
+    assert _extract_authors("") == []
 
 
 def test_marker_detection_ranges_and_linking() -> None:
@@ -220,6 +350,37 @@ def test_context_extraction_section_paragraph_and_intent() -> None:
     assert contexts[2].intent == "comparison"
 
 
+def test_locate_marker_falls_back_when_recorded_span_is_stale() -> None:
+    text = "Prior work established this. Later restated as [7] elsewhere."
+    exact = text.index("[7]")
+
+    # start/end don't match the text at that position, but the raw marker is
+    # still findable elsewhere.
+    stale = CitationMarker(
+        marker="[7]", start=0, end=3, kind="numeric", raw_marker="[7]", number=7
+    )
+    assert _locate_marker(text, stale) == (exact, exact + 3)
+
+    # raw_marker (e.g. a collapsed "[5-7]" range) isn't present verbatim, but
+    # the short marker form is.
+    renumbered = CitationMarker(
+        marker="[7]", start=0, end=3, kind="numeric", raw_marker="[5-7]", number=7
+    )
+    assert _locate_marker(text, renumbered) == (exact, exact + 3)
+
+    # Neither the raw nor the short marker form appears anywhere: falls back
+    # to the originally recorded (possibly stale) span.
+    missing = CitationMarker(
+        marker="[99]", start=2, end=5, kind="numeric", raw_marker="[99]", number=99
+    )
+    assert _locate_marker(text, missing) == (2, 5)
+
+
+def test_section_name_outside_any_span_is_none() -> None:
+    assert _section_name([], 0, 5) is None
+    assert _section_name([(0, 10, "Intro")], 20, 25) is None
+
+
 @pytest.mark.parametrize(
     ("sentence", "intent"),
     [
@@ -233,6 +394,121 @@ def test_context_extraction_section_paragraph_and_intent() -> None:
 )
 def test_intent_classification_rules(sentence: str, intent: str) -> None:
     assert classify_intent(sentence) == intent
+
+
+def test_title_similarity_and_author_overlap_edge_cases() -> None:
+    assert title_similarity(None, "Something") == 0.0
+    assert title_similarity("Something", "") == 0.0
+    assert title_similarity("Deep Query Systems", "Deep Query Systems") == 1.0
+
+    assert author_overlap([], ["Ann Lee"]) == 0.0
+    assert author_overlap(["Ann Lee"], None) == 0.0
+    assert author_overlap(["Ann Lee"], []) == 0.0
+
+
+def test_surnames_skips_blank_and_punctuation_only_entries() -> None:
+    assert _surnames(["", "   ", ",", "Grace Hopper"]) == {"hopper"}
+
+
+def test_normalize_title_and_authors_edge_cases() -> None:
+    assert normalize_title(None) == ""
+    assert normalize_title("") == ""
+    assert normalize_authors(["  Ada Lovelace!!", "", "Bob"]) == ["ada lovelace", "bob"]
+
+
+def test_title_matches_rejects_empty_normalized_titles() -> None:
+    assert _title_matches(None, "Something") is False
+    assert _title_matches("Something", "") is False
+
+
+def test_first_and_crossref_year_helpers() -> None:
+    assert _first(["A", "B"]) == "A"
+    assert _first("A string") == "A string"
+    assert _first(123) is None
+    assert _first([]) is None
+
+    assert _crossref_year({}) is None
+    assert _crossref_year({"issued": {"date-parts": [[]]}}) is None
+    assert _crossref_year({"issued": {"date-parts": [[2020]]}}) == 2020
+
+
+def test_resolver_crossref_error_falls_back_to_openalex_success() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.crossref.org":
+            return httpx.Response(500)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Deep Query Systems",
+                        "doi": "https://doi.org/10.1234/deep.query",
+                        "publication_year": 2020,
+                    }
+                ]
+            },
+        )
+
+    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
+    result = resolver.resolve(RawReference(raw_text="x", title="Deep Query Systems", year=2020))
+
+    assert result["doi"] == "10.1234/deep.query"
+
+
+def test_resolver_crossref_empty_items_falls_back_to_openalex_success() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.crossref.org":
+            return httpx.Response(200, json={"message": {"items": []}})
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Deep Query Systems",
+                        "doi": "10.1234/deep.query",
+                        "publication_year": 2020,
+                    }
+                ]
+            },
+        )
+
+    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
+    result = resolver.resolve(RawReference(raw_text="x", title="Deep Query Systems", year=2020))
+
+    assert result["doi"] == "10.1234/deep.query"
+
+
+def test_resolver_openalex_error_after_crossref_miss_returns_original() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.crossref.org":
+            return httpx.Response(200, json={"message": {"items": []}})
+        return httpx.Response(500)
+
+    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
+    result = resolver.resolve(
+        RawReference(raw_text="x", title="Original Title", year=2021, doi="10.0/orig")
+    )
+
+    assert result == {
+        "doi": "10.0/orig",
+        "title": "Original Title",
+        "venue": None,
+        "year": 2021,
+        "resolution_confidence": 0.0,
+    }
+
+
+def test_resolver_crossref_error_and_openalex_empty_returns_original() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.crossref.org":
+            return httpx.Response(500)
+        return httpx.Response(200, json={"results": []})
+
+    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
+    result = resolver.resolve(RawReference(raw_text="x", title="Nothing Found", year=2015))
+
+    assert result["resolution_confidence"] == 0.0
+    assert result["title"] == "Nothing Found"
 
 
 def test_resolver_accepts_crossref_high_similarity() -> None:
@@ -318,6 +594,44 @@ def test_parse_and_extract_pipeline(sample_pdf: Path) -> None:
     assert any(context.intent == "comparison" for context in parsed.citation_contexts)
 
 
+def test_parse_and_extract_with_resolver_updates_references(sample_pdf: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "items": [
+                        {
+                            "title": ["Deep Query Systems"],
+                            "DOI": "10.9999/resolved",
+                            "container-title": ["Resolved Venue"],
+                            "issued": {"date-parts": [[2020]]},
+                        }
+                    ]
+                }
+            },
+        )
+
+    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
+    parsed = parse_and_extract(sample_pdf, resolver=resolver)
+
+    resolved = next(ref for ref in parsed.references if ref.doi == "10.9999/resolved")
+    assert resolved.venue == "Resolved Venue"
+    assert resolved.resolution_confidence == 1.0
+
+
+class _RaisingResolver:
+    def resolve(self, reference: RawReference) -> dict[str, object]:
+        raise ValueError("resolver blew up")
+
+
+def test_parse_and_extract_resolver_failure_keeps_original_reference(sample_pdf: Path) -> None:
+    parsed = parse_and_extract(sample_pdf, resolver=_RaisingResolver())
+
+    assert len(parsed.references) == 3
+    assert parsed.references[0].doi == "10.1234/deep.query"
+
+
 def _parser_run_session():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -381,3 +695,33 @@ def test_parse_and_extract_marks_fallback_distinctly(tmp_path: Path) -> None:
     assert run.fallback is True
     assert run.parser_name == "pymupdf-fallback"
     assert "no_structured_sections" in run.warnings
+
+
+def test_record_parser_run_uses_already_parsed_paper(sample_pdf: Path) -> None:
+    from sqlalchemy import select
+
+    from sciquery.models import ParserRun
+
+    parsed = parse_and_extract(sample_pdf)
+    factory = _parser_run_session()
+    with factory() as session:
+        run = record_parser_run(session, sample_pdf, parsed, paper_id="paper-9")
+        session.commit()
+        stored = session.scalars(select(ParserRun)).one()
+
+    assert run.paper_id == "paper-9"
+    assert stored.parser_name == "pymupdf"
+    assert stored.input_sha256 and len(stored.input_sha256) == 64
+
+
+def test_record_parser_run_with_unreadable_pdf_path_yields_null_hash(
+    sample_pdf: Path, tmp_path: Path
+) -> None:
+    parsed = parse_and_extract(sample_pdf)
+    missing_path = tmp_path / "does-not-exist.pdf"
+    factory = _parser_run_session()
+    with factory() as session:
+        run = record_parser_run(session, missing_path, parsed, paper_id=None)
+        session.commit()
+
+    assert run.input_sha256 is None

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,6 +22,7 @@ from sciquery.models import Base, EvidencePackageRecord, Paper
 from sciquery.retrieval.base import RetrievedItem
 from sciquery.synthesis.base import BaseLLMProvider
 from sciquery.synthesis.context import ContextAssembler
+from sciquery.synthesis.enforcement import CitationEnforcer
 from sciquery.synthesis.evidence import (
     EVIDENCE_CLOSE,
     EVIDENCE_OPEN,
@@ -37,18 +40,21 @@ from sciquery.synthesis.pi import (
 )
 from sciquery.synthesis.prompts import (
     SYNTHESIS_SYSTEM_PROMPT,
+    build_prompt,
     build_synthesis_prompt,
 )
 from sciquery.synthesis.schema import (
     SCHEMA_VERSION,
+    Citation,
     SynthesisDocument,
     extract_json_object,
 )
-from sciquery.synthesis.service import Synthesizer
+from sciquery.synthesis.service import Synthesizer, _validate_document
 from sciquery.synthesis.verification import (
     FAILED,
     PARTIAL,
     VERIFIED,
+    LexicalSupport,
     NliSupport,
     build_claim_support,
     classify_overall,
@@ -579,6 +585,16 @@ def test_build_synthesis_prompt_wraps_evidence() -> None:
     assert EVIDENCE_OPEN in prompt
 
 
+def test_build_prompt_formats_known_and_unknown_output_formats() -> None:
+    known = build_prompt("q?", "ctx", "direct_answer")
+    assert known == (
+        "Answer the question directly using only the sources.\n\nQuestion: q?\n\nSources:\nctx"
+    )
+
+    unknown = build_prompt("q?", "ctx", "not-a-real-format")
+    assert unknown.startswith("Summarize the literature relevant to the question")
+
+
 # ---------------------------------------------------------------------------
 # pi adapter (argv isolation, transport, parsing, fail-closed)
 # ---------------------------------------------------------------------------
@@ -910,3 +926,429 @@ def test_span_provenance_persisted_in_evidence_package_record() -> None:
     assert span["section"] == "Methods"
     assert span["page_start"] == 4
     assert span["page_end"] == 5
+
+
+# ---------------------------------------------------------------------------
+# ContextAssembler: convenience method, empty input, string authors, budget fit
+# ---------------------------------------------------------------------------
+
+
+def test_context_assembler_assemble_matches_prepare_then_to_context() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    items = _items()
+
+    assembled = assembler.assemble(items)
+
+    assert assembled == assembler.to_context(assembler.prepare(items))
+
+
+def test_context_assembler_prepare_empty_items_returns_no_groups() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    assert assembler.prepare([]) == []
+
+
+def test_context_assembler_authors_metadata_as_plain_string() -> None:
+    def lookup(paper_id: str) -> dict[str, object]:
+        return {"title": "Solo", "authors": "Ada Lovelace", "year": 2020}
+
+    assembler = ContextAssembler(lookup)
+    _context_str, sources, _id_map, _source_texts = assembler.assemble(
+        [_item("p1", "c1", "text", 0.9)]
+    )
+
+    assert sources[0].authors == ["Ada Lovelace"]
+
+
+def test_context_assembler_authors_metadata_of_unsupported_type_is_empty() -> None:
+    def lookup(paper_id: str) -> dict[str, object]:
+        return {"title": "Solo", "authors": None, "year": 2020}
+
+    assembler = ContextAssembler(lookup)
+    _context_str, sources, _id_map, _source_texts = assembler.assemble(
+        [_item("p1", "c1", "text", 0.9)]
+    )
+
+    assert sources[0].authors == []
+
+
+def test_context_assembler_drops_lowest_ranked_group_entirely_when_over_budget() -> None:
+    def lookup(paper_id: str) -> dict[str, object]:
+        return {"title": paper_id, "authors": ["A"], "year": 1}
+
+    assembler = ContextAssembler(lookup, token_budget=12)  # max_chars = 48
+    items = [
+        _item("p1", "c1", "Alpha bravo charlie delta echo.", 0.9),
+        _item("p2", "c2", "Foxtrot golf hotel india juliett.", 0.8),
+    ]
+
+    groups = assembler.prepare(items)
+
+    # Both sources alone fit the budget, but not together; the lower-ranked
+    # (later, lower score) paper is dropped entirely rather than truncated.
+    assert [g.citation_id for g in groups] == ["S1"]
+    assert groups[0].source.paper_id == "p1"
+
+
+def test_context_assembler_trims_chunks_then_truncates_remaining_text() -> None:
+    def lookup(paper_id: str) -> dict[str, object]:
+        return {"title": "T", "authors": ["A"], "year": 1}
+
+    assembler = ContextAssembler(lookup, token_budget=5)  # max_chars = 20
+    items = [
+        _item("p1", "c1", "ABCDEFGHIJKLMNO", 0.9),
+        _item("p1", "c1b", "PQRSTUVWXYZabcd", 0.8),
+    ]
+
+    groups = assembler.prepare(items)
+
+    # A single paper's second chunk is dropped first; the header still leaves
+    # no room for the whole first chunk, so its text is truncated in place.
+    assert len(groups) == 1
+    assert len(groups[0].chunks) == 1
+    assert groups[0].chunks[0].text == "ABCDE"
+
+
+# ---------------------------------------------------------------------------
+# NliScorer: lazy CrossEncoder load (stubbed, no real model download)
+# ---------------------------------------------------------------------------
+
+
+def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = {"init": 0, "predict": 0}
+
+    class FakeCrossEncoder:
+        def __init__(self, model_name: str) -> None:
+            calls["init"] += 1
+            self.model_name = model_name
+
+        def predict(self, pairs: list[tuple[str, str]]) -> list[list[float]]:
+            calls["predict"] += 1
+            return [[0.0, 5.0, 0.0]]
+
+    monkeypatch.setattr("sentence_transformers.CrossEncoder", FakeCrossEncoder)
+
+    scorer = NliScorer(model_name="fake-model")
+    first = scorer.score("premise", "hypothesis")
+    second = scorer.score("premise", "hypothesis")
+
+    assert first > 0.9
+    assert second > 0.9
+    assert calls["init"] == 1  # model loaded once and cached across calls
+    assert calls["predict"] == 2
+
+
+# ---------------------------------------------------------------------------
+# schema.extract_json_object: empty input, escaped quotes, unbalanced braces,
+# invalid-candidate skipping; Citation.unique_span_ids
+# ---------------------------------------------------------------------------
+
+
+def test_extract_json_object_empty_string_returns_none() -> None:
+    assert extract_json_object("") is None
+
+
+def test_extract_json_object_handles_escaped_quotes_and_unbalanced_braces() -> None:
+    text = 'prefix {"a": "va\\"lue", "b": 1} suffix'
+    assert extract_json_object(text) == {"a": 'va"lue', "b": 1}
+    assert extract_json_object("prefix { unbalanced and no closing brace") is None
+
+
+def test_extract_json_object_skips_invalid_candidates_and_returns_none() -> None:
+    assert extract_json_object('```json\n{"a": }\n```') is None
+
+
+def test_citation_unique_span_ids_dedupes_and_validates_pattern() -> None:
+    citation = Citation(source_id="S1", span_ids=["S1-C1", "S1-C1", "S1-C2"], support="direct")
+    assert citation.unique_span_ids == ["S1-C1", "S1-C2"]
+
+    bad = Citation(source_id="S1", span_ids=["not-a-span-id"], support="direct")
+    with pytest.raises(ValueError, match="does not match"):
+        _ = bad.unique_span_ids
+
+
+# ---------------------------------------------------------------------------
+# verification.py: LexicalSupport/NliSupport edge branches, unknown source id
+# ---------------------------------------------------------------------------
+
+
+def test_lexical_support_returns_cited_unverified_when_claim_has_no_content_words() -> None:
+    support = LexicalSupport()
+    assert support.classify("???", ["some real evidence text"]) == "cited_unverified"
+
+
+def test_lexical_support_skips_empty_span_text_and_still_finds_overlap() -> None:
+    support = LexicalSupport(threshold=0.1)
+    status = support.classify(
+        "graph retrieval helps citation", ["", "graph retrieval helps a lot"]
+    )
+    assert status == "direct"
+
+
+def test_nli_support_short_circuits_to_lexical_when_no_spans_given() -> None:
+    def boom(premise: str, hypothesis: str) -> float:
+        raise AssertionError("scorer should not be called when there are no cited spans")
+
+    support = NliSupport(NliScorer(scorer=boom), entailment_threshold=0.6, partial_threshold=0.3)
+    assert support.classify("claim", []) == "cited_unverified"
+
+
+def test_verify_document_flags_citation_to_completely_unknown_source_id() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    package = build_evidence_package(
+        "q",
+        assembler.prepare(_items()),
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+    doc = _valid_document(source_id="S99", span_id="S99-C1")
+    document = SynthesisDocument.model_validate(doc)
+
+    claims, overall, unsupported_ratio, _unverified_ratio, unknown = verify_document(
+        document, package
+    )
+
+    assert [c.support_status for c in claims] == ["unsupported"]
+    assert overall == FAILED
+    assert unsupported_ratio == 1.0
+    assert "S99" in unknown
+
+
+# ---------------------------------------------------------------------------
+# evidence.py: location formatting, span_text traversal, invalid provenance
+# ---------------------------------------------------------------------------
+
+
+def test_evidence_span_location_formats_single_bound_page_ranges() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+
+    only_start = assembler.prepare(
+        [
+            _item_with_provenance(
+                "p1", "c1", _SPAN_TEXT, 0.9, section="Intro", page_start=2, page_end=None
+            )
+        ]
+    )
+    package_start = build_evidence_package(
+        "q",
+        only_start,
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+    assert package_start.sources[0].spans[0].location() == "Intro, p. 2"
+
+    only_end = assembler.prepare(
+        [
+            _item_with_provenance(
+                "p1", "c1", _SPAN_TEXT, 0.9, section=None, page_start=None, page_end=9
+            )
+        ]
+    )
+    package_end = build_evidence_package(
+        "q",
+        only_end,
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+    assert package_end.sources[0].spans[0].location() == "p. 9"
+
+
+def test_evidence_package_span_text_traverses_sources_and_returns_none_when_missing() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    groups = assembler.prepare(
+        [
+            _item("p1", "c1", "First paper text.", 0.9),
+            _item("p2", "c2", "Second paper text.", 0.8),
+        ]
+    )
+    package = build_evidence_package(
+        "q",
+        groups,
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+
+    assert package.span_text("S2", "S2-C1") == "Second paper text."
+    assert package.span_text("S1", "S9-C9") is None
+
+
+def test_span_provenance_ignores_non_numeric_page_values_from_chunk_lookup() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    groups = assembler.prepare(_items())
+
+    def chunk_lookup(chunk_id: str) -> dict[str, Any] | None:
+        return {"section_name": "Discussion", "page_start": "not-a-number", "page_end": None}
+
+    package = build_evidence_package(
+        "q",
+        groups,
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+        chunk_lookup=chunk_lookup,
+    )
+
+    span = package.sources[0].spans[0]
+    assert span.section == "Discussion"
+    assert span.page_start is None
+    assert span.page_end is None
+
+
+# ---------------------------------------------------------------------------
+# enforcement.py: CitationEnforcer split/validate edge branches
+# ---------------------------------------------------------------------------
+
+
+def test_citation_enforcer_split_claims_skips_blanks_headings_questions_and_boilerplate() -> None:
+    enforcer = CitationEnforcer()
+    answer = "\n".join(
+        [
+            "",
+            "## Heading",
+            "Summary:",
+            "Graph retrieval improves recall [S1]. Is this useful?",
+            "In summary.",
+            "Real claim text here [S1].",
+        ]
+    )
+
+    claims = enforcer.split_claims(answer)
+
+    assert claims == [
+        "Graph retrieval improves recall [S1].",
+        "Real claim text here [S1].",
+    ]
+
+
+def test_citation_enforcer_validate_dedupes_invalid_citation_ids_across_claims() -> None:
+    enforcer = CitationEnforcer()
+    answer = "First claim cites bad source [S9]. Second claim also cites it [S9]."
+
+    report = enforcer.validate(answer, id_map={"S1": "p1"}, sources_texts={"S1": "text"})
+
+    assert report.invalid_citation_ids == ["S9"]
+    assert report.hallucination_rate == 1.0
+
+
+def test_citation_enforcer_has_overlap_skips_empty_source_text() -> None:
+    enforcer = CitationEnforcer()
+    answer = "Graph retrieval helps citation recommendation a lot [S1]."
+
+    report = enforcer.validate(answer, id_map={"S1": "p1"}, sources_texts={"S1": ""})
+
+    assert [c.support_status for c in report.claims] == ["cited_unverified"]
+
+
+def test_citation_enforcer_has_overlap_returns_false_when_claim_has_no_content_words() -> None:
+    enforcer = CitationEnforcer()
+    assert enforcer._has_overlap("[S1]", ["S1"], {"S1": "some real content here"}) is False
+
+
+# ---------------------------------------------------------------------------
+# service.py: empty-items refusal, defensive no-sources fallback, _validate_document(None)
+# ---------------------------------------------------------------------------
+
+
+def test_synthesizer_returns_empty_refusal_when_no_items_given() -> None:
+    provider = MockLLMProvider([])
+    synth = Synthesizer(provider, _metadata_lookup)
+
+    result = synth.synthesize("q", [], "direct_answer")
+
+    assert result.answer == "insufficient grounded evidence in the retrieved sources"
+    assert result.retrieval_debug == {"input_items": 0, "sources": 0, "retried": False}
+    assert provider.calls == []
+
+
+def test_synthesizer_fails_closed_when_assembler_yields_no_sources() -> None:
+    provider = MockLLMProvider([])
+    synth = Synthesizer(provider, _metadata_lookup)
+    # Defensive fallback: even if items are non-empty, an assembler that yields
+    # no citable sources must fail closed instead of calling the provider.
+    synth.assembler = SimpleNamespace(  # type: ignore[assignment]
+        prepare=lambda items: ["nonempty-marker"],
+        to_context=lambda groups: ("", [], {}, {}),
+    )
+
+    result = synth.synthesize("q", _items(), "direct_answer")
+
+    assert result.answer == "insufficient grounded evidence in the retrieved sources"
+    assert result.retrieval_debug["input_items"] == 1
+    assert provider.calls == []
+
+
+def test_validate_document_none_input_reports_no_json_object_found() -> None:
+    document, error = _validate_document(None)
+    assert document is None
+    assert error == "no JSON object found"
+
+
+# ---------------------------------------------------------------------------
+# pi.py: real _default_transport isolation, empty-text failure, JSONL parsing
+# edge cases (blank lines, non-dict events, no-assistant-message fallback)
+# ---------------------------------------------------------------------------
+
+
+def test_pi_default_transport_runs_in_isolated_tempdir_and_wraps_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sciquery.synthesis import pi as pi_module
+
+    captured: dict[str, Any] = {}
+
+    class FakeCompleted:
+        returncode = 0
+        stdout = "done"
+        stderr = ""
+
+    def fake_run(
+        argv: list[str],
+        *,
+        input: str | None,
+        capture_output: bool,
+        text: bool,
+        timeout: float,
+        cwd: str,
+        check: bool,
+    ) -> FakeCompleted:
+        captured["cwd"] = cwd
+        captured["argv"] = argv
+        assert os.path.isdir(cwd)
+        return FakeCompleted()
+
+    monkeypatch.setattr(pi_module.subprocess, "run", fake_run)
+
+    result = pi_module._default_transport(["pi", "--x"], "STDIN", 5.0)
+
+    assert result == PiResult(0, "done", "")
+    assert captured["argv"] == ["pi", "--x"]
+    assert not os.path.isdir(captured["cwd"])  # sandbox cleaned up after the call
+
+
+def test_pi_raises_when_transport_returns_no_assistant_text() -> None:
+    provider = PiSynthesisProvider(transport=lambda a, s, t: PiResult(0, "", ""))
+    with pytest.raises(ComponentUnavailable, match="no assistant text"):
+        provider.complete("s", "p", 10, 0.0)
+
+
+def test_parse_pi_output_skips_blank_lines_and_non_dict_events() -> None:
+    noisy = "\n\n[1, 2, 3]\n" + GOLDEN_PI_JSONL + "\n\n"
+    assert parse_pi_output(noisy) == "pong"
+
+
+def test_parse_pi_output_returns_empty_when_agent_end_has_no_assistant_message() -> None:
+    jsonl = json.dumps(
+        {
+            "type": "agent_end",
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+        }
+    )
+    assert parse_pi_output(jsonl) == ""

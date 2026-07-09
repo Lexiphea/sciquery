@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import networkx as nx
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+import sciquery.graph.knowledge_graph as knowledge_graph_module
 from sciquery.api.routes.ingest import _resolve_reference, _store_citations
 from sciquery.graph import (
     CITES,
@@ -16,9 +18,12 @@ from sciquery.graph import (
     build_graph,
     persist_edges,
 )
+from sciquery.graph.knowledge_graph import _node_link_edges_kwargs
 from sciquery.graph.queries import (
     citation_contexts_for,
     co_citing_papers,
+    expand_cited,
+    expand_citing,
     find_bridges,
     influential_papers,
     similar_but_uncited,
@@ -300,6 +305,112 @@ def test_resolver_no_match_returns_unresolved(corpus_session: Session) -> None:
     assert _resolve_reference(corpus_session, "citing", ref) == (None, None, None)
 
 
+def test_resolver_heuristic_matches_despite_diacritics() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            Paper(
+                paper_id="diacritic_target",
+                title="Über die Grundlagen der Quantenmechanik",
+                authors=["Erwin Schrodinger"],
+                year=1926,
+            )
+        )
+        session.commit()
+
+        # The reference's transliterated (accent-stripped) title still
+        # resolves: normalize_title lowercases and strips punctuation but
+        # never folds diacritics, so the match relies on token/ratio overlap
+        # staying above threshold despite the differing bytes.
+        ref = RawReference(
+            raw_text="x",
+            title="Uber die Grundlagen der Quantenmechanik",
+            authors=["Schrodinger, E."],
+            year=1926,
+        )
+        paper_id, _, method = _resolve_reference(session, "citing", ref)
+        assert paper_id == "diacritic_target"
+        assert method == RESOLVER_HEURISTIC
+
+
+def test_resolver_heuristic_matches_with_missing_reference_year() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            Paper(
+                paper_id="no_year_target",
+                title="Attention Is All You Need",
+                authors=["Ashish Vaswani"],
+                year=2017,
+            )
+        )
+        session.commit()
+
+        # No year on the reference: the year-tolerance check is skipped
+        # entirely rather than rejecting the candidate.
+        ref = RawReference(
+            raw_text="x", title="Attention Is All You Need", authors=["Vaswani, A."], year=None
+        )
+        paper_id, _, method = _resolve_reference(session, "citing", ref)
+        assert paper_id == "no_year_target"
+        assert method == RESOLVER_HEURISTIC
+
+
+def test_resolver_near_duplicate_titles_disambiguated_by_score_margin() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add_all(
+            [
+                Paper(
+                    paper_id="v1",
+                    title="Deep Residual Learning for Image Classification",
+                    authors=["Kaiming He"],
+                    year=2015,
+                ),
+                # Similar enough to be a candidate too (title overlap clears
+                # TITLE_MATCH_MIN, year within tolerance), but scores lower on
+                # both title-exactness and year-exactness.
+                Paper(
+                    paper_id="v2",
+                    title="Deep Residual Learning for Image Classification Tasks",
+                    authors=["Kaiming He"],
+                    year=2016,
+                ),
+            ]
+        )
+        session.commit()
+
+        ref = RawReference(
+            raw_text="x",
+            title="Deep Residual Learning for Image Classification",
+            authors=["He, K."],
+            year=2015,
+        )
+        paper_id, _, method = _resolve_reference(session, "citing", ref)
+        assert paper_id == "v1"
+        assert method == RESOLVER_HEURISTIC
+
+
+@pytest.mark.xfail(
+    reason=(
+        "author_overlap/_surnames bug in sciquery.parsing.resolve: _surnames "
+        "strips punctuation from `cleaned` before checking `if ',' in author`, "
+        "so a 'Surname, First' author (the common reference format) never "
+        "actually splits on the now-absent comma and the whole cleaned string "
+        "is treated as one surname token. Overlap silently degenerates to 0.0 "
+        "for the most common reference author format."
+    ),
+    strict=True,
+)
+def test_author_overlap_matches_surname_first_comma_format() -> None:
+    from sciquery.parsing.resolve import author_overlap
+
+    assert author_overlap(["Vaswani, A."], ["Ashish Vaswani"]) == 1.0
+
+
 def test_store_citations_persists_resolution_method(corpus_session: Session) -> None:
     parsed = ParsedPaper(
         references=[
@@ -432,3 +543,207 @@ def test_explore_collect_edges_directionality(graph: NetworkXKnowledgeGraph) -> 
 
     assert len(by_type["semantic"]) == 2
     assert all("direction" not in edge for edge in by_type["semantic"])
+
+
+# ---------------------------------------------------------------------------
+# knowledge_graph.py: unknown nodes, empty inputs, cycles, traversal caps
+# ---------------------------------------------------------------------------
+
+
+def test_lookups_on_unknown_paper_ids_return_empty(graph: NetworkXKnowledgeGraph) -> None:
+    assert graph.cited_by("ghost") == []
+    assert graph.cites("ghost") == []
+    assert graph.neighbors("ghost", depth=2) == []
+    assert graph.neighbors("p1", depth=0) == []
+    assert graph.citation_path("ghost", "p1") == []
+    assert graph.citation_path("p1", "ghost") == []
+
+
+def test_bridge_and_co_citing_reject_degenerate_inputs(graph: NetworkXKnowledgeGraph) -> None:
+    assert graph.bridge_papers([]) == []
+    assert graph.bridge_papers(["p1"]) == []
+    assert graph.co_citing_papers([]) == []
+
+
+def test_self_citation_and_repeated_context_sentences_accumulate() -> None:
+    kg = NetworkXKnowledgeGraph()
+    kg.add_paper_node("s1", title="Self Citer")
+    kg.add_citation_edge("s1", "s1", context_sentence="We extend our own prior result.")
+
+    assert kg.cites("s1") == ["s1"]
+    assert kg.cited_by("s1") == ["s1"]
+
+    kg.add_citation_edge("s1", "s1", context_sentence="Elsewhere, we again build on it.")
+    kg.add_citation_edge("s1", "s1", context_sentence="Elsewhere, we again build on it.")
+
+    contexts = citation_contexts_for(kg, "s1", "s1")
+    assert contexts == [
+        "We extend our own prior result.",
+        "Elsewhere, we again build on it.",
+    ]
+
+    # A later citation event to the same pair with no context sentence of its
+    # own is a no-op merge: the accumulated sentences are left untouched.
+    kg.add_citation_edge("s1", "s1")
+    assert citation_contexts_for(kg, "s1", "s1") == [
+        "We extend our own prior result.",
+        "Elsewhere, we again build on it.",
+    ]
+
+
+def test_neighbors_follows_cycle_without_looping_forever() -> None:
+    kg = NetworkXKnowledgeGraph()
+    for paper_id in ("p1", "p2", "p3", "p4"):
+        kg.add_paper_node(paper_id)
+    kg.add_citation_edge("p1", "p2")
+    kg.add_citation_edge("p2", "p3")
+    kg.add_citation_edge("p3", "p1")
+    kg.add_citation_edge("p3", "p4")
+
+    assert kg.neighbors("p1", depth=5) == ["p2", "p3", "p4"]
+
+
+def test_neighbors_fan_out_and_node_budget_and_min_confidence_caps() -> None:
+    kg = NetworkXKnowledgeGraph()
+    kg.add_paper_node("h")
+    for paper_id, confidence in (("n1", 0.9), ("n2", 0.8), ("n3", 0.7), ("n4", 0.6)):
+        kg.add_paper_node(paper_id)
+        kg.add_citation_edge("h", paper_id, confidence=confidence)
+
+    assert kg.neighbors("h", depth=1, fan_out=2) == ["n1", "n2"]
+    assert kg.neighbors("h", depth=1, min_edge_confidence=0.75) == ["n1", "n2"]
+
+    report: dict[str, bool] = {}
+    capped = kg.neighbors("h", depth=1, node_budget=2, budget_report=report)
+    assert capped == ["n1", "n2"]
+    assert report == {"node_budget_reached": True}
+
+
+def test_neighbors_time_budget_exceeded_marks_report_and_stops(monkeypatch) -> None:
+    kg = NetworkXKnowledgeGraph()
+    kg.add_paper_node("a")
+    kg.add_paper_node("b")
+    kg.add_citation_edge("a", "b")
+
+    clock = iter([0.0, 100.0, 200.0])
+    monkeypatch.setattr(knowledge_graph_module.time, "monotonic", lambda: next(clock))
+
+    report: dict[str, bool] = {}
+    result = kg.neighbors("a", depth=1, time_budget_s=1.0, budget_report=report)
+    assert result == []
+    assert report == {"time_budget_exceeded": True}
+
+
+def test_citation_projection_node_filter_excludes_edges_outside_subset() -> None:
+    kg = NetworkXKnowledgeGraph()
+    for paper_id in ("p1", "p2", "p3"):
+        kg.add_paper_node(paper_id)
+    kg.add_citation_edge("p1", "p2")
+    kg.add_citation_edge("p2", "p3")
+
+    projected = kg.citation_projection({"p1", "p2"})
+    assert sorted(projected.nodes) == ["p1", "p2"]
+    assert list(projected.edges) == [("p1", "p2")]
+
+
+def test_undirected_projection_edge_type_filter() -> None:
+    kg = NetworkXKnowledgeGraph()
+    for paper_id in ("a", "b", "c"):
+        kg.add_paper_node(paper_id)
+    kg.add_citation_edge("a", "b")
+    kg.add_semantic_edge("b", "c", 0.9)
+
+    cites_only = kg.undirected_projection(edge_types=[CITES])
+    assert list(cites_only.edges) == [("a", "b")]
+
+
+def test_edge_confidence_defaults_to_full_when_unset() -> None:
+    # An edge added directly to the underlying graph (bypassing the helper
+    # methods, e.g. a legacy load) carries no confidence/weight/score and
+    # must not be silently treated as untrustworthy.
+    kg = NetworkXKnowledgeGraph()
+    kg.add_paper_node("x")
+    kg.add_paper_node("y")
+    kg.graph.add_edge("x", "y", key=CITES, edge_type=CITES)
+
+    assert kg.neighbors("x", min_edge_confidence=0.99) == ["y"]
+
+
+def test_node_link_edges_kwargs_falls_back_to_legacy_link_param() -> None:
+    def legacy_signature(graph, source=None, target=None, link="links"):
+        return None
+
+    assert _node_link_edges_kwargs(legacy_signature, "links") == {"link": "links"}
+
+
+# ---------------------------------------------------------------------------
+# queries.py: expand helpers, empty/degenerate influential_papers, pagerank
+# fallback, and multi-event context accumulation
+# ---------------------------------------------------------------------------
+
+
+def test_expand_cited_and_expand_citing(graph: NetworkXKnowledgeGraph) -> None:
+    assert expand_cited(graph, ["p1", "p4"]) == ["p2", "p3"]
+    assert expand_citing(graph, ["p2"]) == ["p1", "p4", "p5"]
+    assert expand_cited(graph, ["p7"]) == []
+    assert expand_citing(graph, []) == []
+
+
+def test_influential_papers_empty_candidate_set_returns_empty(
+    graph: NetworkXKnowledgeGraph,
+) -> None:
+    assert influential_papers(graph, []) == []
+
+
+def test_influential_papers_falls_back_to_degree_centrality_on_pagerank_failure(
+    monkeypatch, graph: NetworkXKnowledgeGraph
+) -> None:
+    from sciquery.graph import queries as queries_module
+
+    def failing_pagerank(_citations):
+        raise nx.PowerIterationFailedConvergence("did not converge")
+
+    monkeypatch.setattr(queries_module.nx, "pagerank", failing_pagerank)
+
+    result = influential_papers(graph, ["p1", "p2"], top_n=2)
+    assert set(result) <= {"p1", "p2", "p3", "p4", "p5", "p6"}
+    assert result
+
+
+# ---------------------------------------------------------------------------
+# ranking.py: degenerate graphs (isolated nodes, missing attrs, uniform
+# zero degrees, seeds/candidates absent from the graph)
+# ---------------------------------------------------------------------------
+
+
+def test_ranking_signals_on_degenerate_graph() -> None:
+    kg = NetworkXKnowledgeGraph()
+    kg.add_paper_node("seed", year=2020, citation_count=0)
+    kg.add_paper_node("no_year", citation_count=0)
+    kg.add_paper_node("no_citation_count", year=2020)
+    kg.add_paper_node("isolated", year=2020, citation_count=0)
+    kg.add_citation_edge("seed", "no_year")
+
+    signals = GraphRankingSignals(
+        candidate_paper_ids=["no_year", "no_citation_count", "isolated", "never_added"],
+        seed_paper_ids=["seed", "missing_seed"],
+        graph=kg,
+        semantic_scores={},
+        current_year=2026,
+    )
+
+    # No candidate has a nonzero citation count, so the log-normalized score
+    # is uniformly zero rather than dividing by a zero max.
+    assert all(
+        breakdown["citation_count_score"] == 0.0 for breakdown in signals.breakdown.values()
+    )
+    # Missing year and missing/absent nodes degrade gracefully to zero, not
+    # an exception.
+    assert signals.breakdown["no_year"]["recency_score"] == 0.0
+    assert signals.breakdown["never_added"]["recency_score"] == 0.0
+    assert signals.breakdown["never_added"]["graph_distance_score"] == 0.0
+    # A candidate present but with no path to any (valid) seed also scores
+    # zero graph distance, while an unreachable seed id is simply skipped.
+    assert signals.breakdown["isolated"]["graph_distance_score"] == 0.0
+    # A candidate one hop from the seed scores above zero.
+    assert signals.breakdown["no_year"]["graph_distance_score"] == pytest.approx(0.5)

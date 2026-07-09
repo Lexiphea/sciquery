@@ -268,6 +268,51 @@ def test_bm25_load_falls_back_when_sidecar_count_disagrees_with_matrix(
         Bm25Index().load(save_dir)
 
 
+def test_bm25_build_rejects_mismatched_doc_ids_and_texts() -> None:
+    index = Bm25Index()
+    with pytest.raises(ValueError, match="same length"):
+        index.build(["d1", "d2"], ["only one text"])
+
+
+def test_bm25_search_query_with_no_tokenizable_content_returns_empty() -> None:
+    index = Bm25Index()
+    index.build(["d1"], ["neural retrieval"])
+
+    assert index.search("???", k=5) == []
+    assert index.search("", k=5) == []
+
+
+def test_bm25_load_rejects_malformed_sidecar_shape(tmp_path: Path) -> None:
+    save_dir = tmp_path / "bm25"
+    index = Bm25Index()
+    index.build(["d1"], ["neural retrieval"])
+    index.save(save_dir)
+
+    # Neither a plain list nor the {doc_ids, count} dict shape.
+    (save_dir / "bm25_doc_ids.json").write_text(json.dumps({"unexpected": True}), encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError, match="Malformed"):
+        Bm25Index().load(save_dir)
+
+
+def test_bm25_save_cleans_up_temp_dir_and_reraises_on_failure(tmp_path: Path) -> None:
+    save_dir = tmp_path / "bm25"
+    index = Bm25Index()
+    index.build(["d1"], ["neural retrieval"])
+    index._index.save = _raise_runtime_error  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="boom"):
+        index.save(save_dir)
+
+    leftovers = list(tmp_path.iterdir())
+    assert leftovers == []  # no .tmp-* staging directory left behind
+
+
+def _raise_runtime_error(*_args: object, **_kwargs: object) -> None:
+    msg = "boom"
+    raise RuntimeError(msg)
+
+
 def test_tfidf_ranking_and_persistence(tmp_path: Path) -> None:
     index = TfidfKeywordIndex()
     index.build(
@@ -287,6 +332,44 @@ def test_tfidf_ranking_and_persistence(tmp_path: Path) -> None:
     reloaded.load(tmp_path / "tfidf")
 
     assert reloaded.search("citations", k=1)[0][0] == "d1"
+
+
+def test_tfidf_build_rejects_mismatched_doc_ids_and_texts() -> None:
+    index = TfidfKeywordIndex()
+    with pytest.raises(ValueError, match="same length"):
+        index.build(["d1", "d2"], ["only one text"])
+
+
+def test_tfidf_search_non_positive_k_or_empty_corpus_returns_empty() -> None:
+    index = TfidfKeywordIndex()
+    index.build(["d1"], ["neural retrieval"])
+    assert index.search("neural", k=0) == []
+
+    empty = TfidfKeywordIndex()
+    empty.build([], [])
+    assert empty.search("neural", k=5) == []
+
+
+def test_tfidf_search_skips_zero_norm_documents_and_zero_token_queries() -> None:
+    index = TfidfKeywordIndex()
+    index.build(["d1", "d2"], ["", "neural retrieval graphs"])
+
+    # d1 has no tokens (zero norm) and must be skipped, not crash the scoring loop.
+    assert [doc_id for doc_id, _ in index.search("neural", k=5)] == ["d2"]
+    # A query with no recognizable tokens hits the empty-vector branch.
+    assert index.search("???", k=5) == []
+
+
+def test_tfidf_search_swaps_shorter_vector_when_query_has_more_terms_than_doc() -> None:
+    # "two three four five" must appear somewhere in the corpus so they carry
+    # a nonzero idf; only then does the query vector (5 terms) outgrow the
+    # "short" doc vector (1 term) and exercise the length-based dot-product swap.
+    index = TfidfKeywordIndex()
+    index.build(["short", "other"], ["one", "two three four five"])
+
+    results = index.search("one two three four five", k=2)
+
+    assert {doc_id for doc_id, _ in results} == {"short", "other"}
 
 
 def test_manager_filters_without_metadata_lookup_pass_through() -> None:
@@ -552,6 +635,173 @@ def test_manager_concurrent_adds_keep_id_map_consistent() -> None:
     assert len(state.entity_to_int) == 50
     assert len(state.int_to_entity) == 50
     assert sorted(state.entity_to_int.values()) == list(range(50))
+
+
+def test_hnsw_add_empty_ids_is_noop() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    index.add([], np.empty((0, 2), dtype=np.float32))
+
+    assert index.count == 0
+
+
+def test_hnsw_add_rejects_mismatched_ids_and_vectors() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    with pytest.raises(ValueError, match="same length"):
+        index.add([1, 2], np.zeros((1, 2), dtype=np.float32))
+
+
+def test_hnsw_add_rejects_dimension_mismatch() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    index.add([1], np.asarray([[1.0, 0.0]], dtype=np.float32))
+
+    with pytest.raises(ValueError, match="expected vectors with dim 2"):
+        index.add([2], np.asarray([[1.0, 0.0, 0.0]], dtype=np.float32))
+
+
+def test_hnsw_add_rejects_non_2d_vectors() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    with pytest.raises(ValueError, match="2D array"):
+        index.add([1], np.asarray([1.0, 0.0], dtype=np.float32))
+
+
+def test_hnsw_search_rejects_query_dimension_mismatch() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    index.add([1], np.asarray([[1.0, 0.0]], dtype=np.float32))
+
+    with pytest.raises(ValueError, match="expected query dim 2"):
+        index.search(np.asarray([1.0, 0.0, 0.0], dtype=np.float32), k=1)
+
+
+def test_hnsw_filtered_search_returns_empty_when_nothing_matches() -> None:
+    rng = np.random.default_rng(3)
+    dim = 4
+    vectors = _normalized(rng.standard_normal((20, dim)).astype(np.float32))
+    index = HnswVectorIndex(dim=dim, initial_capacity=8, ef_search=20)
+    index.add(list(range(20)), vectors)
+
+    results = index.search(vectors[0], k=5, allow=lambda _label: False)
+
+    assert results == []
+    # ef_search is restored to its configured value even when the filter
+    # admits nothing, so a later unfiltered query still behaves normally.
+    assert index.search(vectors[0], k=1)[0][0] == 0
+
+
+def test_hnsw_get_vectors_edge_cases() -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    assert index.get_vectors([1, 2]) == {}  # empty index
+
+    index.add([1], np.asarray([[1.0, 0.0]], dtype=np.float32))
+    assert index.get_vectors([]) == {}
+    assert index.get_vectors([99]) == {}  # id not present
+
+
+def test_hnsw_save_load_empty_index_round_trip(tmp_path: Path) -> None:
+    index = HnswVectorIndex(dim=3, initial_capacity=2, ef_search=20)
+    index.save(tmp_path / "empty.bin")
+
+    reloaded = HnswVectorIndex()
+    reloaded.load(tmp_path / "empty.bin")
+
+    assert reloaded.count == 0
+    assert reloaded.dim == 3
+    reloaded.add([1], np.asarray([[1.0, 0.0, 0.0]], dtype=np.float32))
+    assert reloaded.search(np.asarray([1.0, 0.0, 0.0], dtype=np.float32), k=1)[0][0] == 1
+
+
+def test_hnsw_save_load_never_used_index_stays_uninitialized(tmp_path: Path) -> None:
+    # An index constructed with no dim and never added to (e.g. an empty
+    # namespace) persists and reloads as a still-uninitialized index.
+    index = HnswVectorIndex()
+    index.save(tmp_path / "unused.bin")
+
+    reloaded = HnswVectorIndex()
+    reloaded.load(tmp_path / "unused.bin")
+
+    assert reloaded.dim is None
+    assert reloaded.count == 0
+    assert reloaded.search(np.zeros(3, dtype=np.float32), k=1) == []
+
+
+def test_hnsw_load_rejects_corrupt_metadata_missing_dim_with_nonzero_count(
+    tmp_path: Path,
+) -> None:
+    index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
+    index.add([1], np.asarray([[1.0, 0.0]], dtype=np.float32))
+    index.save(tmp_path / "hnsw.bin")
+
+    metadata_path = tmp_path / "hnsw.bin.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["dim"] = None
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="missing vector dimension"):
+        HnswVectorIndex().load(tmp_path / "hnsw.bin")
+
+
+def test_manager_load_all_skips_incomplete_namespace_directory(tmp_path: Path) -> None:
+    # A crash mid-write can leave a namespace directory on disk without its
+    # id_map; load_all must skip it (empty namespace) rather than crash.
+    vectors = _normalized(np.asarray([[1.0, 0.0]], dtype=np.float32))
+    manager = IndexManager(dim=2, initial_capacity=2, ef_search=20)
+    manager.add_papers(["p1"], vectors)
+    manager.save_all(tmp_path / "indexes")
+    (tmp_path / "indexes" / "papers" / "id_map.json").unlink()
+
+    reloaded = IndexManager(dim=2, initial_capacity=2, ef_search=20)
+    reloaded.load_all(tmp_path / "indexes")
+
+    assert reloaded.search_papers(vectors[0], k=1) == []
+
+
+def test_manager_rebuild_requires_ids_and_vectors_together() -> None:
+    manager = IndexManager(dim=2, initial_capacity=1)
+    with pytest.raises(ValueError, match="provided together"):
+        manager.rebuild("papers", ids=["p1"])
+    with pytest.raises(ValueError, match="provided together"):
+        manager.rebuild("papers", vectors=np.zeros((1, 2), dtype=np.float32))
+
+
+def test_manager_add_rejects_non_2d_and_mismatched_vectors() -> None:
+    manager = IndexManager(dim=2, initial_capacity=2)
+    with pytest.raises(ValueError, match="2D array"):
+        manager.add_papers(["p1"], np.asarray([1.0, 0.0], dtype=np.float32))
+    with pytest.raises(ValueError, match="same length"):
+        manager.add_papers(["p1", "p2"], np.zeros((1, 2), dtype=np.float32))
+
+
+def test_manager_search_non_positive_k_returns_empty() -> None:
+    manager = IndexManager(dim=2, initial_capacity=2)
+    manager.add_papers(["p1"], np.asarray([[1.0, 0.0]], dtype=np.float32))
+
+    assert manager.search_papers(np.asarray([1.0, 0.0], dtype=np.float32), k=0) == []
+
+
+def test_manager_filters_reject_on_year_max_venue_and_source() -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.9, 0.1]], dtype=np.float32))
+    metadata = {
+        "p1": {"year": 2024, "venue": "SIGIR", "source": "arxiv"},
+        "p2": {"year": 2024, "venue": "KDD", "source": "crossref"},
+    }
+    manager = IndexManager(
+        dim=2, metadata_lookup=metadata.get, initial_capacity=2, ef_search=20
+    )
+    manager.add_papers(["p1", "p2"], vectors)
+
+    assert manager.search_papers(vectors[0], k=2, filters={"year_max": 2023}) == []
+    assert [
+        pid for pid, _ in manager.search_papers(vectors[0], k=2, filters={"venue": "KDD"})
+    ] == ["p2"]
+    assert [
+        pid
+        for pid, _ in manager.search_papers(vectors[0], k=2, filters={"source": "crossref"})
+    ] == ["p2"]
+
+
+def test_manager_get_vectors_rejects_unknown_namespace() -> None:
+    manager = IndexManager(dim=2, initial_capacity=2)
+    with pytest.raises(ValueError, match="unknown namespace"):
+        manager.get_vectors("not-a-namespace", ["p1"])
 
 
 def _normalized(vectors: np.ndarray) -> np.ndarray:
