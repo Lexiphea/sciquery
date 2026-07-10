@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -91,7 +92,7 @@ def _configure_sqlite_engine(engine: Engine) -> Engine:
                         "sqlite_wal_flip_deferred",
                         extra={"journal_mode": mode, "db": str(engine.url.database)},
                     )
-        except OperationalError as exc:
+        except (OperationalError, sqlite3.OperationalError) as exc:
             _logger.warning(
                 "sqlite_pragma_failed",
                 extra={"error": str(exc), "db": str(engine.url.database)},

@@ -253,17 +253,6 @@ def test_download_dataset_zip_streams_response_to_destination(tmp_path: Path) ->
     assert client.closed is False
 
 
-@pytest.mark.xfail(
-    reason=(
-        "genuine bug: when a dataset zip extracts flat (no nested "
-        "'<name>/' directory), extract_zip returns the shared benchmarks "
-        "root itself as `extracted`. download_beir_dataset then tries "
-        "extracted.rename(directory) where directory is a subdirectory of "
-        "extracted, which raises OSError('Invalid argument') on POSIX "
-        "because you cannot rename a directory into its own descendant."
-    ),
-    strict=True,
-)
 def test_download_beir_dataset_renames_flat_extraction_into_target_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

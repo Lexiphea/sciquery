@@ -394,17 +394,6 @@ def test_resolver_near_duplicate_titles_disambiguated_by_score_margin() -> None:
         assert method == RESOLVER_HEURISTIC
 
 
-@pytest.mark.xfail(
-    reason=(
-        "author_overlap/_surnames bug in sciquery.parsing.resolve: _surnames "
-        "strips punctuation from `cleaned` before checking `if ',' in author`, "
-        "so a 'Surname, First' author (the common reference format) never "
-        "actually splits on the now-absent comma and the whole cleaned string "
-        "is treated as one surname token. Overlap silently degenerates to 0.0 "
-        "for the most common reference author format."
-    ),
-    strict=True,
-)
 def test_author_overlap_matches_surname_first_comma_format() -> None:
     from sciquery.parsing.resolve import author_overlap
 

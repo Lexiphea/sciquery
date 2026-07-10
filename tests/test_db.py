@@ -194,19 +194,6 @@ def test_configure_sqlite_engine_logs_warning_when_wal_flip_reports_other_mode(
     assert any(record.message == "sqlite_wal_flip_deferred" for record in caplog.records)
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: _set_sqlite_pragmas catches `sqlalchemy.exc.OperationalError`, but the "
-        "PRAGMA calls run directly against the raw DBAPI cursor inside the 'connect' "
-        "event, so a locked-database failure raises the *raw* sqlite3.OperationalError "
-        "there -- the except clause never matches it. SQLAlchemy's own connect-time "
-        "exception translation then re-wraps it as sqlalchemy.exc.OperationalError and "
-        "lets it propagate, so the documented 'log and carry on' behavior does not "
-        "actually happen: a busy/locked sqlite file crashes the connection attempt "
-        "instead of deferring the WAL flip."
-    ),
-    strict=True,
-)
 def test_configure_sqlite_engine_survives_locked_database_on_pragma_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
