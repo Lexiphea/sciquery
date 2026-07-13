@@ -279,7 +279,11 @@ def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) ->
         session.commit()
         job_id = job.job_id
 
-    def flaky(meta: PaperMetadata, pdf_path: Path | None) -> None:
+    def flaky(
+        meta: PaperMetadata,
+        pdf_path: Path | None,
+        pdf_hash: str | None,
+    ) -> None:
         pass
 
     # Simulate a crash: run one page then stop by monkeypatching fetch_page to
@@ -323,7 +327,9 @@ def test_crossref_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> Non
 
     adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
     meta = PaperMetadata(
-        title="Crossref Paper", doi="10.2/cross", source="crossref",
+        title="Crossref Paper",
+        doi="10.2/cross",
+        source="crossref",
         pdf_url="https://example.test/cross.pdf",
     )
 
@@ -336,9 +342,9 @@ def test_crossref_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> Non
 def test_crossref_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
-    adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(
-        lambda _: httpx.Response(200, json={})
-    )))
+    adapter = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})))
+    )
     meta = PaperMetadata(title="No PDF", source="crossref")
 
     assert adapter.fetch_pdf(meta, tmp_path) is None
@@ -449,7 +455,9 @@ def test_openalex_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> Non
 
     adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
     meta = PaperMetadata(
-        title="OpenAlex Paper", doi="10.3/open", source="openalex",
+        title="OpenAlex Paper",
+        doi="10.3/open",
+        source="openalex",
         pdf_url="https://example.test/open.pdf",
     )
 
@@ -462,9 +470,11 @@ def test_openalex_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> Non
 def test_openalex_fetch_pdf_falls_back_to_openalex_id_without_doi(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
-    adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(
-        lambda _: httpx.Response(200, content=b"%PDF-1.4")
-    )))
+    adapter = OpenAlexAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"%PDF-1.4"))
+        )
+    )
     meta = PaperMetadata(
         title="No DOI",
         source="openalex",
@@ -480,18 +490,20 @@ def test_openalex_fetch_pdf_falls_back_to_openalex_id_without_doi(tmp_path: Path
 def test_openalex_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
-    adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(
-        lambda _: httpx.Response(200, json={})
-    )))
+    adapter = OpenAlexAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})))
+    )
     meta = PaperMetadata(title="No PDF", source="openalex")
 
     assert adapter.fetch_pdf(meta, tmp_path) is None
 
 
 def test_openalex_search_raises_on_http_error() -> None:
-    adapter = OpenAlexAdapter(client=httpx.Client(
-        transport=httpx.MockTransport(lambda _: httpx.Response(503, text="unavailable"))
-    ))
+    adapter = OpenAlexAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(503, text="unavailable"))
+        )
+    )
 
     with pytest.raises(httpx.HTTPStatusError):
         adapter.search("rag", 1)
@@ -565,11 +577,16 @@ def test_openalex_updated_date_falls_back_to_none_on_bad_value() -> None:
 def test_semantic_scholar_fetch_pdf_writes_bytes_and_names_by_arxiv_id(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
-    adapter = SemanticScholarAdapter(client=httpx.Client(transport=httpx.MockTransport(
-        lambda _: httpx.Response(200, content=b"%PDF-1.4 s2")
-    )))
+    adapter = SemanticScholarAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"%PDF-1.4 s2"))
+        )
+    )
     meta = PaperMetadata(
-        title="S2 Paper", arxiv_id="2301.1", doi="10.1/s2", source="semantic_scholar",
+        title="S2 Paper",
+        arxiv_id="2301.1",
+        doi="10.1/s2",
+        source="semantic_scholar",
         pdf_url="https://example.test/s2.pdf",
     )
 
@@ -582,9 +599,11 @@ def test_semantic_scholar_fetch_pdf_writes_bytes_and_names_by_arxiv_id(tmp_path:
 def test_semantic_scholar_fetch_pdf_falls_back_through_id_chain(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
-    adapter = SemanticScholarAdapter(client=httpx.Client(transport=httpx.MockTransport(
-        lambda _: httpx.Response(200, content=b"%PDF-1.4")
-    )))
+    adapter = SemanticScholarAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"%PDF-1.4"))
+        )
+    )
     meta = PaperMetadata(
         title="No Arxiv No Doi",
         source="semantic_scholar",
@@ -621,9 +640,11 @@ def test_semantic_scholar_uses_settings_api_key_when_none_passed_explicitly() ->
 
 
 def test_semantic_scholar_search_raises_on_http_error() -> None:
-    adapter = SemanticScholarAdapter(client=httpx.Client(
-        transport=httpx.MockTransport(lambda _: httpx.Response(429, text="rate limited"))
-    ))
+    adapter = SemanticScholarAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(429, text="rate limited"))
+        )
+    )
 
     with pytest.raises(httpx.HTTPStatusError):
         adapter.search("rag", 1)
@@ -654,7 +675,9 @@ def test_arxiv_fetch_pdf_uses_explicit_pdf_url_over_derived_one(tmp_path: Path) 
     from sciquery.schemas import PaperMetadata
 
     meta = PaperMetadata(
-        title="Custom URL", arxiv_id="2401.00001", source="arxiv",
+        title="Custom URL",
+        arxiv_id="2401.00001",
+        source="arxiv",
         pdf_url="https://custom.test/paper.pdf",
     )
 
@@ -675,9 +698,11 @@ def test_arxiv_fetch_pdf_rejects_oversized_payload(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
     adapter = ArxivAdapter(
-        client=httpx.Client(transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, content=b"%PDF-1.4" + b"0" * 4096)
-        )),
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, content=b"%PDF-1.4" + b"0" * 4096)
+            )
+        ),
         max_pdf_bytes=64,
     )
     meta = PaperMetadata(title="Too Big", arxiv_id="2401.00002", source="arxiv")
@@ -694,9 +719,11 @@ def test_arxiv_fetch_pdf_rejects_bad_signature(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
     adapter = ArxivAdapter(
-        client=httpx.Client(transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, content=b"<html>not a pdf</html>")
-        )),
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, content=b"<html>not a pdf</html>")
+            )
+        ),
     )
     meta = PaperMetadata(title="Fake", arxiv_id="2401.00003", source="arxiv")
 
@@ -730,9 +757,7 @@ def test_arxiv_search_stops_early_when_a_page_returns_empty() -> None:
             return httpx.Response(200, text=feed(entry(1)))
         return httpx.Response(200, text=feed(""))
 
-    adapter = ArxivAdapter(
-        client=httpx.Client(transport=httpx.MockTransport(handler)), page_size=1
-    )
+    adapter = ArxivAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)), page_size=1)
 
     papers = adapter.search("rag", 5)
 

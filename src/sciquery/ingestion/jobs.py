@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import TypeVar
 
@@ -21,12 +22,13 @@ from sciquery.ingestion.base import (
     validate_pdf_file,
 )
 from sciquery.ingestion.dedup import find_duplicate
-from sciquery.ingestion.store import _sha256, upsert_paper
+from sciquery.ingestion.store import upsert_paper
 from sciquery.models import IngestionJob, Paper
 from sciquery.schemas import PaperMetadata
+from sciquery.storage import BlobStore, LocalBlobStore
 
 T = TypeVar("T")
-PaperProcessor = Callable[[PaperMetadata, Path | None], None]
+PaperProcessor = Callable[[PaperMetadata, Path | None, str | None], None]
 
 # Failure codes (see 05-document-ingestion/FAILURE-TAXONOMY.md).
 FAILURE_RATE_LIMIT = "arxiv_rate_limit_5xx"
@@ -153,7 +155,7 @@ class IngestionJobRunner:
         query: str,
         max_results: int,
         session_factory: Callable[[], Session],
-        pdf_dir: Path | str,
+        data_dir: Path | str,
         process_paper: PaperProcessor | None = None,
     ) -> IngestionJob:
         with session_factory() as session:
@@ -178,7 +180,7 @@ class IngestionJobRunner:
             source_adapter,
             job_id,
             session_factory,
-            Path(pdf_dir),
+            Path(data_dir),
             process_paper=process_paper,
         )
 
@@ -187,14 +189,14 @@ class IngestionJobRunner:
         job_id: str,
         source_adapter: BaseSourceAdapter,
         session_factory: Callable[[], Session],
-        pdf_dir: Path | str,
+        data_dir: Path | str,
         process_paper: PaperProcessor | None = None,
     ) -> IngestionJob:
         return self._run_existing_job(
             source_adapter,
             job_id,
             session_factory,
-            Path(pdf_dir),
+            Path(data_dir),
             process_paper=process_paper,
         )
 
@@ -203,7 +205,7 @@ class IngestionJobRunner:
         source_adapter: BaseSourceAdapter,
         job_id: str,
         session_factory: Callable[[], Session],
-        pdf_dir: Path,
+        data_dir: Path,
         process_paper: PaperProcessor | None = None,
     ) -> IngestionJob:
         paginated = getattr(source_adapter, "supports_pagination", False)
@@ -219,13 +221,18 @@ class IngestionJobRunner:
         try:
             if paginated:
                 self._discover_and_process_pages(
-                    source_adapter, job_id, query, max_results, session_factory,
-                    pdf_dir, process_paper,
+                    source_adapter,
+                    job_id,
+                    query,
+                    max_results,
+                    session_factory,
+                    data_dir,
+                    process_paper,
                 )
             else:
                 papers = self._retry(lambda: source_adapter.search(query, max_results))
                 progress = self._process_papers(
-                    papers, source_adapter, job_id, session_factory, pdf_dir, process_paper
+                    papers, source_adapter, job_id, session_factory, data_dir, process_paper
                 )
                 with session_factory() as session:
                     job = session.get(IngestionJob, job_id)
@@ -246,7 +253,7 @@ class IngestionJobRunner:
         query: str,
         max_results: int,
         session_factory: Callable[[], Session],
-        pdf_dir: Path,
+        data_dir: Path,
         process_paper: PaperProcessor | None,
     ) -> None:
         """Page through a source, advancing the persisted cursor only after each
@@ -270,7 +277,7 @@ class IngestionJobRunner:
             if not page:
                 break
             progress = self._process_papers(
-                page, source_adapter, job_id, session_factory, pdf_dir, process_paper
+                page, source_adapter, job_id, session_factory, data_dir, process_paper
             )
             start += len(page)
             with session_factory() as session:
@@ -289,7 +296,7 @@ class IngestionJobRunner:
         source_adapter: BaseSourceAdapter,
         job_id: str,
         session_factory: Callable[[], Session],
-        pdf_dir: Path,
+        data_dir: Path,
         process_paper: PaperProcessor | None,
     ) -> _PageProgress:
         """Process a batch of papers, accumulating counter/error deltas.
@@ -300,6 +307,7 @@ class IngestionJobRunner:
         page does not double-count.
         """
         progress = _PageProgress()
+        blob_store = LocalBlobStore(data_dir / "blobs")
         for meta in papers:
             try:
                 self._store_metadata(session_factory, meta)
@@ -315,25 +323,33 @@ class IngestionJobRunner:
             # is already stored, so PDF errors are logged but do not count as a
             # paper failure or block metadata-only processing.
             pdf_path: Path | None = None
+            pdf_hash: str | None = None
             try:
-                cached_pdf = self._cached_pdf_path(session_factory, meta)
+                cached_pdf = self._cached_pdf(session_factory, meta, blob_store)
                 if cached_pdf is not None:
-                    pdf_path = cached_pdf
+                    pdf_path, pdf_hash = cached_pdf
                 else:
-                    pdf_path = self._retry(
-                        lambda meta=meta: source_adapter.fetch_pdf(meta, pdf_dir)
-                    )
-                    if pdf_path:
-                        validate_pdf_file(pdf_path, max_bytes=self.max_pdf_bytes)
-                        self._store_pdf(session_factory, meta, pdf_path)
-                        progress.downloaded += 1
+                    with TemporaryDirectory(prefix="sciquery-pdf-") as temporary_dir:
+                        downloaded_path = self._retry(
+                            lambda meta=meta: source_adapter.fetch_pdf(
+                                meta, Path(temporary_dir)
+                            )
+                        )
+                        if downloaded_path:
+                            try:
+                                validate_pdf_file(downloaded_path, max_bytes=self.max_pdf_bytes)
+                                pdf_path, pdf_hash = self._store_pdf(
+                                    session_factory,
+                                    meta,
+                                    downloaded_path,
+                                    blob_store,
+                                )
+                            finally:
+                                downloaded_path.unlink(missing_ok=True)
+                            progress.downloaded += 1
             except SourcePdfError as exc:
-                if pdf_path is not None:
-                    pdf_path.unlink(missing_ok=True)
                 progress.failure_code = exc.failure_code
-                progress.errors.append(
-                    f"{meta.title}: pdf rejected ({exc.failure_code}): {exc}"
-                )
+                progress.errors.append(f"{meta.title}: pdf rejected ({exc.failure_code}): {exc}")
                 pdf_path = None
             except Exception as exc:
                 pdf_path = None
@@ -341,7 +357,7 @@ class IngestionJobRunner:
 
             try:
                 if process_paper is not None:
-                    process_paper(meta, pdf_path)
+                    process_paper(meta, pdf_path, pdf_hash)
                 progress.processed += 1
             except Exception as exc:
                 progress.failed += 1
@@ -373,9 +389,7 @@ class IngestionJobRunner:
             job.cursor = cursor
         job.heartbeat_at = _now()
 
-    def _finalize(
-        self, session_factory: Callable[[], Session], job_id: str
-    ) -> IngestionJob:
+    def _finalize(self, session_factory: Callable[[], Session], job_id: str) -> IngestionJob:
         with session_factory() as session:
             job = session.get(IngestionJob, job_id)
             if job is None:
@@ -435,14 +449,15 @@ class IngestionJobRunner:
         session_factory: Callable[[], Session],
         meta: PaperMetadata,
         pdf_path: Path,
-    ) -> None:
+        blob_store: BlobStore,
+    ) -> tuple[Path, str]:
+        pdf_hash = blob_store.put(pdf_path.read_bytes())
         with session_factory() as session:
-            upsert_paper(session, meta, pdf_path=pdf_path)
+            upsert_paper(session, meta, pdf_hash=pdf_hash)
             session.commit()
+        return blob_store.path_for(pdf_hash), pdf_hash
 
-    def _mark_running(
-        self, session: Session, job: IngestionJob, *, paginated: bool
-    ) -> None:
+    def _mark_running(self, session: Session, job: IngestionJob, *, paginated: bool) -> None:
         """Begin (or resume) a run and advance the attempt/heartbeat.
 
         Semantics per run:
@@ -487,23 +502,25 @@ class IngestionJobRunner:
         raise RuntimeError("retry loop exited unexpectedly")
 
     def _rate_limit(self) -> None:
-        self._rate_limiter.acquire(
-            self.min_request_interval_seconds, self.clock, self.sleep
-        )
+        self._rate_limiter.acquire(self.min_request_interval_seconds, self.clock, self.sleep)
 
     def _append_error(self, job: IngestionJob, message: str) -> None:
         job.error_log = [*(job.error_log or []), message]
 
-    def _cached_pdf_path(
+    def _cached_pdf(
         self,
         session_factory: Callable[[], Session],
         meta: PaperMetadata,
-    ) -> Path | None:
+        blob_store: BlobStore,
+    ) -> tuple[Path, str] | None:
         with session_factory() as session:
             paper = find_duplicate(session, meta)
             if paper is None:
                 return None
-            return _valid_cached_pdf(paper)
+            path = _valid_cached_pdf(paper, blob_store)
+            if path is None or paper.pdf_hash is None:
+                return None
+            return path, paper.pdf_hash
 
     def _alert(self, job: IngestionJob) -> None:
         emit_ingestion_alert(
@@ -533,9 +550,7 @@ def sweep_stale_jobs(
     cutoff = now - timedelta(seconds=stale_after_seconds)
     flipped = 0
     with session_factory() as session:
-        jobs = session.scalars(
-            select(IngestionJob).where(IngestionJob.status == "running")
-        ).all()
+        jobs = session.scalars(select(IngestionJob).where(IngestionJob.status == "running")).all()
         for job in jobs:
             reference = job.heartbeat_at or job.started_at
             if reference is not None and reference.tzinfo is None:
@@ -586,13 +601,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _valid_cached_pdf(paper: Paper) -> Path | None:
-    if not paper.pdf_path:
+def _valid_cached_pdf(paper: Paper, blob_store: BlobStore) -> Path | None:
+    if not paper.pdf_hash or not blob_store.exists(paper.pdf_hash):
         return None
-    path = Path(paper.pdf_path)
-    if not path.exists():
-        return None
-    expected_hash = paper.pdf_hash or paper.content_hash
-    if expected_hash and _sha256(path) != expected_hash:
-        return None
-    return path
+    return blob_store.path_for(paper.pdf_hash)

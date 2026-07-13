@@ -175,7 +175,7 @@ def _lifespan(app_state: AppState):
                 session_factory=app_state.session_factory,
                 job_runner=app_state.job_runner,
                 adapter_resolver=app_state.adapter_for,
-                pdf_dir=Path(app_state.settings.data_dir) / "pdfs",
+                data_dir=Path(app_state.settings.data_dir),
                 interval_seconds=app_state.settings.ingestion_scheduler_interval_seconds,
                 process_paper=process_paper_callback(app_state),
                 after_job=lambda: rebuild_ingestion_indexes(app_state),

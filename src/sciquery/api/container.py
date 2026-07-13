@@ -35,6 +35,7 @@ from sciquery.parsing.resolve import (
     ReferenceResolver,
 )
 from sciquery.retrieval import CrossEncoderReranker, Retriever
+from sciquery.storage import LocalBlobStore
 from sciquery.synthesis import BaseLLMProvider, Synthesizer, get_provider
 from sciquery.synthesis.nli import NliScorer
 
@@ -91,6 +92,7 @@ class AppState:
         self.parser = parser or self._default_parser()
         self._default_parser_instance = self.parser
         self.source_adapters = dict(source_adapters or {})
+        self.blob_store = LocalBlobStore(Path(self.settings.data_dir) / "blobs")
 
     @property
     def engine(self) -> Engine:
@@ -576,9 +578,7 @@ class AppState:
         self.set_graph(graph)
         return graph
 
-    def _add_semantic_edges_for_paper(
-        self, graph: NetworkXKnowledgeGraph, paper_id: str
-    ) -> None:
+    def _add_semantic_edges_for_paper(self, graph: NetworkXKnowledgeGraph, paper_id: str) -> None:
         if self.index_manager.namespaces["papers"].index.count == 0:
             return
         vector = self.index_manager.get_vector("papers", paper_id)
@@ -670,9 +670,7 @@ class AppState:
             "papers",
             [paper.paper_id for paper in papers],
         )
-        missing_papers = [
-            paper for paper in papers if paper.paper_id not in vectors_by_paper_id
-        ]
+        missing_papers = [paper for paper in papers if paper.paper_id not in vectors_by_paper_id]
         if missing_papers:
             chunks = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
             texts = [paper_index_text(paper, chunks) for paper in missing_papers]

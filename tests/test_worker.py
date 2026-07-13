@@ -39,7 +39,9 @@ def test_main_starts_rq_worker_on_the_ingestion_queue_after_migrating(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
-    settings = Settings(db_url="sqlite:///:memory:", llm_provider="mock", redis_url="redis://fake:6379/0")
+    settings = Settings(
+        db_url="sqlite:///:memory:", llm_provider="mock", redis_url="redis://fake:6379/0"
+    )
     fake_state = SimpleNamespace(settings=settings, session_factory=object())
     monkeypatch.setattr(worker, "AppState", lambda: fake_state)
     monkeypatch.setattr(worker, "init_db", lambda s: calls.append(f"init_db:{s.db_url}"))

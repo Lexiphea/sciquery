@@ -13,7 +13,8 @@ data/*.db
 data/*.db-*
 data/index/
 data/*.pdf
-data/pdfs/
+data/blobs/
+data/backups/
 reports/*
 !reports/.gitkeep
 !reports/feature_gap_matrix.csv

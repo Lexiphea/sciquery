@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -53,6 +54,24 @@ def get_paper(paper_id: str, state: StateDep) -> PaperOut:
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
         return _paper_out(paper)
+
+
+@router.get("/{paper_id}/pdf")
+def get_paper_pdf(paper_id: str, state: StateDep) -> FileResponse:
+    with state.session_factory() as session:
+        paper = session.get(Paper, paper_id)
+        pdf_hash = paper.pdf_hash if paper is not None else None
+    try:
+        if pdf_hash is None or not state.blob_store.exists(pdf_hash):
+            raise HTTPException(status_code=404, detail="Paper PDF not found")
+        pdf_path = state.blob_store.path_for(pdf_hash)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Paper PDF not found") from None
+    return FileResponse(
+        pdf_path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "inline"},
+    )
 
 
 @router.get("/{paper_id}/chunks", response_model=list[ChunkOut])

@@ -56,7 +56,7 @@ def test_upsert_sets_initial_version_and_pdf_content_hash(tmp_path: Path) -> Non
         paper = upsert_paper(
             session,
             PaperMetadata(title="Versioned", doi="10.1/versioned", source="test"),
-            pdf_path=pdf,
+            pdf_hash=hashlib.sha256(pdf.read_bytes()).hexdigest(),
         )
         session.commit()
 
@@ -78,7 +78,7 @@ def test_upsert_first_pdf_after_metadata_does_not_increment_version(tmp_path: Pa
         paper = upsert_paper(
             session,
             PaperMetadata(title="Source Paper", doi="10.1/source", source="test"),
-            pdf_path=pdf,
+            pdf_hash=hashlib.sha256(pdf.read_bytes()).hexdigest(),
         )
         session.commit()
         versions = session.scalars(
@@ -104,13 +104,13 @@ def test_upsert_title_change_after_first_pdf_increments_version(tmp_path: Path) 
         paper = upsert_paper(
             session,
             PaperMetadata(title="Original", doi="10.1/source-change", source="test"),
-            pdf_path=pdf,
+            pdf_hash=hashlib.sha256(pdf.read_bytes()).hexdigest(),
         )
         session.commit()
         paper = upsert_paper(
             session,
             PaperMetadata(title="Updated", doi="10.1/source-change", source="test"),
-            pdf_path=pdf,
+            pdf_hash=hashlib.sha256(pdf.read_bytes()).hexdigest(),
         )
         session.commit()
         versions = session.scalars(

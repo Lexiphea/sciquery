@@ -217,6 +217,37 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/missing").status_code == 404
 
 
+def test_paper_pdf_is_served_inline(api_world: ApiWorld) -> None:
+    content = b"%PDF-1.4\ncontract test\n%%EOF"
+    pdf_hash = api_world.state.blob_store.put(content)
+    with api_world.session_factory() as session:
+        session.get(Paper, "p1").pdf_hash = pdf_hash
+        session.commit()
+
+    response = api_world.client.get("/papers/p1/pdf")
+
+    assert response.status_code == 200
+    assert response.content == content
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == "inline"
+
+
+def test_paper_pdf_returns_404_without_hash_or_for_dangling_hash(api_world: ApiWorld) -> None:
+    missing_hash = api_world.client.get("/papers/p2/pdf")
+    with api_world.session_factory() as session:
+        session.get(Paper, "p2").pdf_hash = "0" * 64
+        session.commit()
+    dangling_hash = api_world.client.get("/papers/p2/pdf")
+    with api_world.session_factory() as session:
+        session.get(Paper, "p2").pdf_hash = "../outside"
+        session.commit()
+    invalid_hash = api_world.client.get("/papers/p2/pdf")
+
+    assert missing_hash.status_code == 404
+    assert dangling_hash.status_code == 404
+    assert invalid_hash.status_code == 404
+
+
 def test_citations_endpoint_joins_titles_and_reports_resolution(api_world: ApiWorld) -> None:
     with api_world.session_factory() as session:
         session.add(
@@ -851,12 +882,12 @@ def test_upload_rejects_non_pdf_and_accepts_tiny_pdf(api_world: ApiWorld, tmp_pa
 
     pdf_path = tmp_path / "tiny.pdf"
     _write_pdf(pdf_path)
-    with pdf_path.open("rb") as handle:
-        ok = api_world.client.post(
-            "/ingest/upload",
-            data={"title": "Uploaded PDF", "authors": "Ada Lovelace"},
-            files={"file": ("tiny.pdf", handle.read(), "application/pdf")},
-        )
+    content = pdf_path.read_bytes()
+    ok = api_world.client.post(
+        "/ingest/upload",
+        data={"title": "Uploaded PDF", "authors": "Ada Lovelace"},
+        files={"file": ("tiny.pdf", content, "application/pdf")},
+    )
     payload = ok.json()
     assert ok.status_code == 200
     assert payload["paper_id"]
@@ -865,9 +896,15 @@ def test_upload_rejects_non_pdf_and_accepts_tiny_pdf(api_world: ApiWorld, tmp_pa
     assert api_world.state.tfidf is not None
     assert api_world.state.tfidf.search("uploaded retrieval paper", k=1)
     assert api_world.state.index_manager.namespaces["general_papers"].index.count > 0
-    assert EmbeddingRegistry(api_world.state.settings.index_dir).entries["general_papers"][
-        "count"
-    ] > 0
+    assert (
+        EmbeddingRegistry(api_world.state.settings.index_dir).entries["general_papers"]["count"] > 0
+    )
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, payload["paper_id"])
+        assert paper is not None
+        assert paper.pdf_hash == hashlib.sha256(content).hexdigest()
+        assert api_world.state.blob_store.path_for(paper.pdf_hash).read_bytes() == content
+    assert not (api_world.tmp_path / "uploads").exists()
 
 
 def test_upload_skips_reference_resolution_by_default(

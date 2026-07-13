@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib
 
 import pytest
@@ -11,6 +12,7 @@ import sciquery.db as db_module
 from sciquery.api.app import create_app
 from sciquery.config import Settings, get_settings
 from sciquery.models import Citation, Paper
+from sciquery.storage import LocalBlobStore
 
 EXPECTED_TABLES = {
     "papers",
@@ -47,9 +49,14 @@ def test_init_db_creates_tables(fresh_db: Settings) -> None:
 
 
 def test_init_db_adds_missing_nullable_columns_to_existing_sqlite_db(
-    tmp_path,
+    tmp_path, monkeypatch,
 ) -> None:
     db_path = tmp_path / "old.db"
+    legacy_pdf = tmp_path / "pdfs" / "legacy.pdf"
+    legacy_pdf.parent.mkdir()
+    legacy_content = b"%PDF-1.4\nlegacy\n%%EOF"
+    legacy_pdf.write_bytes(legacy_content)
+    expected_hash = hashlib.sha256(legacy_content).hexdigest()
     old_engine = create_engine(f"sqlite:///{db_path}")
     with old_engine.begin() as conn:
         conn.execute(
@@ -105,23 +112,123 @@ def test_init_db_adds_missing_nullable_columns_to_existing_sqlite_db(
                 """
             )
         )
+        conn.execute(
+            text(
+                """
+                INSERT INTO papers (paper_id, title, pdf_path, pdf_hash)
+                VALUES
+                    ('legacy', 'Legacy PDF', :pdf_path, NULL),
+                    ('missing', 'Missing PDF', :missing_path, 'existing-hash')
+                """
+            ),
+            {
+                "pdf_path": "pdfs/legacy.pdf",
+                "missing_path": str(tmp_path / "pdfs" / "missing.pdf"),
+            },
+        )
 
+    monkeypatch.chdir(tmp_path)
     settings = Settings(db_url=f"sqlite:///{db_path}", data_dir=str(tmp_path))
     engine = db_module.init_db(settings)
 
     with engine.connect() as conn:
-        paper_columns = {
-            row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
-        }
+        paper_columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()}
         citation_columns = {
             row[1] for row in conn.execute(text("PRAGMA table_info(citations)")).all()
         }
     assert "keywords" in paper_columns
+    assert "pdf_path" in paper_columns
     assert "venue" in citation_columns
+    assert legacy_pdf.exists()
+    assert (tmp_path / "blobs" / f"{expected_hash}.pdf").read_bytes() == legacy_content
 
     with Session(engine) as session:
-        assert session.scalars(select(Paper)).all() == []
+        papers = {paper.paper_id: paper for paper in session.scalars(select(Paper)).all()}
+        assert papers["legacy"].pdf_hash == expected_hash
+        assert papers["missing"].pdf_hash == "existing-hash"
         assert session.scalars(select(Citation)).all() == []
+
+    missing_pdf = tmp_path / "pdfs" / "missing.pdf"
+    missing_content = b"%PDF-1.4\nnow available\n%%EOF"
+    missing_pdf.write_bytes(missing_content)
+    missing_hash = hashlib.sha256(missing_content).hexdigest()
+    db_module.init_db(settings)
+
+    with engine.connect() as conn:
+        migrated_columns = {
+            row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
+        }
+        migrated_hashes = dict(
+            conn.execute(text("SELECT paper_id, pdf_hash FROM papers")).tuples().all()
+        )
+    assert "pdf_path" not in migrated_columns
+    assert migrated_hashes == {"legacy": expected_hash, "missing": missing_hash}
+    assert not legacy_pdf.exists()
+    assert not missing_pdf.exists()
+    assert (tmp_path / "blobs" / f"{missing_hash}.pdf").read_bytes() == missing_content
+
+
+def test_pdf_path_migration_resolves_prefixed_and_preexisting_blobs(
+    tmp_path, monkeypatch
+) -> None:
+    data_dir = tmp_path / "runtime" / "data"
+    pdf_dir = data_dir / "pdfs"
+    pdf_dir.mkdir(parents=True)
+    prefixed_source = pdf_dir / "prefixed.pdf"
+    prefixed_content = b"%PDF-1.4\nprefixed\n%%EOF"
+    prefixed_source.write_bytes(prefixed_content)
+    prefixed_hash = hashlib.sha256(prefixed_content).hexdigest()
+    copied_source = pdf_dir / "copied.pdf"
+    copied_content = b"%PDF-1.4\ncopied before crash\n%%EOF"
+    copied_source.write_bytes(copied_content)
+    copied_hash = LocalBlobStore(data_dir / "blobs").put(copied_content)
+
+    db_path = tmp_path / "legacy.db"
+    old_engine = create_engine(f"sqlite:///{db_path}")
+    with old_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE papers (
+                    paper_id VARCHAR PRIMARY KEY,
+                    pdf_path VARCHAR,
+                    pdf_hash VARCHAR,
+                    doi VARCHAR,
+                    arxiv_id VARCHAR,
+                    content_hash VARCHAR
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO papers (paper_id, pdf_path, pdf_hash)
+                VALUES
+                    ('prefixed', 'data/pdfs/prefixed.pdf', NULL),
+                    ('copied', 'data/pdfs/copied.pdf', NULL)
+                """
+            )
+        )
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    settings = Settings(db_url=f"sqlite:///{db_path}", data_dir=str(data_dir))
+    engine = db_module.init_db(settings)
+    db_module.init_db(settings)
+
+    with engine.connect() as conn:
+        columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)"))}
+        hashes = dict(
+            conn.execute(text("SELECT paper_id, pdf_hash FROM papers")).tuples().all()
+        )
+    assert "pdf_path" not in columns
+    assert hashes == {"prefixed": prefixed_hash, "copied": copied_hash}
+    assert not prefixed_source.exists()
+    assert not copied_source.exists()
+    assert (data_dir / "blobs" / f"{prefixed_hash}.pdf").read_bytes() == prefixed_content
+    assert (data_dir / "blobs" / f"{copied_hash}.pdf").read_bytes() == copied_content
 
 
 def test_health_endpoint() -> None:

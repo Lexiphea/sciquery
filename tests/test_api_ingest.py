@@ -287,11 +287,17 @@ def test_run_source_job_marks_failed_when_post_processing_raises(
         session.commit()
         job_id = job.job_id
 
-    class _EmptyAdapter:
+    class _OnePaperAdapter:
         source_name = "arxiv"
 
         def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
-            return []
+            return [
+                PaperMetadata(
+                    title="Post-processing failure fixture",
+                    abstract="Metadata ingestion succeeds before index rebuilding.",
+                    source="arxiv",
+                )
+            ]
 
         def fetch_pdf(self, meta, dest_dir):  # noqa: ANN001
             return None
@@ -301,7 +307,7 @@ def test_run_source_job_marks_failed_when_post_processing_raises(
 
     monkeypatch.setattr(pipeline_module, "rebuild_ingestion_indexes", _boom)
 
-    _run_source_job(api_world.state, _EmptyAdapter(), job_id)
+    _run_source_job(api_world.state, _OnePaperAdapter(), job_id)
 
     with api_world.session_factory() as session:
         job = session.get(IngestionJob, job_id)
