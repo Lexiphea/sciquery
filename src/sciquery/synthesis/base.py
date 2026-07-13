@@ -27,6 +27,7 @@ class SourceRef(BaseModel):
 
 class SynthesisResult(BaseModel):
     answer: str
+    search_run_id: str | None = None
     claims: list[Claim] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
     source_map: dict[str, str] = Field(default_factory=dict)
@@ -53,6 +54,11 @@ class BaseSynthesizer(ABC):
 
     @abstractmethod
     def synthesize(
-        self, query: str, items: list[RetrievedItem], output_format: str
+        self,
+        query: str,
+        items: list[RetrievedItem],
+        output_format: str,
+        *,
+        search_run_id: str | None = None,
     ) -> SynthesisResult:
         """Synthesize an answer to ``query`` grounded in ``items``."""

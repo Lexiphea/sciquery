@@ -256,6 +256,9 @@ class EvidencePackageRecord(Base):
     __tablename__ = "evidence_packages"
 
     evidence_package_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    search_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("search_runs.search_run_id"), index=True
+    )
     schema_version: Mapped[str] = mapped_column(String, default="1.0")
     question: Mapped[str] = mapped_column(Text)
     intent: Mapped[str | None] = mapped_column(String)

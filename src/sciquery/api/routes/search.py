@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
 from sciquery.errors import ComponentUnavailable, SciQueryError
-from sciquery.models import SearchRun, SynthesisJob
+from sciquery.models import EvidencePackageRecord, SearchRun, SynthesisJob
 from sciquery.retrieval.base import (
     OperatingMode,
     RetrievalMode,
@@ -29,6 +29,7 @@ from sciquery.schemas import (
     SynthesizeResponse,
 )
 from sciquery.synthesis.base import SynthesisResult
+from sciquery.synthesis.service import Synthesizer
 
 router = APIRouter(tags=["retrieval"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -190,14 +191,23 @@ def synthesize(
     state: StateDep,
 ) -> SynthesizeResponse:
     retrieval_start = time.perf_counter()
-    items = _retrieve_items(state, request)
+    items, report = _retrieve_items_with_diagnostics(state, request)
     retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
+    search_run_id = _persist_synthesis_search_run(state, request, items, report)
 
     synthesis_start = time.perf_counter()
-    result = state.synthesizer.synthesize(request.query, items, request.output_format)
+    result = _synthesize_with_provenance(state, request, items, search_run_id)
     synthesis_ms = (time.perf_counter() - synthesis_start) * 1000
 
-    payload = _augment_debug(result, items, request, retrieval_ms, synthesis_ms)
+    _link_evidence_to_search_run(state, result.evidence_package_id, search_run_id)
+    payload = _augment_debug(
+        result,
+        items,
+        request,
+        retrieval_ms,
+        synthesis_ms,
+        search_run_id=search_run_id,
+    )
     return SynthesizeResponse(**payload.model_dump())
 
 
@@ -207,6 +217,8 @@ def _augment_debug(
     request: SynthesizeRequest,
     retrieval_ms: float,
     synthesis_ms: float,
+    *,
+    search_run_id: str | None = None,
 ) -> SynthesisResult:
     debug = {
         **result.retrieval_debug,
@@ -215,7 +227,7 @@ def _augment_debug(
         "retrieval_ms": round(retrieval_ms, 3),
         "synthesis_ms": round(synthesis_ms, 3),
     }
-    return result.model_copy(update={"retrieval_debug": debug})
+    return result.model_copy(update={"retrieval_debug": debug, "search_run_id": search_run_id})
 
 
 # ---- Async synthesis job resource (FR-031/FR-040) --------------------------
@@ -313,17 +325,26 @@ def _run_synthesis_job(state: AppState, job_id: str) -> None:
 
     try:
         retrieval_start = time.perf_counter()
-        items = _retrieve_items(state, request)
+        items, report = _retrieve_items_with_diagnostics(state, request)
         retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
+        search_run_id = _persist_synthesis_search_run(state, request, items, report)
 
         if _cancel_requested(state, job_id):
             _mark_cancelled(state, job_id)
             return
 
         synthesis_start = time.perf_counter()
-        result = state.synthesizer.synthesize(request.query, items, request.output_format)
+        result = _synthesize_with_provenance(state, request, items, search_run_id)
         synthesis_ms = (time.perf_counter() - synthesis_start) * 1000
-        payload = _augment_debug(result, items, request, retrieval_ms, synthesis_ms)
+        _link_evidence_to_search_run(state, result.evidence_package_id, search_run_id)
+        payload = _augment_debug(
+            result,
+            items,
+            request,
+            retrieval_ms,
+            synthesis_ms,
+            search_run_id=search_run_id,
+        )
     except Exception as exc:  # noqa: BLE001 - surface as a failed job, not a crash
         _mark_failed(state, job_id, exc)
         return
@@ -425,6 +446,83 @@ def _retrieve_items(
         ),
         max_hops=request.max_hops,
     )
+
+
+def _retrieve_items_with_diagnostics(
+    state: AppState,
+    request: SynthesizeRequest,
+) -> tuple[list[RetrievedItem], RetrievalReport]:
+    retrieve_with_diagnostics = getattr(state.retriever, "retrieve_with_diagnostics", None)
+    if not callable(retrieve_with_diagnostics):
+        return _retrieve_items(state, request), RetrievalReport()
+    return retrieve_with_diagnostics(
+        request.query,
+        mode=_mode(request.retrieval_mode, request.expand_citations),
+        top_k=request.top_k,
+        filters=_filters(
+            None,
+            source=None,
+            year_min=request.year_min,
+            year_max=request.year_max,
+        ),
+        max_hops=request.max_hops,
+    )
+
+
+def _persist_synthesis_search_run(
+    state: AppState,
+    request: SynthesizeRequest,
+    items: list[RetrievedItem],
+    report: RetrievalReport,
+) -> str | None:
+    return _persist_search_run(
+        state,
+        query=request.query,
+        operating_mode=str(OperatingMode.balanced),
+        retrieval_mode=str(_mode(request.retrieval_mode, request.expand_citations)),
+        top_k=request.top_k,
+        report=report,
+        result_count=len(items),
+        revisions=SearchRevisions(
+            embedding_model=getattr(state.embedder, "model_name", None),
+            index_revision=_index_revision(state),
+        ),
+    )
+
+
+def _synthesize_with_provenance(
+    state: AppState,
+    request: SynthesizeRequest,
+    items: list[RetrievedItem],
+    search_run_id: str | None,
+) -> SynthesisResult:
+    synthesizer = state.synthesizer
+    if isinstance(synthesizer, Synthesizer):
+        return synthesizer.synthesize(
+            request.query,
+            items,
+            request.output_format,
+            search_run_id=search_run_id,
+        )
+    return synthesizer.synthesize(request.query, items, request.output_format)
+
+
+def _link_evidence_to_search_run(
+    state: AppState,
+    evidence_package_id: str | None,
+    search_run_id: str | None,
+) -> None:
+    if evidence_package_id is None or search_run_id is None:
+        return
+    try:
+        with state.session_factory() as session:
+            record = session.get(EvidencePackageRecord, evidence_package_id)
+            if record is None:
+                return
+            record.search_run_id = search_run_id
+            session.commit()
+    except Exception:  # noqa: BLE001 - never fail synthesis on provenance linkage
+        return
 
 
 def _mode(mode: RetrievalMode, expand_citations: bool) -> RetrievalMode:

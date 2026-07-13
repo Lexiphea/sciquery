@@ -46,6 +46,7 @@ _SQLITE_ADDITIVE_COLUMNS = (
     ("ingestion_jobs", "cursor", "INTEGER"),
     # Evidence package (FR-032): additive so pre-existing DBs gain the columns
     # without a destructive migration. New DBs get the full table via create_all.
+    ("evidence_packages", "search_run_id", "VARCHAR"),
     ("evidence_packages", "intent", "VARCHAR"),
     ("evidence_packages", "sources", "JSON"),
     ("evidence_packages", "budget", "JSON"),
