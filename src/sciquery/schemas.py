@@ -14,6 +14,7 @@ class SearchFilters(BaseModel):
     (sparse/graph). ``categories`` matches persisted ``field_of_study``/
     ``keywords`` (Paper has no dedicated categories column)."""
 
+    paper_id: str | None = None
     year_min: int | None = None
     year_max: int | None = None
     venue: str | None = None
@@ -23,6 +24,8 @@ class SearchFilters(BaseModel):
     def to_filter_dict(self) -> dict[str, Any]:
         """Compact dict (only set fields) consumed by the retrieval service."""
         data: dict[str, Any] = {}
+        if self.paper_id is not None:
+            data["paper_id"] = self.paper_id
         if self.year_min is not None:
             data["year_min"] = self.year_min
         if self.year_max is not None:

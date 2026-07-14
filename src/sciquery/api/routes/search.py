@@ -49,6 +49,7 @@ class SearchApiRequest(SearchRequest):
     mode: OperatingMode = OperatingMode.balanced
     top_k: int | None = Field(default=None, ge=1, le=100)
     filters: SearchFilters | None = None
+    paper_id: str | None = None
     expand_citations: bool = True
     year_min: int | None = None
     year_max: int | None = None
@@ -94,6 +95,7 @@ def search(
         top_k=top_k,
         filters=_filters(
             request.filters,
+            paper_id=request.paper_id,
             source=request.source,
             year_min=request.year_min,
             year_max=request.year_max,
@@ -537,6 +539,7 @@ def _filters(
     source: str | None,
     year_min: int | None,
     year_max: int | None,
+    paper_id: str | None = None,
     venue: str | None = None,
     categories: list[str] | None = None,
 ) -> dict[str, Any] | None:
@@ -545,6 +548,8 @@ def _filters(
     else:
         compact = dict(filters or {})
     # Top-level request fields override/augment the structured filter block.
+    if paper_id is not None:
+        compact["paper_id"] = paper_id
     if source is not None:
         compact["source"] = source
     if year_min is not None:
