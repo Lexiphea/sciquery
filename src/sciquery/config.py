@@ -30,6 +30,19 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_timeout_seconds: float = 60.0
 
+    # Direct `pi` CLI synthesis adapter (llm_provider="pi"). Uses the local
+    # ChatGPT/Codex-authenticated pi install; no API key lives in SciQuery.
+    pi_path: str = "pi"
+    pi_provider: str = "openai-codex"
+    pi_model: str = "gpt-5.6-sol"
+    pi_timeout_seconds: float = 120.0
+
+    # Synthesis evidence budget (SYNTHESIS-ARCHITECTURE.md defaults).
+    synthesis_max_sources: int = 10
+    synthesis_max_spans_per_source: int = 3
+    synthesis_max_evidence_tokens: int = 12000
+    synthesis_output_tokens: int = 1500
+
     semantic_scholar_api_key: str | None = None
 
     hnsw_m: int = 16

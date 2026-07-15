@@ -238,6 +238,28 @@ class CorpusSnapshot(Base):
         self.sealed_at = _now()
 
 
+class EvidencePackageRecord(Base):
+    """Immutable evidence package frozen before a synthesis provider call.
+
+    Persisting the frozen source/span set with content hashes and a manifest
+    hash (FR-032) makes each synthesis attempt reproducible and auditable, and
+    lets retries reuse the exact same evidence.
+    """
+
+    __tablename__ = "evidence_packages"
+
+    evidence_package_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    schema_version: Mapped[str] = mapped_column(String, default="1.0")
+    question: Mapped[str] = mapped_column(Text)
+    intent: Mapped[str | None] = mapped_column(String)
+    sources: Mapped[list | None] = mapped_column(JSON)
+    budget: Mapped[dict | None] = mapped_column(JSON)
+    retrieval_configuration_hash: Mapped[str | None] = mapped_column(String)
+    manifest_sha256: Mapped[str | None] = mapped_column(String, index=True)
+    source_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
 class SearchRun(Base):
     """Provenance for a single /search request.
 

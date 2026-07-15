@@ -12,7 +12,7 @@ from sciquery.retrieval.base import RetrievedItem
 class Claim(BaseModel):
     claim: str
     source_ids: list[str] = Field(default_factory=list)
-    support_status: str  # e.g. "supported" | "unsupported" | "partial"
+    support_status: str  # "direct" | "cited_unverified" | "unsupported"
 
 
 class SourceRef(BaseModel):
@@ -33,6 +33,11 @@ class SynthesisResult(BaseModel):
     retrieval_debug: dict = Field(default_factory=dict)
     hallucination_rate: float | None = None
     unverified_rate: float | None = None
+    # FR-032/033/036 additive fields (default None keeps legacy consumers stable):
+    evidence_package_id: str | None = None
+    verification_status: str | None = None  # "verified" | "partial" | "failed"
+    schema_version: str | None = None
+    document: dict | None = None
 
 
 class BaseLLMProvider(ABC):

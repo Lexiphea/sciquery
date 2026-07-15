@@ -26,7 +26,7 @@ from sciquery.ingestion import (
 )
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.pipeline import paper_index_text
-from sciquery.models import Chunk, Citation, Paper
+from sciquery.models import Chunk, Citation, EvidencePackageRecord, Paper
 from sciquery.parsing import parse_and_extract
 from sciquery.parsing.base import ParsedPaper
 from sciquery.parsing.resolve import ReferenceResolver
@@ -253,8 +253,34 @@ class AppState:
     @property
     def synthesizer(self) -> Any:
         if self._synthesizer is _UNSET:
-            self._synthesizer = Synthesizer(self.llm_provider, self.metadata_lookup)
+            self._synthesizer = Synthesizer(
+                self.llm_provider,
+                self.metadata_lookup,
+                evidence_sink=self._persist_evidence_package,
+                max_sources=self.settings.synthesis_max_sources,
+                max_spans_per_source=self.settings.synthesis_max_spans_per_source,
+                max_evidence_tokens=self.settings.synthesis_max_evidence_tokens,
+                output_tokens=self.settings.synthesis_output_tokens,
+            )
         return self._synthesizer
+
+    def _persist_evidence_package(self, package: Any) -> None:
+        """Persist the frozen evidence package before the provider call (FR-032)."""
+
+        record = EvidencePackageRecord(
+            evidence_package_id=package.evidence_package_id,
+            schema_version=package.schema_version,
+            question=package.question,
+            intent=package.intent,
+            sources=[source.model_dump(mode="json") for source in package.sources],
+            budget=package.budget,
+            retrieval_configuration_hash=package.retrieval_configuration_hash,
+            manifest_sha256=package.manifest_sha256,
+            source_count=len(package.sources),
+        )
+        with self.session_factory() as session:
+            session.add(record)
+            session.commit()
 
     @property
     def job_runner(self) -> IngestionJobRunner:
