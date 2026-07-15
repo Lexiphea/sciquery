@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SciQuery reference UI</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <h1>SciQuery</h1>
+    <p>Academic semantic search and cited synthesis — reference scaffold</p>
+  </header>
+  <main>
+    <section aria-labelledby="search-heading">
+      <h2 id="search-heading">Search</h2>
+      <form id="search-form">
+        <label for="query">Research question</label>
+        <textarea id="query" name="query" rows="3" minlength="3" maxlength="2000" required>retrieval augmented generation for scientific literature</textarea>
+        <div class="row">
+          <label for="mode">Mode</label>
+          <select id="mode" name="mode">
+            <option value="fast">Fast</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="deep">Deep</option>
+          </select>
+          <button type="submit">Search</button>
+        </div>
+      </form>
+      <p id="search-status" role="status" aria-live="polite"></p>
+      <div id="results"></div>
+    </section>
+
+    <section aria-labelledby="synthesis-heading">
+      <h2 id="synthesis-heading">Cited synthesis</h2>
+      <p>Uses the most recent search run. In the scaffold, synthesis is deterministic and does not call an LLM.</p>
+      <button id="synthesize" type="button" disabled>Generate synthesis</button>
+      <p id="synthesis-status" role="status" aria-live="polite"></p>
+      <article id="synthesis-result"></article>
+    </section>
+
+    <section aria-labelledby="ops-heading">
+      <h2 id="ops-heading">Operations</h2>
+      <div class="cards">
+        <article><h3>Ingestion</h3><p>Use the API contract to create a throttled arXiv job. The reference skeleton does not call arXiv.</p></article>
+        <article><h3>Evaluation</h3><p>The full implementation records immutable dataset, corpus, configuration, model, hardware, and code manifests.</p></article>
+      </div>
+    </section>
+  </main>
+  <footer><p>Source papers open on arXiv; SciQuery does not re-host PDFs.</p></footer>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

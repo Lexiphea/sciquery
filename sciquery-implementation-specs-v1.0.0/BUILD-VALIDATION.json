@@ -1,0 +1,102 @@
+{
+  "specification_version": "1.0.0",
+  "build_date": "2026-07-14",
+  "source_pdf_sha256": "c471acb4307e6d670a6af7443b183563b0432a42ebb639876f8d51ccb5e2366c",
+  "checks": [
+    {
+      "name": "graphviz-render",
+      "status": "PASS",
+      "detail": "rendered 6 SVG diagrams"
+    },
+    {
+      "name": "python-compileall",
+      "status": "PASS",
+      "detail": "all Python sources compiled"
+    },
+    {
+      "name": "json-parse",
+      "status": "PASS",
+      "detail": "all JSON artifacts parse"
+    },
+    {
+      "name": "yaml-parse",
+      "status": "PASS",
+      "detail": "all YAML artifacts parse"
+    },
+    {
+      "name": "csv-shape",
+      "status": "PASS",
+      "detail": "all CSV artifacts have consistent rows"
+    },
+    {
+      "name": "required-artifacts",
+      "status": "PASS",
+      "detail": "all required artifacts present"
+    },
+    {
+      "name": "python-fresh-editable-install",
+      "status": "PASS",
+      "detail": "fresh virtual environment; pip install -e .[dev]"
+    },
+    {
+      "name": "python-reference-tests",
+      "status": "PASS",
+      "detail": "7 tests passed"
+    },
+    {
+      "name": "arxiv-throttle-contract",
+      "status": "PASS",
+      "detail": "minimum 3.0 seconds and one source connection enforced"
+    },
+    {
+      "name": "agent-gateway-typecheck",
+      "status": "PASS",
+      "detail": "Node 22 / strict TypeScript type check passed"
+    },
+    {
+      "name": "agent-gateway-tests",
+      "status": "PASS",
+      "detail": "5 tests passed"
+    },
+    {
+      "name": "agent-gateway-build",
+      "status": "PASS",
+      "detail": "TypeScript production build passed"
+    },
+    {
+      "name": "agent-gateway-fake-http-smoke",
+      "status": "PASS",
+      "detail": "loopback ready endpoint and authenticated fake generation passed"
+    },
+    {
+      "name": "openapi-validation",
+      "status": "PASS",
+      "detail": "OpenAPI 3.1 document validated; 18 paths"
+    },
+    {
+      "name": "json-schema-validation",
+      "status": "PASS",
+      "detail": "2 Draft 2020-12 schemas passed meta-validation"
+    },
+    {
+      "name": "compose-semantic-validation",
+      "status": "SKIP",
+      "detail": "Docker executable unavailable; YAML parsing passed"
+    },
+    {
+      "name": "live-pi-acp-call",
+      "status": "SKIP",
+      "detail": "requires user interactive authentication and deployment-specific compatibility pinning"
+    }
+  ],
+  "limitations": [
+    "No external services, model weights, or corpus PDFs were downloaded during archive generation.",
+    "The live Pi/ACP path requires version pinning and a smoke test on the user's trusted machine.",
+    "Reference implementation tests validate the in-memory scaffold, not completion of the full backlog."
+  ],
+  "test_environment": {
+    "python": "3.13.5",
+    "node": "22.16.0",
+    "npm": "10.9.2"
+  }
+}

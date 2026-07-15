@@ -1,0 +1,92 @@
+requirement_id,status,area,requirement,design_location,test_evidence,implementation_status
+BR-001,Required,Product,"SciQuery must test whether domain-aware semantic retrieval, citation-aware graph expansion, and attributed synthesis improve scholarly discovery over defined baselines.",01-product; MASTER-SPEC.md,EV-RET-001; EV-GRAPH-001; EV-SYN-001,Planned
+BR-002,Required,Product,The system must preserve source provenance so an evaluator can reconstruct every result from an immutable paper version and corpus snapshot.,01-product; MASTER-SPEC.md,AT-DATA-004; EV-REP-001,Planned
+BR-003,Required,Product,"Research targets must be reported as measured outcomes with uncertainty, not represented as guaranteed product claims.",01-product; MASTER-SPEC.md,EV-REP-002,Planned
+FR-001,Required,Search,"Accept a UTF-8 natural-language query of 3–2,000 characters and return ranked paper-level results.",06-semantic-retrieval; 09-api-and-contracts,AT-API-SEARCH-001,Planned
+FR-002,Required,Search,"Support `fast`, `balanced`, and `deep` retrieval modes with declared stage behavior.",06-semantic-retrieval; 09-api-and-contracts,AT-SEARCH-MODE-001,Planned
+FR-003,Required,Search,Retrieve dense and sparse candidates concurrently when both are enabled.,06-semantic-retrieval; 09-api-and-contracts,AT-SEARCH-PIPE-001,Planned
+FR-004,Required,Search,Fuse independent rankings without assuming score calibration; RRF is the default fusion method.,06-semantic-retrieval; 09-api-and-contracts,AT-SEARCH-FUSION-001,Planned
+FR-005,Required,Search,Apply a local cross-encoder to a bounded candidate set in balanced/deep modes.,06-semantic-retrieval; 09-api-and-contracts,AT-SEARCH-RERANK-001,Planned
+FR-006,Required,Search,Deduplicate results by canonical paper while retaining the matched version and passages.,06-semantic-retrieval; 09-api-and-contracts,AT-SEARCH-DEDUP-001,Planned
+FR-007,Required,Search,"Return score components, matched evidence snippets, model/index revisions, and degradation diagnostics.",06-semantic-retrieval; 09-api-and-contracts,AT-API-SEARCH-002,Planned
+FR-008,Required,Search,"Apply filters for arXiv category, submitted/update year, processing readiness, and full-text availability.",06-semantic-retrieval; 09-api-and-contracts,AT-SEARCH-FILTER-001,Planned
+FR-009,Required,Search,Permit graph expansion to be disabled per query for ablation and user inspection.,06-semantic-retrieval; 09-api-and-contracts,AT-GRAPH-TOGGLE-001,Planned
+FR-010,Required,Search,"Bound graph traversal by depth, fan-out, node budget, time budget, and edge confidence.",06-semantic-retrieval; 09-api-and-contracts,AT-GRAPH-BOUND-001,Planned
+FR-011,Required,Ingestion,Create an ingestion job from arXiv categories/date/query/max-count selection.,05-document-ingestion; 04-data-and-storage,AT-API-INGEST-001,Planned
+FR-012,Required,Ingestion,"Harvest arXiv metadata with checkpointed pagination and a global single-connection, one-request-per-three-seconds limiter.",05-document-ingestion; 04-data-and-storage,AT-ARXIV-RATE-001,Planned
+FR-013,Required,Ingestion,Use base arXiv ID as paper identity and versioned arXiv ID as immutable source-version identity.,05-document-ingestion; 04-data-and-storage,AT-IDENTITY-001,Planned
+FR-014,Required,Ingestion,Persist raw source responses and normalized metadata with source timestamps and adapter revision.,05-document-ingestion; 04-data-and-storage,AT-DATA-PROV-001,Planned
+FR-015,Required,Ingestion,Acquire PDFs only into private processing storage and record source license metadata where available.,05-document-ingestion; 04-data-and-storage,AT-LICENSE-001,Planned
+FR-016,Required,Ingestion,"Process each version through an idempotent, resumable state machine.",05-document-ingestion; 04-data-and-storage,AT-JOB-IDEMP-001,Planned
+FR-017,Required,Ingestion,Parse PDF to TEI through GROBID and validate/fallback with PyMuPDF.,05-document-ingestion; 04-data-and-storage,AT-PARSE-001,Planned
+FR-018,Required,Ingestion,"Store parser revision, input hash, output hash, warnings, duration, and quality flags.",05-document-ingestion; 04-data-and-storage,AT-PARSE-PROV-001,Planned
+FR-019,Required,Ingestion,"Extract title, abstract, sections, paragraphs, bibliography, in-text markers, and page/offset provenance when available.",05-document-ingestion; 04-data-and-storage,AT-PARSE-CONTENT-001,Planned
+FR-020,Required,Ingestion,"Chunk text without crossing paper versions and retain section, page, character, and token offsets.",05-document-ingestion; 04-data-and-storage,AT-CHUNK-001,Planned
+FR-021,Required,Ingestion,"Generate embeddings in deterministic batches and bind every vector to model ID, revision, preprocessing hash, and dimension.",05-document-ingestion; 04-data-and-storage,AT-EMBED-001,Planned
+FR-022,Required,Ingestion,Synchronize derived search/graph projections through outbox events and make projection retries safe.,05-document-ingestion; 04-data-and-storage,AT-OUTBOX-001,Planned
+FR-023,Required,Ingestion,"Expose job, stage, attempt, failure code, retry eligibility, and quarantine status.",05-document-ingestion; 04-data-and-storage,AT-API-JOBS-001,Planned
+FR-024,Required,Citation,Preserve every parsed bibliography entry even when unresolved.,07-citation-knowledge-graph; 04-data-and-storage,AT-REF-001,Planned
+FR-025,Required,Citation,Resolve arXiv identifiers exactly before applying normalized-title/author heuristics.,07-citation-knowledge-graph; 04-data-and-storage,AT-REF-RESOLVE-001,Planned
+FR-026,Required,Citation,"Represent edge confidence, resolver method, source marker, context, and parser revision.",07-citation-knowledge-graph; 04-data-and-storage,AT-CITE-EDGE-001,Planned
+FR-027,Required,Citation,Prevent low-confidence or ambiguous matches from becoming high-confidence graph edges.,07-citation-knowledge-graph; 04-data-and-storage,AT-CITE-CONF-001,Planned
+FR-028,Required,Citation,Extract sentence and paragraph citation contexts and link them to bibliography entries.,07-citation-knowledge-graph; 04-data-and-storage,AT-CITE-CTX-001,Planned
+FR-029,Required,Citation,Create semantic edges only for a named snapshot/model/threshold and make them rebuildable.,07-citation-knowledge-graph; 04-data-and-storage,AT-SEM-EDGE-001,Planned
+FR-030,Conditional,Citation,Project canonical paper and edge data to Neo4j when the graph profile is enabled.,07-citation-knowledge-graph; 04-data-and-storage,AT-NEO4J-PROJ-001,Planned
+FR-031,Required,Synthesis,Create synthesis as a separate asynchronous resource from search.,08-rag-and-synthesis; 09-api-and-contracts,AT-API-SYN-001,Planned
+FR-032,Required,Synthesis,Freeze an evidence package before invoking any LLM provider.,08-rag-and-synthesis; 09-api-and-contracts,AT-EVIDENCE-FREEZE-001,Planned
+FR-033,Required,Synthesis,"Constrain provider output to a versioned structured schema containing answer, claims, citations, caveats, and coverage.",08-rag-and-synthesis; 09-api-and-contracts,AT-SYN-SCHEMA-001,Planned
+FR-034,Required,Synthesis,Reject citations to source IDs or span IDs absent from the evidence package.,08-rag-and-synthesis; 09-api-and-contracts,AT-SYN-CITE-001,Planned
+FR-035,Required,Synthesis,Verify each material claim against at least one cited evidence span before publishing as verified.,08-rag-and-synthesis; 09-api-and-contracts,AT-SYN-VERIFY-001,Planned
+FR-036,Required,Synthesis,Return partial or failed status when verification cannot satisfy policy; do not silently fabricate support.,08-rag-and-synthesis; 09-api-and-contracts,AT-SYN-FAILCLOSED-001,Planned
+FR-037,Required,Synthesis,Implement the LLM behind a provider-neutral interface with local Pi/ACP and deterministic fake adapters.,08-rag-and-synthesis; 09-api-and-contracts,AT-SYN-PORT-001,Planned
+FR-038,Required,Synthesis,Keep Pi/ACP disabled unless explicitly configured and healthy.,08-rag-and-synthesis; 09-api-and-contracts,AT-AGENT-FLAG-001,Planned
+FR-039,Required,Synthesis,Deny or avoid agent terminal/filesystem tool execution for synthesis requests.,08-rag-and-synthesis; 09-api-and-contracts,AT-AGENT-PERM-001,Planned
+FR-040,Required,Synthesis,Stream provider progress internally while exposing stable job events/status to the UI.,08-rag-and-synthesis; 09-api-and-contracts,AT-SYN-EVENT-001,Planned
+FR-041,Required,API,Expose versioned REST endpoints and machine-readable OpenAPI.,09-api-and-contracts,AT-OPENAPI-001,Planned
+FR-042,Required,API,"Use stable error codes, correlation IDs, validation details, and retry guidance.",09-api-and-contracts,AT-API-ERROR-001,Planned
+FR-043,Required,API,Use idempotency keys for ingestion and synthesis creation.,09-api-and-contracts,AT-IDEMP-API-001,Planned
+FR-044,Required,API,Support cursor pagination for mutable/large collections and bounded offset pagination only for small reports.,09-api-and-contracts,AT-PAGE-001,Planned
+FR-045,Required,UI,"Provide minimal search, result inspection, synthesis status, ingestion status, and evaluation report views.",01-product; 09-api-and-contracts; 17-reference-implementation,AT-UI-SMOKE-001,Planned
+FR-046,Required,UI,Link to arXiv abstract/PDF pages instead of serving source PDFs.,01-product; 09-api-and-contracts; 17-reference-implementation,AT-UI-LICENSE-001,Planned
+FR-047,Required,Evaluation,"Create immutable evaluation runs with dataset, snapshot, configuration, code, hardware, and seed provenance.",12-testing-and-evaluation,AT-EVAL-PROV-001,Planned
+FR-048,Required,Evaluation,"Run TF-IDF, BM25, generic dense, scientific dense, hybrid, reranked, and graph-enabled variants where dependencies are available.",12-testing-and-evaluation,EV-RET-MATRIX-001,Planned
+FR-049,Required,Evaluation,"Calculate P@K, Recall@K, nDCG@10, MRR, MAP, latency, throughput, and resource metrics.",12-testing-and-evaluation,AT-METRIC-001,Planned
+FR-050,Required,Evaluation,"Support per-query paired analysis, bootstrap confidence intervals, and a nonparametric/randomization significance method.",12-testing-and-evaluation,AT-STATS-001,Planned
+FR-051,Required,Evaluation,"Evaluate citation parsing, field extraction, identifier resolution, context linkage, and final edge correctness separately.",12-testing-and-evaluation,EV-CITE-001,Planned
+FR-052,Required,Evaluation,"Evaluate synthesis claim support, citation validity, source coverage, abstention, and unsupported-claim rate.",12-testing-and-evaluation,EV-SYN-001,Planned
+FR-053,Required,Evaluation,Export machine-readable JSON/CSV and human-readable Markdown/HTML reports.,12-testing-and-evaluation,AT-EVAL-EXPORT-001,Planned
+FR-054,Required,Operations,Provide liveness/readiness endpoints and component health details without secrets.,11-observability-and-operations,AT-HEALTH-001,Planned
+FR-055,Required,Operations,"Emit structured logs, metrics, and trace correlation across API, workers, stores, and agent gateway.",11-observability-and-operations,AT-OBS-001,Planned
+FR-056,Required,Operations,"Support retry, backoff, dead-letter/quarantine, replay, and reconciliation workflows.",11-observability-and-operations,OE-QUEUE-001,Planned
+FR-057,Required,Operations,Back up canonical PostgreSQL and object manifests; derived indexes must be rebuildable.,11-observability-and-operations,OE-RESTORE-001,Planned
+NFR-001,Target,Performance,"Warm `fast` search p95 must be below 1,000 ms on the declared capstone hardware and G2-or-smaller snapshot.",06-semantic-retrieval; 12-testing-and-evaluation,EV-LAT-001,Planned
+NFR-002,Target,Performance,Warm vector retrieval alone should have p95 below 150 ms for the declared snapshot.,06-semantic-retrieval; 12-testing-and-evaluation,EV-LAT-002,Planned
+NFR-003,Target,Performance,"Balanced search should have p95 below 1,500 ms; deep mode may exceed this but must obey a server timeout.",06-semantic-retrieval; 12-testing-and-evaluation,EV-LAT-003,Planned
+NFR-004,Target,Performance,"Synthesis should emit first visible progress within 3 seconds when provider capacity is available; full completion target is 20 seconds, not a hard search SLO.",06-semantic-retrieval; 12-testing-and-evaluation,EV-SYN-LAT-001,Planned
+NFR-005,Required,Reliability,No acknowledged job may be lost after process restart; effects must be idempotent under at-least-once delivery.,03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-RESTART-001,Planned
+NFR-006,Required,Reliability,A failed optional projection must not mark canonical paper processing failed when canonical data is intact.,03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-DEGRADE-001,Planned
+NFR-007,Required,Reproducibility,All model and parser artifacts must be identified by immutable revision or content hash.,03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-REVISION-001,Planned
+NFR-008,Required,Maintainability,"Domain and application modules must not import concrete database, queue, LLM, or source clients.",03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-ARCH-IMPORT-001,Planned
+NFR-009,Required,Portability,The core profile must run on Linux with Docker Compose and also support native Python development.,03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-COMPOSE-001,Planned
+NFR-010,Required,Accessibility,"The minimal UI must support keyboard navigation, labels, focus visibility, and non-color status indicators.",03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-A11Y-001,Planned
+NFR-011,Required,Resource control,"Every batch, graph traversal, provider call, and user request must have explicit time, size, and concurrency limits.",03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-LIMITS-001,Planned
+NFR-012,Required,Data quality,"Ready-paper counts and evaluation denominators must exclude or separately report quarantined, unresolved, and partially processed items.",03-architecture; 11-observability-and-operations; 13-infrastructure-and-devops,AT-DQ-DENOM-001,Planned
+SEC-001,Required,Security,"Personal ChatGPT/Pi credentials must remain outside the repository, application database, logs, API responses, and browser storage.",10-security-privacy-and-licensing,AT-SECRET-001,Planned
+SEC-002,Required,Security,"The Pi/ACP gateway must bind to loopback/private interfaces, require a service token, and never be directly internet-exposed.",10-security-privacy-and-licensing,AT-AGENT-NET-001,Planned
+SEC-003,Required,Security,Synthesis prompts must treat paper text as untrusted data and must not grant tool authority based on document instructions.,10-security-privacy-and-licensing,AT-PROMPT-INJECT-001,Planned
+SEC-004,Required,Security,"Uploaded/source PDFs must be size-limited, type-validated, malware-scanned where available, and processed with CPU/memory/time limits.",10-security-privacy-and-licensing,AT-PDF-SAFE-001,Planned
+SEC-005,Required,Licensing,SciQuery must not serve stored arXiv PDFs unless the specific license and deployment policy permit redistribution.,10-security-privacy-and-licensing,AT-LICENSE-SERVE-001,Planned
+SEC-006,Required,Licensing,The UI and API must preserve arXiv attribution and provide source links.,10-security-privacy-and-licensing,AT-ATTRIB-001,Planned
+SEC-007,Required,Privacy,Search and synthesis logs must be redacted by default; full query text retention requires explicit local opt-in.,10-security-privacy-and-licensing,AT-LOG-REDACT-001,Planned
+SEC-008,Required,Security,"Dependency, container, and secret scanning must run in CI or the release checklist.",10-security-privacy-and-licensing,AT-SUPPLY-001,Planned
+OPS-001,Required,Operations,"Alert on sustained queue age, failure ratio, source-throttle violations, projection lag, disk pressure, and agent auth failure.",11-observability-and-operations,AT-ALERT-001,Planned
+OPS-002,Required,Operations,"Provide documented recovery for PostgreSQL restore, projection rebuild, stuck jobs, corrupt PDF, and model rollback.",11-observability-and-operations,OE-RUNBOOK-001,Planned
+OPS-003,Required,Operations,"All destructive administrative actions require confirmation, audit record, and dry-run where practical.",11-observability-and-operations,AT-ADMIN-SAFE-001,Planned
+EVAL-001,Required,Evaluation,SciFact and the in-domain arXiv citation-context dataset are primary retrieval evidence.,12-testing-and-evaluation,EV-DATASET-001,Planned
+EVAL-002,Conditional,Evaluation,TREC-COVID is a secondary cross-domain diagnostic and must not determine release acceptance.,12-testing-and-evaluation,EV-DATASET-002,Planned
+EVAL-003,Required,Evaluation,"Citation-derived queries must remove direct title, author, identifier, and citation-marker leakage from query text.",12-testing-and-evaluation,AT-LEAKAGE-001,Planned
+EVAL-004,Required,Evaluation,"The arXiv citation-context set must contain at least 200 resolved query-positive pairs for a final graph/retrieval comparison; 1,000 is the target.",12-testing-and-evaluation,EV-ARXIVSET-001,Planned
+EVAL-005,Target,Evaluation,Verified unsupported-claim rate should be below 5%; 10% is the maximum release threshold for high-confidence published claims.,12-testing-and-evaluation,EV-HALL-001,Planned
+EVAL-006,Target,Evaluation,"Citation extraction should reach at least 85% F1 on the declared field/edge task, with stratified reporting and no concealment of long-tail failures.",12-testing-and-evaluation,EV-CITE-F1-001,Planned
+EVAL-007,Hypothesis,Evaluation,Graph expansion improves Recall@10 or nDCG@10 over the same retrieval pipeline without graph expansion.,12-testing-and-evaluation,EV-GRAPH-001,Planned
+EVAL-008,Hypothesis,Evaluation,SciQuery discovers 30% more relevant papers than selected baselines and reduces search effort; both claims require predeclared operational definitions.,12-testing-and-evaluation,EV-HYP-001,Planned

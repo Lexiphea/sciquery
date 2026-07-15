@@ -1,0 +1,169 @@
+name: sciquery
+
+x-api-env: &api-env
+  SCIQUERY_ENVIRONMENT: ${SCIQUERY_ENVIRONMENT:-dev}
+  SCIQUERY_LOG_LEVEL: ${SCIQUERY_LOG_LEVEL:-INFO}
+  SCIQUERY_AUTH_ENABLED: ${SCIQUERY_AUTH_ENABLED:-false}
+  SCIQUERY_API_TOKEN: ${SCIQUERY_API_TOKEN:-replace-with-a-long-random-token}
+  SCIQUERY_ADMIN_TOKEN: ${SCIQUERY_ADMIN_TOKEN:-replace-with-a-distinct-long-random-token}
+  SCIQUERY_DATABASE_URL: postgresql+psycopg://sciquery:${POSTGRES_PASSWORD:-sciquery-local-only}@postgres:5432/sciquery
+  SCIQUERY_REDIS_URL: redis://redis:6379/0
+  SCIQUERY_OBJECT_ENDPOINT: http://minio:9000
+  SCIQUERY_OBJECT_ACCESS_KEY: ${MINIO_ROOT_USER:-sciquery-local}
+  SCIQUERY_OBJECT_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-sciquery-local-change-me}
+  SCIQUERY_GROBID_URL: http://grobid:8070
+  SCIQUERY_SEARCH_DEFAULT_MODE: ${SCIQUERY_SEARCH_DEFAULT_MODE:-balanced}
+  SCIQUERY_SYNTHESIS_PROVIDER: ${SCIQUERY_SYNTHESIS_PROVIDER:-fake}
+  SCIQUERY_AGENT_GATEWAY_URL: ${SCIQUERY_AGENT_GATEWAY_URL:-http://host.docker.internal:8787}
+  SCIQUERY_AGENT_GATEWAY_TOKEN: ${SCIQUERY_AGENT_GATEWAY_TOKEN:-replace-with-a-distinct-long-random-token}
+  SCIQUERY_QUERY_RETENTION: ${SCIQUERY_QUERY_RETENTION:-hash_only}
+  SCIQUERY_ARXIV_USER_AGENT: "${SCIQUERY_ARXIV_USER_AGENT:-SciQuery/0.1 (contact: replace@example.edu)}"
+  SCIQUERY_ARXIV_MIN_INTERVAL_SECONDS: "3.0"
+  SCIQUERY_ARXIV_MAX_CONNECTIONS: "1"
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sciquery
+      POSTGRES_USER: sciquery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sciquery-local-only}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/postgres-init.sql:/docker-entrypoint-initdb.d/010-sciquery.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sciquery -d sciquery"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-sciquery-local}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-sciquery-local-change-me}
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  minio-bootstrap:
+    image: ${MINIO_MC_IMAGE:-minio/mc:RELEASE.2025-04-16T18-13-26Z}
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing local/sciquery-artifacts
+        mc anonymous set none local/sciquery-artifacts
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-sciquery-local}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-sciquery-local-change-me}
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
+  grobid:
+    image: ${GROBID_IMAGE:-lfoppiano/grobid:0.8.2}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GROBID_PORT:-8070}:8070"
+    environment:
+      JAVA_OPTS: ${GROBID_JAVA_OPTS:--Xms512m -Xmx2g}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8070/api/isalive | grep -qi true"]
+      interval: 15s
+      timeout: 5s
+      retries: 30
+      start_period: 45s
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment: *api-env
+    ports:
+      - "127.0.0.1:${SCIQUERY_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-bootstrap:
+        condition: service_completed_successfully
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker.Dockerfile
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-bootstrap:
+        condition: service_completed_successfully
+      grobid:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:

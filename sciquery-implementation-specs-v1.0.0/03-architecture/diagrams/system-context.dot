@@ -1,0 +1,15 @@
+digraph G {
+  graph [rankdir=LR, bgcolor="transparent", pad=0.2, nodesep=0.5, ranksep=0.8];
+  node [shape=box, style="rounded", fontname="Arial", fontsize=11];
+  edge [fontname="Arial", fontsize=9];
+  researcher [label="Researcher / Operator"];
+  evaluator [label="Supervisor / Evaluator"];
+  sciquery [label="SciQuery\nSearch, graph retrieval, synthesis, evaluation", shape=box3d];
+  arxiv [label="arXiv\nmetadata + source links"];
+  pi [label="Local Pi + pi-acp\nChatGPT/Codex-authenticated"];
+  researcher -> sciquery [label="searches, inspects, requests synthesis"];
+  evaluator -> sciquery [label="audits and runs benchmarks"];
+  sciquery -> arxiv [label="throttled metadata/PDF acquisition"];
+  sciquery -> pi [label="private ACP synthesis requests"];
+  sciquery -> researcher [label="ranked papers, evidence, verified synthesis"];
+}

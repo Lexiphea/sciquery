@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sciquery.local/schemas/search-request-1.0.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "query"
+  ],
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 2000
+    },
+    "mode": {
+      "enum": [
+        "fast",
+        "balanced",
+        "deep"
+      ],
+      "default": "balanced"
+    },
+    "snapshot_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "default": 10
+    },
+    "filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "year_from": {
+          "type": "integer",
+          "minimum": 1991,
+          "maximum": 2100
+        },
+        "year_to": {
+          "type": "integer",
+          "minimum": 1991,
+          "maximum": 2100
+        },
+        "ready_only": {
+          "type": "boolean",
+          "default": true
+        },
+        "full_text_required": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        }
+      }
+    },
+    "include_passages": {
+      "type": "boolean",
+      "default": true
+    },
+    "client_timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 10000
+    }
+  }
+}
