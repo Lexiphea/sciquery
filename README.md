@@ -96,6 +96,7 @@ The image runs `uvicorn sciquery.api.app:app` on `0.0.0.0:8000`. See
 | POST | `/graph/rebuild` | Rebuild citation and semantic-similarity graph edges from indexed papers |
 | POST | `/ingest/upload` | Upload a PDF, parse it, store chunks/citations, and index paper/chunk/context vectors |
 | POST | `/ingest/source` | Start a background ingestion job; downloaded PDFs are parsed and metadata-only papers are indexed |
+| POST | `/ingest/expand` | Discover cited arXiv papers and run a bounded connected corpus expansion |
 | GET | `/jobs/{job_id}` | Ingestion job status |
 | POST | `/evaluate/retrieval` | Run a retrieval benchmark (`beir` or `citation_pairs`) and persist the run |
 | POST | `/evaluate/citations` | Citation-extraction quality metrics for predicted vs gold records |
@@ -118,6 +119,27 @@ requested.
 Source adapters for `/ingest/source`: `arxiv`, `semantic_scholar`, `crossref`,
 `openalex`, and `local` / `local_pdf`. A `beir` adapter is used by the
 evaluation harness.
+
+### Connected corpus expansion
+
+Use the synchronous operator command when no API/background worker is running:
+
+```bash
+# Inspect ranked unresolved arXiv/DOI candidates without writing
+uv run python scripts/expand_corpus.py --dry-run --max-papers 25
+
+# Ingest the 25 highest-reach arXiv candidates, re-resolve old references,
+# rebuild all indexes and the graph, and save an audit report
+uv run python scripts/expand_corpus.py \
+  --max-papers 25 \
+  --report reports/corpus-expansion.json
+```
+
+The JSON report includes selected arXiv IDs, job/download/processing counts,
+before/after corpus size, resolved-reference rate, and persisted `CITES` and
+semantic edge counts. Expansion is depth-one and bounded: it follows references
+from the current corpus but does not recursively ingest references discovered
+in the newly downloaded papers. DOI-only candidates are reported and deferred.
 
 ## Configuration
 
@@ -161,6 +183,8 @@ from the process environment or a `.env` file. Defaults come from
 | `SCIQUERY_ALERT_FAILURE_RATE_THRESHOLD` | `0.5` | Completed-job failure-rate threshold for alerts |
 | `SCIQUERY_INGESTION_REQUESTS_PER_SECOND` | `3.0` | Per-runner source request rate limit |
 | `SCIQUERY_INGESTION_MAX_ATTEMPTS` | `4` | HTTP retry attempts for source discovery/download |
+| `SCIQUERY_EXPANSION_MAX_PAPERS` | `50` | Maximum cited arXiv papers in one bounded expansion |
+| `SCIQUERY_EXPANSION_MIN_CITATION_COUNT` | `1` | Minimum distinct citing papers for an expansion candidate |
 
 ## Development
 
