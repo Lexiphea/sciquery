@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
-from sciquery.models import SearchRun
+from sciquery.errors import ComponentUnavailable, SciQueryError
+from sciquery.models import SearchRun, SynthesisJob
 from sciquery.retrieval.base import (
     OperatingMode,
     RetrievalMode,
@@ -26,12 +28,18 @@ from sciquery.schemas import (
     SynthesizeRequest,
     SynthesizeResponse,
 )
+from sciquery.synthesis.base import SynthesisResult
 
 router = APIRouter(tags=["retrieval"])
 StateDep = Annotated[AppState, Depends(get_state)]
 
 QUERY_MIN_LENGTH = 3
 QUERY_MAX_LENGTH = 2000
+
+# A job left in ``running`` past this window without reaching a terminal state is
+# treated as abandoned (e.g. a worker crash) and marked failed when next
+# observed by the GET handler -- there is no separate sweeper for synthesis jobs.
+SYNTHESIS_STALE_SECONDS = 15 * 60
 
 
 class SearchApiRequest(SearchRequest):
@@ -189,6 +197,17 @@ def synthesize(
     result = state.synthesizer.synthesize(request.query, items, request.output_format)
     synthesis_ms = (time.perf_counter() - synthesis_start) * 1000
 
+    payload = _augment_debug(result, items, request, retrieval_ms, synthesis_ms)
+    return SynthesizeResponse(**payload.model_dump())
+
+
+def _augment_debug(
+    result: SynthesisResult,
+    items: list[RetrievedItem],
+    request: SynthesizeRequest,
+    retrieval_ms: float,
+    synthesis_ms: float,
+) -> SynthesisResult:
     debug = {
         **result.retrieval_debug,
         "retrieved_count": len(items),
@@ -196,7 +215,196 @@ def synthesize(
         "retrieval_ms": round(retrieval_ms, 3),
         "synthesis_ms": round(synthesis_ms, 3),
     }
-    return SynthesizeResponse(**result.model_copy(update={"retrieval_debug": debug}).model_dump())
+    return result.model_copy(update={"retrieval_debug": debug})
+
+
+# ---- Async synthesis job resource (FR-031/FR-040) --------------------------
+#
+# The synchronous /synthesize above is kept as-is for the demo path. The job
+# resource is additive: create returns 202 + a job_id, the job runs the exact
+# same synthesis code path under a FastAPI BackgroundTask, and the client polls
+# GET for status/result. Cancellation is cooperative: a pending job is cancelled
+# immediately; a running job is flagged and the runner honours the flag between
+# retrieval and the provider call and again before persisting. A provider call
+# already in flight cannot be interrupted.
+
+
+class SynthesisJobOut(BaseModel):
+    job_id: str
+    status: str
+    created_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    failure_code: str | None = None
+    error: str | None = None
+    result: dict[str, Any] | None = None
+
+
+@router.post("/synthesize/jobs", status_code=202)
+def create_synthesis_job(
+    request: SynthesizeRequest,
+    background_tasks: BackgroundTasks,
+    state: StateDep,
+) -> dict[str, str]:
+    with state.session_factory() as session:
+        job = SynthesisJob(
+            status="pending",
+            query_hash=hashlib.sha256(request.query.encode("utf-8")).hexdigest(),
+            query_text=request.query,
+            params=request.model_dump(mode="json", exclude={"query"}),
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+    background_tasks.add_task(_run_synthesis_job, state, job_id)
+    return {"job_id": job_id}
+
+
+@router.get("/synthesize/jobs/{job_id}", response_model=SynthesisJobOut)
+def get_synthesis_job(job_id: str, state: StateDep) -> SynthesisJobOut:
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Synthesis job not found")
+        # Fail a job stranded in ``running`` (e.g. a crashed worker) when it is
+        # first observed stale, so it never appears permanently in-flight.
+        if job.status == "running" and _is_stale(job.started_at):
+            job.status = "failed"
+            job.failure_code = "INTERNAL_ERROR"
+            job.error = "Synthesis job abandoned while running; marked stale."
+            job.finished_at = _now()
+            job.query_text = None
+            session.commit()
+        return _synthesis_job_out(job)
+
+
+@router.post("/synthesize/jobs/{job_id}/cancel", response_model=SynthesisJobOut)
+def cancel_synthesis_job(job_id: str, state: StateDep) -> SynthesisJobOut:
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Synthesis job not found")
+        if job.status == "pending":
+            # Not started: cancel immediately; the runner refuses non-pending rows.
+            job.status = "cancelled"
+            job.finished_at = _now()
+            job.query_text = None
+            session.commit()
+        elif job.status == "running":
+            # Best-effort: flag it; the runner checks the flag between retrieval
+            # and the provider call and before persisting. A provider call in
+            # flight cannot be interrupted.
+            job.cancel_requested = True
+            session.commit()
+        # Terminal jobs (completed/failed/cancelled) are left unchanged.
+        return _synthesis_job_out(job)
+
+
+def _run_synthesis_job(state: AppState, job_id: str) -> None:
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        if job is None or job.status != "pending":
+            # Cancelled while pending, or already claimed: do not run.
+            return
+        request = SynthesizeRequest(query=job.query_text or "", **(job.params or {}))
+        job.status = "running"
+        job.started_at = _now()
+        session.commit()
+
+    try:
+        retrieval_start = time.perf_counter()
+        items = _retrieve_items(state, request)
+        retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
+
+        if _cancel_requested(state, job_id):
+            _mark_cancelled(state, job_id)
+            return
+
+        synthesis_start = time.perf_counter()
+        result = state.synthesizer.synthesize(request.query, items, request.output_format)
+        synthesis_ms = (time.perf_counter() - synthesis_start) * 1000
+        payload = _augment_debug(result, items, request, retrieval_ms, synthesis_ms)
+    except Exception as exc:  # noqa: BLE001 - surface as a failed job, not a crash
+        _mark_failed(state, job_id, exc)
+        return
+
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        if job is None:
+            return
+        if job.cancel_requested:
+            job.status = "cancelled"
+        else:
+            job.status = "completed"
+            job.result = payload.model_dump(mode="json")
+        job.finished_at = _now()
+        job.query_text = None
+        session.commit()
+
+
+def _cancel_requested(state: AppState, job_id: str) -> bool:
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        return bool(job is not None and job.cancel_requested)
+
+
+def _mark_cancelled(state: AppState, job_id: str) -> None:
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        if job is None:
+            return
+        job.status = "cancelled"
+        job.finished_at = _now()
+        job.query_text = None
+        session.commit()
+
+
+def _mark_failed(state: AppState, job_id: str, exc: Exception) -> None:
+    with state.session_factory() as session:
+        job = session.get(SynthesisJob, job_id)
+        if job is None:
+            return
+        job.status = "failed"
+        job.failure_code = _failure_code(exc)
+        job.error = str(exc)
+        job.finished_at = _now()
+        job.query_text = None
+        session.commit()
+
+
+def _failure_code(exc: Exception) -> str:
+    """The stable code the sync /synthesize path would surface for ``exc``."""
+    if isinstance(exc, SciQueryError):
+        return exc.code
+    if isinstance(exc, ComponentUnavailable):
+        return "DEPENDENCY_UNAVAILABLE"
+    return "INTERNAL_ERROR"
+
+
+def _synthesis_job_out(job: SynthesisJob) -> SynthesisJobOut:
+    return SynthesisJobOut(
+        job_id=job.job_id,
+        status=job.status,
+        created_at=job.created_at,
+        started_at=job.started_at,
+        finished_at=job.finished_at,
+        failure_code=job.failure_code,
+        error=job.error,
+        result=job.result,
+    )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _is_stale(started_at: datetime | None) -> bool:
+    if started_at is None:
+        return False
+    # SQLite may return a naive datetime; treat stored timestamps as UTC.
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=UTC)
+    return _now() - started_at > timedelta(seconds=SYNTHESIS_STALE_SECONDS)
 
 
 def _retrieve_items(

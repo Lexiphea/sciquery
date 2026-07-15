@@ -270,6 +270,7 @@ class AppState:
             self._synthesizer = Synthesizer(
                 self.llm_provider,
                 self.metadata_lookup,
+                chunk_lookup=self.chunk_lookup,
                 evidence_sink=self._persist_evidence_package,
                 max_sources=self.settings.synthesis_max_sources,
                 max_spans_per_source=self.settings.synthesis_max_spans_per_source,

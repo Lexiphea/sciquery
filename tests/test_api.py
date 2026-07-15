@@ -41,6 +41,7 @@ from sciquery.models import (
     IdempotencyRecord,
     Paper,
     ParserRun,
+    SynthesisJob,
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
@@ -1415,3 +1416,108 @@ def _write_beir_fixture(path: Path) -> None:
         )
         writer.writeheader()
         writer.writerow({"query-id": "q1", "corpus-id": "beir-neural-retrieval", "score": "1"})
+
+
+# ---- Async synthesis job resource (FR-031/FR-040) --------------------------
+
+
+def test_synthesis_job_create_poll_completed(api_world: ApiWorld) -> None:
+    created = api_world.client.post(
+        "/synthesize/jobs",
+        json={"query": "neural retrieval", "retrieval_mode": "hybrid", "top_k": 3},
+    )
+    assert created.status_code == 202
+    job_id = created.json()["job_id"]
+
+    # TestClient runs the BackgroundTask synchronously, so the job is terminal
+    # by the time the create call returns.
+    job = api_world.client.get(f"/synthesize/jobs/{job_id}").json()
+    assert job["status"] == "completed"
+    assert job["result"]["answer"].endswith("[S1].")
+    assert job["result"]["sources"][0]["paper_id"] == "p1"
+    assert job["result"]["retrieval_debug"]["synthesis_ms"] >= 0.0
+
+    # Privacy: the query text is not retained on the durable record; the hash is.
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, job_id)
+        assert row.query_text is None
+        assert row.query_hash == hashlib.sha256(b"neural retrieval").hexdigest()
+        assert row.finished_at is not None
+
+
+def test_synthesis_job_cancel_while_pending(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-pending",
+                status="pending",
+                query_hash=hashlib.sha256(b"q").hexdigest(),
+                query_text="a pending query",
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+            )
+        )
+        session.commit()
+
+    cancelled = api_world.client.post("/synthesize/jobs/synth-pending/cancel").json()
+    assert cancelled["status"] == "cancelled"
+
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, "synth-pending")
+        assert row.status == "cancelled"
+        assert row.query_text is None
+        assert row.finished_at is not None
+
+
+def test_synthesis_job_failed_provider_records_error_code(api_world: ApiWorld) -> None:
+    class _RaisingSynth:
+        def synthesize(self, query, items, output_format):  # noqa: ANN001, ARG002
+            raise ComponentUnavailable("provider down")
+
+    api_world.state._synthesizer = _RaisingSynth()
+
+    created = api_world.client.post(
+        "/synthesize/jobs",
+        json={"query": "neural retrieval", "retrieval_mode": "hybrid", "top_k": 3},
+    )
+    job_id = created.json()["job_id"]
+
+    job = api_world.client.get(f"/synthesize/jobs/{job_id}").json()
+    assert job["status"] == "failed"
+    # The sync path would surface ComponentUnavailable as DEPENDENCY_UNAVAILABLE.
+    assert job["failure_code"] == "DEPENDENCY_UNAVAILABLE"
+    assert "provider down" in job["error"]
+    assert job["result"] is None
+
+    with api_world.session_factory() as session:
+        assert session.get(SynthesisJob, job_id).query_text is None
+
+
+def test_synthesis_job_stale_running_observed_as_failed(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-stale",
+                status="running",
+                query_hash=hashlib.sha256(b"q").hexdigest(),
+                query_text="still running",
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+                started_at=datetime.now(UTC) - timedelta(minutes=20),
+            )
+        )
+        session.commit()
+
+    job = api_world.client.get("/synthesize/jobs/synth-stale").json()
+    assert job["status"] == "failed"
+    assert job["failure_code"] == "INTERNAL_ERROR"
+
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, "synth-stale")
+        assert row.status == "failed"
+        assert row.query_text is None
+
+    assert api_world.client.get("/synthesize/jobs/does-not-exist").status_code == 404
+
+
+def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:
+    text = api_world.client.get("/").text
+    assert "/synthesize/jobs" in text

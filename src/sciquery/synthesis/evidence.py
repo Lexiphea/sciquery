@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
@@ -42,6 +43,30 @@ class EvidenceSpan(BaseModel):
     text_sha256: str
     char_len: int
     passage_score: float | None = None
+    # Section/page provenance (models.Chunk section_name/page_start/page_end) so
+    # a cited span can be traced to a location. All optional/None-safe.
+    section: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+
+    def location(self) -> str | None:
+        """Human-readable "Section, pp. a-b" locator, or ``None`` when absent."""
+
+        return _format_location(self.section, self.page_start, self.page_end)
+
+
+def _format_location(
+    section: str | None, page_start: int | None, page_end: int | None
+) -> str | None:
+    pages: str | None = None
+    if page_start is not None and page_end is not None:
+        pages = f"p. {page_start}" if page_start == page_end else f"pp. {page_start}-{page_end}"
+    elif page_start is not None:
+        pages = f"p. {page_start}"
+    elif page_end is not None:
+        pages = f"p. {page_end}"
+    parts = [part for part in (section or None, pages) if part]
+    return ", ".join(parts) if parts else None
 
 
 class EvidenceSource(BaseModel):
@@ -92,6 +117,36 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _span_provenance(
+    chunk: Any,
+    chunk_id: str,
+    chunk_lookup: Callable[[str], dict[str, Any] | None] | None,
+) -> tuple[str | None, int | None, int | None]:
+    """Resolve (section, page_start, page_end) for a span.
+
+    Prefers provenance already carried on the retrieved chunk; falls back to a
+    ``chunk_lookup`` against models.Chunk (``section_name``/``page_start``/
+    ``page_end``). Returns all-``None`` when nothing is available.
+    """
+
+    section = getattr(chunk, "section", None)
+    page_start = _int_or_none(getattr(chunk, "page_start", None))
+    page_end = _int_or_none(getattr(chunk, "page_end", None))
+    if (section is None and page_start is None and page_end is None) and chunk_lookup is not None:
+        record = chunk_lookup(chunk_id) or {}
+        section = record.get("section_name") or record.get("section")
+        page_start = _int_or_none(record.get("page_start"))
+        page_end = _int_or_none(record.get("page_end"))
+    return section, page_start, page_end
+
+
 def build_evidence_package(
     question: str,
     groups: list[_Group],
@@ -100,8 +155,15 @@ def build_evidence_package(
     max_sources: int,
     max_spans_per_source: int,
     max_evidence_tokens: int,
+    chunk_lookup: Callable[[str], dict[str, Any] | None] | None = None,
 ) -> EvidencePackage:
-    """Freeze ``groups`` into an immutable package with stable ids and hashes."""
+    """Freeze ``groups`` into an immutable package with stable ids and hashes.
+
+    Section/page provenance is read from the retrieved chunk's own attributes
+    when present, falling back to ``chunk_lookup(chunk_id)`` (models.Chunk
+    columns ``section_name``/``page_start``/``page_end``) so a span can be traced
+    to a location. Absent provenance leaves the fields ``None`` (None-safe).
+    """
 
     sources: list[EvidenceSource] = []
     for group in groups[:max_sources]:
@@ -109,14 +171,19 @@ def build_evidence_package(
         for span_index, chunk in enumerate(group.chunks[:max_spans_per_source], start=1):
             text = getattr(chunk, "text", "") or ""
             span_id = f"{group.citation_id}-C{span_index}"
+            chunk_id = getattr(chunk, "chunk_id", None) or span_id
+            section, page_start, page_end = _span_provenance(chunk, chunk_id, chunk_lookup)
             spans.append(
                 EvidenceSpan(
                     span_id=span_id,
-                    chunk_id=getattr(chunk, "chunk_id", None) or span_id,
+                    chunk_id=chunk_id,
                     text=text,
                     text_sha256=_sha256(text),
                     char_len=len(text),
                     passage_score=getattr(chunk, "score", None),
+                    section=section,
+                    page_start=page_start,
+                    page_end=page_end,
                 )
             )
         source = group.source
@@ -167,6 +234,21 @@ def build_evidence_package(
     )
 
 
+def _span_payload(span: EvidenceSpan) -> dict[str, Any]:
+    """Per-span prompt payload; adds a ``location`` locator when provenance exists."""
+
+    payload: dict[str, Any] = {
+        "span_id": span.span_id,
+        "text": span.text.replace(EVIDENCE_CLOSE, _ESCAPED_CLOSE),
+    }
+    location = span.location()
+    if location is not None:
+        # Section names are our own controlled data, but escape defensively so a
+        # span locator can never terminate the untrusted evidence block.
+        payload["location"] = location.replace(EVIDENCE_CLOSE, _ESCAPED_CLOSE)
+    return payload
+
+
 def evidence_json(package: EvidencePackage) -> str:
     """Canonical JSON array of sources and spans, with close-delimiter escaping."""
 
@@ -177,13 +259,7 @@ def evidence_json(package: EvidencePackage) -> str:
             "authors": list(source.authors),
             "year": source.year,
             "doi": source.doi,
-            "spans": [
-                {
-                    "span_id": span.span_id,
-                    "text": span.text.replace(EVIDENCE_CLOSE, _ESCAPED_CLOSE),
-                }
-                for span in source.spans
-            ],
+            "spans": [_span_payload(span) for span in source.spans],
         }
         for source in package.sources
     ]

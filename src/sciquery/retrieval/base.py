@@ -142,6 +142,12 @@ class RetrievedItem(BaseModel):
     score: float
     score_breakdown: dict[str, float] = Field(default_factory=dict)
     explanation: str | None = None
+    # Section/page provenance carried from the source Chunk (models.Chunk:
+    # section_name/page_start/page_end) so a synthesized claim can be traced to a
+    # location. Optional/None-safe: paper-level items carry no chunk provenance.
+    section: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
 
 
 class BaseRetriever(ABC):

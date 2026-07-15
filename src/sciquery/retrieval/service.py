@@ -573,6 +573,9 @@ class Retriever(BaseRetriever):
             score=float(score),
             score_breakdown={component: float(score)},
             explanation=f"{component} match on {section}",
+            section=chunk.get("section_name") or chunk.get("section"),
+            page_start=chunk.get("page_start"),
+            page_end=chunk.get("page_end"),
         )
 
     def _keyword_item(self, doc_id: str, score: float, component: str) -> RetrievedItem:
@@ -587,6 +590,9 @@ class Retriever(BaseRetriever):
                 score=float(score),
                 score_breakdown={component: float(score)},
                 explanation=f"keyword match on {section}",
+                section=chunk.get("section_name") or chunk.get("section"),
+                page_start=chunk.get("page_start"),
+                page_end=chunk.get("page_end"),
             )
         return self._paper_item(doc_id, score, {component: score}, "keyword match on metadata")
 
