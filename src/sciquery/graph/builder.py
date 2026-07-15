@@ -12,6 +12,14 @@ from sciquery.graph.knowledge_graph import (
     NetworkXKnowledgeGraph,
 )
 from sciquery.models import Citation, GraphEdge, Paper
+from sciquery.parsing.resolve import (
+    PARSER_REVISION,
+    UNKNOWN_CITATION_CONFIDENCE,
+)
+
+# Resolver method recorded on legacy citation rows that predate the
+# resolution_method column. Never inferred from confidence bands.
+_UNKNOWN_RESOLVER_METHOD = "unknown"
 
 
 def build_graph(
@@ -51,6 +59,9 @@ def build_graph(
             context_sentence=citation.context_sentence,
             intent=citation.intent,
             confidence=confidence,
+            resolver_method=citation.resolution_method or _UNKNOWN_RESOLVER_METHOD,
+            source_marker=citation.citation_marker,
+            parser_revision=PARSER_REVISION,
         )
 
     return graph
@@ -93,7 +104,12 @@ def _citation_counts(session: Session) -> dict[str, int]:
 
 
 def _citation_confidence(citation: Citation) -> float:
-    return float(citation.resolution_confidence or citation.extraction_confidence or 1.0)
+    if citation.resolution_confidence is not None:
+        return float(citation.resolution_confidence)
+    if citation.extraction_confidence is not None:
+        return float(citation.extraction_confidence)
+    # Unknown confidence must not become maximum confidence (ADR-009).
+    return UNKNOWN_CITATION_CONFIDENCE
 
 
 def _as_float(value: object) -> float | None:
@@ -107,6 +123,9 @@ def _edge_evidence(attrs: dict[str, object]) -> dict[str, object] | None:
         "context_sentence": attrs.get("context_sentence"),
         "context_sentences": attrs.get("context_sentences"),
         "intent": attrs.get("intent"),
+        "resolver_method": attrs.get("resolver_method"),
+        "source_marker": attrs.get("source_marker"),
+        "parser_revision": attrs.get("parser_revision"),
     }
     compact = {key: value for key, value in evidence.items() if value is not None}
     if attrs.get("edge_type") == SEMANTICALLY_SIMILAR_TO:

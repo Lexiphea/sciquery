@@ -11,6 +11,74 @@ from sciquery.parsing.base import RawReference
 
 logger = logging.getLogger(__name__)
 
+# Revision marker for the reference parser/resolver. Recorded on citation edge
+# evidence so an operator can tell which resolver produced an edge and re-run
+# resolution after a revision.
+PARSER_REVISION = "references-2026-07-15"
+
+# Resolver method labels (recorded as edge evidence).
+RESOLVER_DOI = "doi"
+RESOLVER_ARXIV = "arxiv"
+RESOLVER_HEURISTIC = "heuristic"
+
+# Confidence assigned by corpus-internal resolution, per method. Exact-identifier
+# matches are VERIFIED; heuristic matches stay strictly below the arXiv band. The
+# resolver method is recorded explicitly (Citation.resolution_method), never
+# inferred from these values.
+CONFIDENCE_DOI = 0.95
+CONFIDENCE_ARXIV = 0.9
+HEURISTIC_MIN = 0.72
+HEURISTIC_MAX = 0.88
+
+# Conservative confidence for a citation whose resolution confidence is unknown.
+# Below the default citation_confidence_threshold so unknown edges are excluded
+# by default (ADR-009: precision over coverage).
+UNKNOWN_CITATION_CONFIDENCE = 0.5
+
+# Heuristic acceptance/ambiguity parameters.
+TITLE_MATCH_MIN = 0.85
+DISTINCTIVE_TITLE_MIN = 0.97
+YEAR_TOLERANCE = 1
+AMBIGUITY_MARGIN = 0.05
+
+
+def title_similarity(left: str | None, right: str | None) -> float:
+    """Similarity of two titles on normalized text (0..1)."""
+    normalized_left = normalize_title(left)
+    normalized_right = normalize_title(right)
+    if not normalized_left or not normalized_right:
+        return 0.0
+    ratio = SequenceMatcher(None, normalized_left, normalized_right).ratio()
+    left_tokens = set(normalized_left.split())
+    right_tokens = set(normalized_right.split())
+    overlap = len(left_tokens & right_tokens) / max(len(left_tokens | right_tokens), 1)
+    return max(ratio, overlap)
+
+
+def author_overlap(reference_authors: list[str], paper_authors: list[str] | None) -> float:
+    """Fraction of reference authors whose surname appears among paper authors."""
+    ref_surnames = _surnames(reference_authors)
+    if not ref_surnames:
+        return 0.0
+    paper_surnames = _surnames(paper_authors or [])
+    if not paper_surnames:
+        return 0.0
+    matched = sum(1 for surname in ref_surnames if surname in paper_surnames)
+    return matched / len(ref_surnames)
+
+
+def _surnames(authors: list[str]) -> set[str]:
+    surnames: set[str] = set()
+    table = str.maketrans("", "", string.punctuation)
+    for author in authors:
+        cleaned = author.translate(table).strip().lower()
+        if not cleaned:
+            continue
+        token = cleaned.split(",")[0].strip() if "," in author else cleaned.split()[-1]
+        if token:
+            surnames.add(token)
+    return surnames
+
 
 class ReferenceResolver:
     def __init__(self, client: httpx.Client | None = None, timeout: float = 10.0) -> None:

@@ -1,28 +1,57 @@
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
-from sciquery.retrieval.base import RetrievalMode, RetrievedItem
-from sciquery.schemas import SearchRequest, SynthesizeRequest, SynthesizeResponse
+from sciquery.models import SearchRun
+from sciquery.retrieval.base import (
+    OperatingMode,
+    RetrievalMode,
+    RetrievalReport,
+    RetrievedItem,
+    policy_for,
+)
+from sciquery.schemas import (
+    SearchDiagnostics,
+    SearchRequest,
+    SearchResponse,
+    SearchRevisions,
+    SynthesizeRequest,
+    SynthesizeResponse,
+)
 
 router = APIRouter(tags=["retrieval"])
 StateDep = Annotated[AppState, Depends(get_state)]
 
+QUERY_MIN_LENGTH = 3
+QUERY_MAX_LENGTH = 2000
+
 
 class SearchApiRequest(SearchRequest):
+    query: str = Field(min_length=QUERY_MIN_LENGTH, max_length=QUERY_MAX_LENGTH)
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
+    mode: OperatingMode = OperatingMode.balanced
     top_k: int | None = Field(default=None, ge=1, le=100)
     filters: dict[str, Any] | None = None
     expand_citations: bool = True
     year_min: int | None = None
     year_max: int | None = None
     max_hops: int = Field(default=2, ge=0, le=5)
+
+    @field_validator("query")
+    @classmethod
+    def _query_within_bounds(cls, value: str) -> str:
+        stripped = value.strip()
+        if not (QUERY_MIN_LENGTH <= len(stripped) <= QUERY_MAX_LENGTH):
+            msg = f"query must be between {QUERY_MIN_LENGTH} and {QUERY_MAX_LENGTH} characters"
+            raise ValueError(msg)
+        return value
 
 
 class RetrieveRequest(BaseModel):
@@ -36,14 +65,15 @@ class RetrieveRequest(BaseModel):
     include_citation_contexts: bool = True
 
 
-@router.post("/search")
+@router.post("/search", response_model=SearchResponse)
 def search(
     request: SearchApiRequest,
     state: StateDep,
-) -> dict[str, object]:
+) -> SearchResponse:
     top_k = request.top_k or request.max_results
     mode = _mode(request.retrieval_mode, request.expand_citations)
-    items = state.retriever.retrieve(
+    policy = policy_for(request.mode)
+    items, report = state.retriever.retrieve_with_diagnostics(
         request.query,
         mode=mode,
         top_k=top_k,
@@ -54,8 +84,80 @@ def search(
             year_max=request.year_max,
         ),
         max_hops=request.max_hops,
+        policy=policy,
     )
-    return {"query": request.query, "mode": mode, "results": items}
+    revisions = SearchRevisions(
+        embedding_model=getattr(state.embedder, "model_name", None),
+        index_revision=_index_revision(state),
+    )
+    diagnostics = SearchDiagnostics(
+        stage_timings_ms=report.stage_timings_ms,
+        candidate_counts=report.candidate_counts,
+        degradations=report.degradations,
+    )
+    search_run_id = _persist_search_run(
+        state,
+        query=request.query,
+        operating_mode=str(request.mode),
+        retrieval_mode=str(mode),
+        top_k=top_k,
+        report=report,
+        result_count=len(items),
+        revisions=revisions,
+    )
+    return SearchResponse(
+        query=request.query,
+        mode=str(mode),
+        operating_mode=str(request.mode),
+        search_run_id=search_run_id,
+        diagnostics=diagnostics,
+        revisions=revisions,
+        results=items,
+    )
+
+
+def _index_revision(state: AppState) -> str | None:
+    reader = getattr(state, "_read_index_token", None)
+    if callable(reader):
+        try:
+            return reader()
+        except Exception:  # noqa: BLE001 - provenance is best-effort
+            return None
+    return None
+
+
+def _persist_search_run(
+    state: AppState,
+    *,
+    query: str,
+    operating_mode: str,
+    retrieval_mode: str,
+    top_k: int,
+    report: RetrievalReport,
+    result_count: int,
+    revisions: SearchRevisions,
+) -> str | None:
+    run = SearchRun(
+        query_hash=hashlib.sha256(query.encode("utf-8")).hexdigest(),
+        operating_mode=operating_mode,
+        retrieval_mode=retrieval_mode,
+        top_k=top_k,
+        result_count=result_count,
+        stage_timings_ms=dict(report.stage_timings_ms),
+        diagnostics={
+            "candidate_counts": dict(report.candidate_counts),
+            "degradations": list(report.degradations),
+        },
+        embedding_model=revisions.embedding_model,
+        index_revision=revisions.index_revision,
+    )
+    try:
+        with state.session_factory() as session:
+            session.add(run)
+            session.commit()
+            return run.search_run_id
+    except Exception:  # noqa: BLE001 - never fail a search on provenance write
+        return None
 
 
 @router.post("/retrieve", response_model=list[RetrievedItem])

@@ -3,34 +3,50 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from sciquery.api.container import AppState
+from sciquery.api.routes.evaluate import (
+    CorpusSnapshotRequest,
+    RetrievalEvalRequest,
+    create_corpus_snapshot,
+    evaluate_retrieval,
+)
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.evaluation import (
     BeirBenchmark,
     CitationPairsBenchmark,
+    average_precision_at_k,
     bootstrap_ci,
     evaluate_citation_extraction,
     evaluate_context_relevance,
     evaluate_synthesis,
     export_csv,
+    export_html,
     extract_key_phrases,
     fleiss_kappa,
     generate_citation_pairs,
     load_citation_gold,
     load_multihop_queries,
+    mask_leakage,
     mean_aggregate,
+    mean_average_precision,
     mrr,
     ndcg_at_k,
+    paired_permutation_test,
     paired_t_test,
     precision_at_k,
     recall_at_k,
+    render_html,
     render_report,
     run_ablation,
     run_load_test,
@@ -41,7 +57,15 @@ from sciquery.evaluation import (
 from sciquery.evaluation.base import BaseBenchmark, EvalResult
 from sciquery.evaluation.beir_benchmark import DATASET_REGISTRY, resolve_beir_dataset
 from sciquery.evaluation.self_consistency import fallback_query_from_abstract
-from sciquery.models import Base, Citation, EvaluationRun, Paper
+from sciquery.models import (
+    Base,
+    Citation,
+    CorpusSnapshot,
+    EvaluationRun,
+    Paper,
+    SnapshotSealedError,
+    compute_corpus_manifest,
+)
 from sciquery.retrieval.base import BaseRetriever, RetrievalMode, RetrievedItem
 from sciquery.synthesis import MockLLMProvider, Synthesizer
 from sciquery.synthesis.base import Claim, SourceRef, SynthesisResult
@@ -245,6 +269,30 @@ def test_citation_pairs_generation_and_benchmark() -> None:
         assert _ci_tuple(result.metrics["ndcg_ci95"])
         assert _ci_tuple(result.metrics["mrr_ci95"])
         assert result.metrics["mean_latency_sec"] == 0.19999999999999996
+
+
+def test_citation_pairs_benchmark_ci_seed_controls_bootstrap_draws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression test: recorded seeds must actually control the bootstrap CI's
+    # RNG rather than the benchmark silently using its own fixed default seed.
+    import sciquery.evaluation.citation_pairs as citation_pairs_module
+
+    captured_seeds: list[int | None] = []
+    original_bootstrap_ci = citation_pairs_module.bootstrap_ci
+
+    def _spy(values: list[float], n_boot: int = 1000, alpha: float = 0.05, seed=None):
+        captured_seeds.append(seed)
+        return original_bootstrap_ci(values, n_boot=n_boot, alpha=alpha, seed=seed)
+
+    monkeypatch.setattr(citation_pairs_module, "bootstrap_ci", _spy)
+
+    pairs = [{"query_id": "q1", "query": "alpha", "relevant_paper_ids": ["d1"]}]
+    retriever = FakeRetriever({"alpha": ["d1"]})
+
+    CitationPairsBenchmark(pairs=pairs, ci_seed=42).run(retriever, RetrievalMode.hybrid, k=1)
+
+    assert captured_seeds == [42, 42]
 
 
 def test_citation_pairs_abstract_key_phrases_and_intro_filter() -> None:
@@ -640,3 +688,326 @@ def test_report_render_csv_and_save_run(tmp_path: Path) -> None:
         saved = session.scalar(select(EvaluationRun).where(EvaluationRun.run_id == run.run_id))
     assert saved is not None
     assert saved.metrics == {"ndcg_at_k": 0.75, "mrr": 1.0}
+
+
+# --- WP3: corpus snapshots -------------------------------------------------
+
+
+def test_corpus_snapshot_manifest_is_deterministic_and_order_independent() -> None:
+    digest_a, count_a = compute_corpus_manifest(["p3", "p1", "p2"])
+    digest_b, count_b = compute_corpus_manifest(["p1", "p2", "p3", "p3"])
+    assert digest_a == digest_b
+    assert count_a == count_b == 3
+    # A different member set produces a different manifest.
+    digest_c, _ = compute_corpus_manifest(["p1", "p2"])
+    assert digest_c != digest_a
+
+
+def test_corpus_snapshot_create_seal_and_immutability() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        snapshot = CorpusSnapshot(name="snap")
+        snapshot.set_members(["p2", "p1"])
+        session.add(snapshot)
+        session.commit()
+
+        expected_digest, expected_count = compute_corpus_manifest(["p1", "p2"])
+        assert snapshot.member_ids == ["p1", "p2"]
+        assert snapshot.member_count == expected_count
+        assert snapshot.manifest_sha256 == expected_digest
+        assert snapshot.sealed is False
+
+        snapshot.seal()
+        session.commit()
+        assert snapshot.sealed is True
+        assert snapshot.sealed_at is not None
+        assert snapshot.manifest_sha256 == expected_digest
+
+        with pytest.raises(SnapshotSealedError):
+            snapshot.set_members(["p3"])
+        with pytest.raises(SnapshotSealedError):
+            snapshot.seal()
+
+
+def test_create_corpus_snapshot_rejects_unknown_paper_ids() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Paper(paper_id="p1", title="Known"))
+        session.commit()
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    state = AppState(session_factory=factory)
+
+    with pytest.raises(HTTPException) as exc_info:
+        create_corpus_snapshot(
+            CorpusSnapshotRequest(name="snap", paper_ids=["p1", "missing"]), state
+        )
+    assert exc_info.value.status_code == 422
+    assert "missing" in exc_info.value.detail
+
+    # Known paper_ids still succeed.
+    snapshot = create_corpus_snapshot(CorpusSnapshotRequest(name="snap2", paper_ids=["p1"]), state)
+    assert snapshot["member_count"] == 1
+
+
+def test_evaluate_retrieval_rejects_unknown_corpus_snapshot_id() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    state = AppState(
+        session_factory=factory,
+        retriever=FakeRetriever({}),
+        embedder=SimpleNamespace(model_name="fake"),
+    )
+
+    request = RetrievalEvalRequest(
+        benchmark="citation_pairs", corpus_snapshot_id="missing-snapshot"
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        evaluate_retrieval(request, state)
+    assert exc_info.value.status_code == 404
+
+
+def test_evaluate_retrieval_threads_seed_into_benchmark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression test: the route recorded request.seed in config_hash/random_seed
+    # but never passed it to the benchmark, so it never actually controlled the
+    # bootstrap draws.
+    import sciquery.api.routes.evaluate as evaluate_route
+
+    captured: dict[str, object] = {}
+
+    class RecordingBenchmark:
+        def __init__(self, *, session: Session, ci_seed: int) -> None:
+            del session
+            captured["ci_seed"] = ci_seed
+
+        def run(self, retriever: object, mode: object, k: int = 10) -> EvalResult:
+            del retriever, k
+            return EvalResult(
+                benchmark_name="citation_pairs", retrieval_mode=str(mode), metrics={}, per_query={}
+            )
+
+    monkeypatch.setattr(evaluate_route, "CitationPairsBenchmark", RecordingBenchmark)
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    state = AppState(
+        session_factory=factory,
+        retriever=FakeRetriever({}),
+        embedder=SimpleNamespace(model_name="fake"),
+    )
+
+    evaluate_retrieval(RetrievalEvalRequest(benchmark="citation_pairs", seed=77), state)
+
+    assert captured["ci_seed"] == 77
+
+
+# --- WP3: evaluation-run provenance ---------------------------------------
+
+
+def test_save_run_populates_provenance_fields() -> None:
+    result = EvalResult(
+        benchmark_name="bench",
+        retrieval_mode="hybrid",
+        metrics={"ndcg_at_k": 0.5},
+        per_query={},
+    )
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        run = save_run(
+            session,
+            result,
+            dataset_hash="dataset-abc",
+            config_hash="config-xyz",
+            random_seed=42,
+            corpus_snapshot_id="snap-1",
+        )
+        session.commit()
+        saved = session.scalar(select(EvaluationRun).where(EvaluationRun.run_id == run.run_id))
+
+    assert saved is not None
+    assert saved.dataset_hash == "dataset-abc"
+    assert saved.config_hash == "config-xyz"
+    assert saved.random_seed == 42
+    assert saved.corpus_snapshot_id == "snap-1"
+    # Code commit and hardware are auto-collected (git may be unavailable -> "unknown").
+    assert isinstance(saved.code_commit, str) and saved.code_commit
+    assert saved.hardware is not None
+    assert "platform" in saved.hardware
+
+
+# --- WP3: leakage masking --------------------------------------------------
+
+
+def test_mask_leakage_strips_identity_signals() -> None:
+    cited = Paper(
+        paper_id="cited",
+        title="Deep Residual Learning For Image Recognition",
+        authors=["Kaiming He", "Xiangyu Zhang"],
+        doi="10.1109/cvpr.2016.90",
+        arxiv_id="1512.03385",
+    )
+    query = (
+        "As shown in Deep Residual Learning For Image Recognition by Zhang et al. "
+        "[12] (arXiv:1512.03385, doi:10.1109/cvpr.2016.90), residual connections "
+        "improve gradient flow in very deep networks."
+    )
+    masked = mask_leakage(query, cited)
+    lowered = masked.lower()
+    tokens = re.findall(r"[a-z]+", lowered)
+    assert "deep residual learning for image recognition" not in lowered
+    assert "1512.03385" not in lowered
+    assert "10.1109/cvpr.2016.90" not in masked
+    assert "[12]" not in masked
+    assert "zhang" not in tokens  # author surname stripped
+    assert "residual connections" in lowered
+    assert "gradient flow" in lowered
+
+
+def test_generate_citation_pairs_rejects_leaky_context() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add_all(
+            [
+                Paper(paper_id="p1", title="Citing", abstract="a"),
+                Paper(
+                    paper_id="cited",
+                    title="Attention Is All You Need",
+                    abstract="target",
+                ),
+                # Leaky: after masking the title only trivial tokens remain.
+                Citation(
+                    citation_id="leaky",
+                    citing_paper_id="p1",
+                    cited_paper_id="cited",
+                    context_sentence="See Attention Is All You Need.",
+                ),
+                # Clean: substantive context survives masking.
+                Citation(
+                    citation_id="clean",
+                    citing_paper_id="p1",
+                    cited_paper_id="cited",
+                    context_sentence=(
+                        "Transformer encoders replace recurrence with self-attention "
+                        "over token sequences."
+                    ),
+                ),
+            ]
+        )
+        session.commit()
+
+        masked_pairs = generate_citation_pairs(session, mask=True)
+        ids = {pair["query_id"] for pair in masked_pairs}
+        assert ids == {"clean"}
+        assert "attention is all you need" not in masked_pairs[0]["query"].lower()
+
+        unmasked_ids = {
+            pair["query_id"] for pair in generate_citation_pairs(session, mask=False)
+        }
+        assert unmasked_ids == {"leaky", "clean"}
+
+
+def test_generate_citation_pairs_backfills_after_rejection_and_logs_shrinkage(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Regression test: an SQL-level LIMIT applied before mask-based rejection
+    # would silently shrink the sample instead of backfilling from later rows.
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Paper(paper_id="p1", title="Citing", abstract="a"))
+        session.add(Paper(paper_id="cited", title="Attention Is All You Need", abstract="t"))
+        for index in range(3):
+            session.add(
+                Citation(
+                    citation_id=f"c0{index}-leaky",
+                    citing_paper_id="p1",
+                    cited_paper_id="cited",
+                    context_sentence="See Attention Is All You Need.",
+                )
+            )
+        for index in range(2):
+            session.add(
+                Citation(
+                    citation_id=f"c1{index}-clean",
+                    citing_paper_id="p1",
+                    cited_paper_id="cited",
+                    context_sentence=(
+                        "Transformer encoders replace recurrence with self-attention "
+                        f"over token sequences variant {index}."
+                    ),
+                )
+            )
+        session.commit()
+
+        with caplog.at_level("INFO", logger="sciquery.evaluation.citation_pairs"):
+            pairs = generate_citation_pairs(session, max_pairs=2)
+
+    # The first three (leaky) citations are rejected but the two clean ones
+    # further down the ordering backfill the sample up to max_pairs.
+    assert {pair["query_id"] for pair in pairs} == {"c10-clean", "c11-clean"}
+    assert "rejected 3 of 5" in caplog.text
+
+
+# --- WP3: MAP and permutation test ----------------------------------------
+
+
+def test_average_precision_hand_computed() -> None:
+    qrels = {"d1": 1, "d2": 1, "d3": 0}
+    ranked = ["d1", "d3", "d2"]
+    # hits at rank 1 (1/1) and rank 3 (2/3), normalized by min(2 relevant, k=3).
+    assert average_precision_at_k(ranked, qrels, 3) == pytest.approx((1.0 + 2 / 3) / 2)
+    # A perfect ranking scores 1.0.
+    assert average_precision_at_k(["d1", "d2", "d3"], qrels, 3) == pytest.approx(1.0)
+    assert mean_average_precision(
+        [ranked, ["d1", "d2"]], [qrels, qrels], 3
+    ) == pytest.approx((((1.0 + 2 / 3) / 2) + 1.0) / 2)
+
+
+def test_permutation_test_sanity_and_determinism() -> None:
+    # Identical samples -> no difference -> p == 1.
+    assert paired_permutation_test([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]) == (0.0, 1.0)
+    # Consistently shifted samples -> exact two-sided test yields the smallest p
+    # (both the all-positive and all-negative sign flips clear the observed mean).
+    stat, p_value = paired_permutation_test([5, 6, 7, 8, 9, 10], [1, 1, 1, 1, 1, 1])
+    assert stat == pytest.approx(6.5)
+    assert p_value == pytest.approx(2 / 64)
+    assert p_value < 0.05
+    # Monte Carlo path (n > exact threshold) is deterministic under a fixed seed.
+    left = [float(i) for i in range(25)]
+    right = [value + 0.3 for value in left]
+    first = paired_permutation_test(left, right, seed=7)
+    second = paired_permutation_test(left, right, seed=7)
+    assert first == second
+
+
+# --- WP3: HTML report export -----------------------------------------------
+
+
+def test_html_report_contains_expected_sections(tmp_path: Path) -> None:
+    result = EvalResult(
+        benchmark_name="bench",
+        retrieval_mode="hybrid",
+        metrics={"ndcg_at_k": 0.75, "mrr": 1.0},
+        per_query={},
+    )
+    html_text = render_html({"run": result}, provenance={"commit": "abc123", "seed": 42})
+    assert "<title>Evaluation Report</title>" in html_text
+    assert "<h1>Evaluation Report</h1>" in html_text
+    assert "<h2>Metrics</h2>" in html_text
+    assert "<h2>Provenance</h2>" in html_text
+    assert "ndcg_at_k" in html_text
+    assert "abc123" in html_text
+    # Self-contained: no external asset references.
+    assert "http://" not in html_text and "https://" not in html_text
+
+    out = tmp_path / "report.html"
+    export_html({"run": result}, out)
+    assert "<h2>Metrics</h2>" in out.read_text(encoding="utf-8")

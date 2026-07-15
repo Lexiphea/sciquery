@@ -16,6 +16,14 @@ _SessionLocal: sessionmaker[Session] | None = None
 _SQLITE_ADDITIVE_COLUMNS = (
     ("papers", "keywords", "JSON"),
     ("citations", "venue", "VARCHAR"),
+    ("citations", "resolution_method", "VARCHAR"),
+    ("evaluation_runs", "code_commit", "VARCHAR"),
+    ("evaluation_runs", "code_dirty", "BOOLEAN"),
+    ("evaluation_runs", "dataset_hash", "VARCHAR"),
+    ("evaluation_runs", "config_hash", "VARCHAR"),
+    ("evaluation_runs", "random_seed", "INTEGER"),
+    ("evaluation_runs", "hardware", "JSON"),
+    ("evaluation_runs", "corpus_snapshot_id", "VARCHAR"),
 )
 
 

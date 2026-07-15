@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from sciquery.retrieval.base import RetrievalMode
+from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.base import SynthesisResult
 
 
@@ -27,6 +27,27 @@ class SearchRequest(BaseModel):
     query: str
     source: str | None = None
     max_results: int = 20
+
+
+class SearchDiagnostics(BaseModel):
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
+    candidate_counts: dict[str, int] = Field(default_factory=dict)
+    degradations: list[str] = Field(default_factory=list)
+
+
+class SearchRevisions(BaseModel):
+    embedding_model: str | None = None
+    index_revision: str | None = None
+
+
+class SearchResponse(BaseModel):
+    query: str
+    mode: str
+    operating_mode: str
+    search_run_id: str | None = None
+    diagnostics: SearchDiagnostics = Field(default_factory=SearchDiagnostics)
+    revisions: SearchRevisions = Field(default_factory=SearchRevisions)
+    results: list[RetrievedItem] = Field(default_factory=list)
 
 
 class SynthesizeRequest(BaseModel):
