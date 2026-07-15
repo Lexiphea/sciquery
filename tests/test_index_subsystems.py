@@ -41,6 +41,63 @@ def test_hnsw_add_search_persistence_and_growth(tmp_path: Path) -> None:
     assert results[0][1] > results[1][1]
 
 
+def test_hnsw_filtered_search_keeps_recall_when_few_match() -> None:
+    # The recall bug: matching vectors sit outside the unfiltered top-k. A
+    # post-filter over an unfiltered top-k would miss them; ANN-level filtering
+    # (allow=) must still return them at full k.
+    rng = np.random.default_rng(7)
+    dim = 16
+    n_common = 300  # unrelated vectors that dominate an unfiltered top-k
+    n_match = 20  # the few vectors that pass the filter
+    # Common vectors cluster tightly around the query (sim ~1.0); matching
+    # vectors are near-orthogonal (small fixed query component), so every match
+    # sits strictly outside the unfiltered top-k.
+    common_raw = np.zeros((n_common, dim), dtype=np.float32)
+    common_raw[:, 0] = 1.0
+    common_raw[:, 1:] = 0.02 * rng.standard_normal((n_common, dim - 1)).astype(np.float32)
+    common = _normalized(common_raw)
+    query = _normalized(np.array([[1.0, *([0.0] * (dim - 1))]], dtype=np.float32))[0]
+    match_raw = np.zeros((n_match, dim), dtype=np.float32)
+    match_raw[:, 0] = 0.2
+    match_raw[:, 1:] = rng.standard_normal((n_match, dim - 1)).astype(np.float32)
+    match = _normalized(match_raw)
+    vectors = np.vstack([common, match])
+    labels = list(range(n_common + n_match))
+    allowed = set(range(n_common, n_common + n_match))
+
+    index = HnswVectorIndex(dim=dim, initial_capacity=8, ef_search=32)
+    index.add(labels, vectors)
+
+    k = 10
+    unfiltered = {label for label, _ in index.search(query, k)}
+    assert not (unfiltered & allowed)  # unfiltered top-k has no matching item
+
+    filtered = index.search(query, k, allow=lambda label: label in allowed)
+    assert len(filtered) == k  # full k despite selectivity
+    assert all(label in allowed for label, _ in filtered)
+
+    sims = vectors @ query
+    exact = [int(i) for i in np.argsort(-sims) if int(i) in allowed][:k]
+    assert {label for label, _ in filtered} == set(exact)  # 1.0 filtered recall
+
+
+def test_hnsw_filtered_search_short_fills_when_matches_below_k() -> None:
+    rng = np.random.default_rng(11)
+    dim = 8
+    vectors = _normalized(rng.standard_normal((100, dim)).astype(np.float32))
+    index = HnswVectorIndex(dim=dim, initial_capacity=8, ef_search=32)
+    index.add(list(range(100)), vectors)
+
+    allowed = {3, 17, 42}  # only three items pass the filter
+    results = index.search(vectors[0], k=10, allow=lambda label: label in allowed)
+
+    assert len(results) == 3  # returns what exists instead of raising
+    assert {label for label, _ in results} == allowed
+
+    # ef is restored to its configured value after the filtered query.
+    assert index.search(vectors[0], k=1)[0][0] == 0
+
+
 def test_hnsw_readding_existing_id_replaces_vector() -> None:
     index = HnswVectorIndex(dim=2, initial_capacity=2, ef_search=20)
     index.add([7], np.asarray([[1.0, 0.0]], dtype=np.float32))
@@ -290,6 +347,72 @@ def test_manager_id_mapping_post_filter_and_persistence(tmp_path: Path) -> None:
 
     assert reloaded.search_papers(vectors[0], k=1)[0][0] == "p-old"
     assert reloaded.search_chunks(vectors[0], k=1)[0][0] == "c1"
+
+
+def test_manager_filtered_search_full_recall_at_ann_layer() -> None:
+    # Many papers, few matching the filter, matches outside the unfiltered
+    # top-k: manager.search_papers must still return them (ANN-level filter).
+    rng = np.random.default_rng(23)
+    dim = 12
+    n_recent, n_old = 15, 200
+    old_raw = np.zeros((n_old, dim), dtype=np.float32)
+    old_raw[:, 0] = 1.0
+    old_raw[:, 1:] = 0.02 * rng.standard_normal((n_old, dim - 1)).astype(np.float32)
+    old_vecs = _normalized(old_raw)
+    query = _normalized(np.array([[1.0, *([0.0] * (dim - 1))]], dtype=np.float32))[0]
+    recent_raw = np.zeros((n_recent, dim), dtype=np.float32)
+    recent_raw[:, 0] = 0.2
+    recent_raw[:, 1:] = rng.standard_normal((n_recent, dim - 1)).astype(np.float32)
+    recent_vecs = _normalized(recent_raw)
+    metadata = {
+        **{f"old-{i}": {"year": 2000} for i in range(n_old)},
+        **{f"recent-{j}": {"year": 2025} for j in range(n_recent)},
+    }
+    manager = IndexManager(
+        dim=dim,
+        metadata_lookup=lambda entity_id: metadata.get(entity_id),
+        initial_capacity=8,
+        ef_search=32,
+    )
+    manager.add_papers([f"old-{i}" for i in range(n_old)], old_vecs)
+    manager.add_papers([f"recent-{j}" for j in range(n_recent)], recent_vecs)
+
+    unfiltered = {pid for pid, _ in manager.search_papers(query, k=10)}
+    assert all(pid.startswith("old-") for pid in unfiltered)
+
+    filtered = manager.search_papers(query, k=10, filters={"year_min": 2024})
+    assert len(filtered) == 10  # full k
+    assert all(pid.startswith("recent-") for pid, _ in filtered)
+
+
+def test_manager_categories_filter_matches_field_of_study_or_keywords() -> None:
+    vectors = _normalized(
+        np.asarray([[1.0, 0.0], [0.9, 0.1], [0.8, 0.2]], dtype=np.float32)
+    )
+    metadata = {
+        "p1": {"year": 2024, "field_of_study": "Computer Science"},
+        "p2": {"year": 2024, "keywords": ["cs.LG", "stat.ML"]},
+        "p3": {"year": 2024, "field_of_study": "Biology", "keywords": ["q-bio"]},
+    }
+    manager = IndexManager(
+        dim=2,
+        metadata_lookup=lambda entity_id: metadata.get(entity_id),
+        initial_capacity=4,
+        ef_search=20,
+    )
+    manager.add_papers(["p1", "p2", "p3"], vectors)
+
+    hits = {
+        pid for pid, _ in manager.search_papers(vectors[0], k=3, filters={"categories": ["cs.lg"]})
+    }
+    assert hits == {"p2"}  # matches a keyword, case-insensitive
+    fos = {
+        pid
+        for pid, _ in manager.search_papers(
+            vectors[0], k=3, filters={"categories": ["computer science"]}
+        )
+    }
+    assert fos == {"p1"}  # matches field_of_study
 
 
 def test_manager_get_vectors_maps_entity_ids() -> None:

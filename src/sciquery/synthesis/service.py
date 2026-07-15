@@ -14,6 +14,7 @@ from sciquery.synthesis.evidence import (
     build_evidence_package,
     render_evidence_envelope,
 )
+from sciquery.synthesis.nli import NliScorer
 from sciquery.synthesis.prompts import (
     SYNTHESIS_SYSTEM_PROMPT,
     build_synthesis_prompt,
@@ -21,6 +22,7 @@ from sciquery.synthesis.prompts import (
 from sciquery.synthesis.schema import SCHEMA_VERSION, SynthesisDocument, extract_json_object
 from sciquery.synthesis.verification import (
     FAILED,
+    build_claim_support,
     classify_overall,
     status_from_legacy,
     verify_document,
@@ -48,6 +50,10 @@ class Synthesizer(BaseSynthesizer):
         max_spans_per_source: int = 3,
         max_evidence_tokens: int = 12000,
         output_tokens: int = 1500,
+        nli_enabled: bool = False,
+        nli_scorer: NliScorer | None = None,
+        nli_entailment_threshold: float = 0.6,
+        nli_partial_threshold: float = 0.3,
     ) -> None:
         self.provider = provider
         self.assembler = ContextAssembler(metadata_lookup, token_budget=token_budget)
@@ -58,6 +64,10 @@ class Synthesizer(BaseSynthesizer):
         self.max_spans_per_source = max_spans_per_source
         self.max_evidence_tokens = max_evidence_tokens
         self.output_tokens = output_tokens
+        self.nli_enabled = nli_enabled
+        self.nli_scorer = nli_scorer
+        self.nli_entailment_threshold = nli_entailment_threshold
+        self.nli_partial_threshold = nli_partial_threshold
 
     def synthesize(
         self, query: str, items: list[RetrievedItem], output_format: str
@@ -149,8 +159,14 @@ class Synthesizer(BaseSynthesizer):
                     },
                 )
 
+        support = build_claim_support(
+            nli_enabled=self.nli_enabled,
+            scorer=self.nli_scorer,
+            entailment_threshold=self.nli_entailment_threshold,
+            partial_threshold=self.nli_partial_threshold,
+        )
         claims, overall, unsupported_ratio, unverified_ratio, unknown_ids = verify_document(
-            document, package
+            document, package, support
         )
         answer = _REFUSAL if overall == FAILED else document.answer
         return SynthesisResult(
@@ -172,6 +188,8 @@ class Synthesizer(BaseSynthesizer):
                 "schema_valid": True,
                 "unknown_citation_ids": unknown_ids,
                 "retried": retried,
+                "verification_mode": support.mode,
+                "verification_degraded": support.degraded,
             },
         )
 

@@ -511,6 +511,10 @@ def test_synthesis_eval_and_fleiss_kappa() -> None:
         "unsupported": 2 / 3,
     }
     assert metrics["answers_refused"] == 1
+    # Coverage metrics: the lone source (p1) is cited by a claim, so source
+    # coverage is 1/1; only 1 of 3 claims carries a valid citation.
+    assert metrics["source_coverage"] == 1.0
+    assert metrics["citation_completeness"] == 1 / 3
 
     ratings = [
         [0, 0, 0, 0, 14],
@@ -525,6 +529,33 @@ def test_synthesis_eval_and_fleiss_kappa() -> None:
         [0, 2, 2, 3, 7],
     ]
     assert round(fleiss_kappa(ratings), 3) == 0.210
+
+
+def test_synthesis_coverage_metrics_partial() -> None:
+    # Two provided sources (p1, p2) but only p1 is cited; two claims but only
+    # one carries a valid citation. Hand-computed: coverage 1/2, completeness 1/2.
+    results = [
+        SynthesisResult(
+            answer="answer",
+            sources=[SourceRef(paper_id="p1"), SourceRef(paper_id="p2")],
+            source_map={"S1": "p1", "S2": "p2"},
+            claims=[
+                Claim(claim="cites p1", source_ids=["S1"], support_status="direct"),
+                Claim(claim="uncited", source_ids=[], support_status="unsupported"),
+            ],
+        ),
+    ]
+
+    metrics = evaluate_synthesis(results)
+
+    assert metrics["source_coverage"] == 0.5
+    assert metrics["citation_completeness"] == 0.5
+
+
+def test_synthesis_coverage_metrics_empty() -> None:
+    metrics = evaluate_synthesis([])
+    assert metrics["source_coverage"] == 0.0
+    assert metrics["citation_completeness"] == 0.0
 
 
 class FixedBenchmark(BaseBenchmark):

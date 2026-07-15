@@ -3,49 +3,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SciQuery — Research Console</title>
+  <title>SciQuery — Research Assistant</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #faf9f6;
+      --bg: #f4f6fc;
       --surface: #ffffff;
-      --surface-2: #f3f1ea;
-      --border: #e2ddd0;
-      --border-strong: #cfc9b9;
-      --ink: #1c1b18;
-      --ink-2: #625e54;
-      --ink-3: #928d80;
-      --accent: #2f6d6a;
-      --accent-ink: #ffffff;
-      --accent-soft: #e4eeec;
-      --direct: #4a7a49;
-      --unverified: #9a6b1f;
-      --unsupported: #a2483f;
-      --focus: #2f6d6a;
-      --radius: 8px;
-      --serif: "Charter", "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+      --surface-2: #eef1fa;
+      --border: #e2e6f3;
+      --border-strong: #ccd2e8;
+      --ink: #1a1d2b;
+      --ink-2: #565d76;
+      --ink-3: #8b92aa;
+      --primary: #5457e6;
+      --primary-ink: #ffffff;
+      --primary-soft: #e9eafd;
+      --ok: #1f9d6b;
+      --ok-soft: #e3f4ec;
+      --warn: #bd7d12;
+      --warn-soft: #f7edda;
+      --bad: #cf5348;
+      --bad-soft: #f8e6e3;
+      --radius: 16px;
+      --radius-sm: 10px;
+      --display: "ui-rounded", "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       --mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, Consolas, monospace;
-      --shadow: 0 1px 2px rgba(28, 27, 24, 0.05), 0 1px 3px rgba(28, 27, 24, 0.04);
+      --shadow-sm: 0 1px 2px rgba(26, 29, 43, 0.06), 0 1px 3px rgba(26, 29, 43, 0.05);
+      --shadow-lg: 0 12px 40px rgba(26, 29, 43, 0.14);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #15161a;
-        --surface: #1c1e23;
-        --surface-2: #24272d;
-        --border: #33373e;
-        --border-strong: #454a52;
-        --ink: #e9e7e1;
-        --ink-2: #a6a39b;
-        --ink-3: #74726b;
-        --accent: #5fb0aa;
-        --accent-ink: #10201f;
-        --accent-soft: #1e2f2e;
-        --direct: #79ad76;
-        --unverified: #d0a256;
-        --unsupported: #d67c72;
-        --focus: #5fb0aa;
-        --shadow: none;
+        --bg: #0f1219;
+        --surface: #171b24;
+        --surface-2: #1e2431;
+        --border: #2a3141;
+        --border-strong: #3b4356;
+        --ink: #e9ecf5;
+        --ink-2: #a5abc0;
+        --ink-3: #6d7488;
+        --primary: #8b8ef6;
+        --primary-ink: #10121c;
+        --primary-soft: #232741;
+        --ok: #4cc38a;
+        --ok-soft: #16281f;
+        --warn: #e0a23c;
+        --warn-soft: #2a2113;
+        --bad: #e0766b;
+        --bad-soft: #2c1a18;
+        --shadow-sm: none;
+        --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5);
       }
     }
 
@@ -58,835 +65,467 @@
       font: 15px/1.55 var(--sans);
       -webkit-font-smoothing: antialiased;
     }
-    a { color: var(--accent); text-decoration: none; }
+    a { color: var(--primary); text-decoration: none; }
     a:hover { text-decoration: underline; }
-    button { font: inherit; cursor: pointer; }
-    :focus-visible {
-      outline: 2px solid var(--focus);
-      outline-offset: 2px;
-      border-radius: 4px;
-    }
+    button { font: inherit; cursor: pointer; color: inherit; }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+    [hidden] { display: none !important; }
 
-    /* ---------- Header ---------- */
-    header {
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
-    }
-    .header-inner {
-      max-width: 1320px;
-      margin: 0 auto;
-      padding: 22px 28px 20px;
-    }
-    .wordmark {
-      display: flex;
-      align-items: baseline;
-      gap: 14px;
-      flex-wrap: wrap;
-    }
-    .wordmark h1 {
-      margin: 0;
-      font-family: var(--serif);
-      font-size: 27px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-    }
-    .wordmark .mark-dot { color: var(--accent); }
-    .tagline {
-      margin: 0;
-      color: var(--ink-2);
-      font-size: 13.5px;
-      font-style: italic;
-      font-family: var(--serif);
-    }
-
-    /* ---------- Controls ---------- */
-    .controls {
-      max-width: 1320px;
-      margin: 0 auto;
-      padding: 16px 28px 20px;
-    }
-    .search-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 10px;
-    }
-    .search-field {
-      position: relative;
-      display: flex;
-    }
-    .search-field input {
-      width: 100%;
-      height: 44px;
-      padding: 0 14px;
-      font-size: 15.5px;
-      color: var(--ink);
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-    }
-    .search-field input::placeholder { color: var(--ink-3); }
-    .search-actions { display: flex; gap: 8px; }
+    /* ---------- Buttons ---------- */
     .btn {
-      height: 44px;
-      padding: 0 18px;
-      border-radius: var(--radius);
-      border: 1px solid var(--accent);
-      background: var(--accent);
-      color: var(--accent-ink);
-      font-weight: 600;
-      font-size: 14.5px;
-      white-space: nowrap;
-      transition: filter .12s ease;
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      height: 44px; padding: 0 20px;
+      border-radius: 999px; border: 1px solid transparent;
+      font-weight: 600; font-size: 14.5px; white-space: nowrap;
+      transition: filter .12s ease, background .12s ease, border-color .12s ease;
     }
-    .btn:hover { filter: brightness(0.94); }
+    .btn.primary { background: var(--primary); color: var(--primary-ink); }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.ghost { background: var(--surface); color: var(--primary); border-color: var(--border-strong); }
+    .btn.ghost:hover { background: var(--primary-soft); }
+    .btn.small { height: 36px; padding: 0 15px; font-size: 13.5px; }
     .btn:disabled { opacity: .5; cursor: default; filter: none; }
-    .btn.ghost {
-      background: var(--surface);
-      color: var(--accent);
-      border-color: var(--border-strong);
-    }
-    .btn.ghost:hover { background: var(--accent-soft); filter: none; }
 
-    .filters {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      gap: 14px 18px;
-      margin-top: 14px;
+    /* ---------- Top bar ---------- */
+    .topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+    .bar-inner { max-width: 1080px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand .glyph {
+      width: 30px; height: 30px; border-radius: 9px;
+      display: grid; place-items: center;
+      background: var(--primary); color: var(--primary-ink);
+      font-family: var(--display); font-weight: 700; font-size: 17px;
     }
-    .ingest-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-top: 16px;
+    .brand h1 { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+    .nav-btn { background: none; border: 0; color: var(--ink-2); font-weight: 600; font-size: 14px; padding: 8px 10px; border-radius: 8px; }
+    .nav-btn:hover { color: var(--ink); background: var(--surface-2); }
+
+    /* ---------- Ask hero ---------- */
+    main { max-width: 1080px; margin: 0 auto; padding: 0 24px 72px; }
+    .ask { padding: 34px 0 22px; }
+    .ask-title { margin: 0 0 4px; font-family: var(--display); font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+    .ask-lede { margin: 0 0 20px; color: var(--ink-2); font-size: 15.5px; max-width: 60ch; }
+    .ask-box {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--surface); border: 1.5px solid var(--border-strong);
+      border-radius: var(--radius); padding: 8px 8px 8px 18px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color .12s ease, box-shadow .12s ease;
     }
+    .ask-box:focus-within { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+    .ask-box input {
+      flex: 1 1 auto; min-width: 0; height: 40px; border: 0; background: none;
+      color: var(--ink); font-size: 16px;
+    }
+    .ask-box input:focus { outline: none; }
+    .ask-box input::placeholder { color: var(--ink-3); }
+    .ask-actions { display: flex; gap: 8px; flex: none; }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 16px; }
+    .ctl { display: flex; align-items: center; gap: 8px; }
+    .ctl-label { font-size: 12px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
+    .seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px; gap: 2px; }
+    .seg button { border: 0; background: none; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+    .seg button[aria-pressed="true"] { background: var(--surface); color: var(--primary); box-shadow: var(--shadow-sm); }
+    .years input { width: 66px; height: 34px; padding: 0 8px; text-align: center; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; }
+    .years .dash { color: var(--ink-3); }
+
+    details.adv, details.grow { margin-top: 14px; }
+    details > summary.disclose {
+      list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 13px; font-weight: 600; color: var(--ink-2); user-select: none;
+    }
+    summary.disclose::-webkit-details-marker { display: none; }
+    summary.disclose::before { content: "›"; font-size: 16px; line-height: 1; transition: transform .12s ease; color: var(--ink-3); }
+    details[open] > summary.disclose::before { transform: rotate(90deg); }
+    select, .field-input {
+      height: 34px; padding: 0 10px; font: inherit; font-size: 13.5px; color: var(--ink);
+      background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px;
+    }
+    select { cursor: pointer; min-width: 150px; }
+    .adv-grid { display: flex; flex-wrap: wrap; gap: 12px 18px; margin-top: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .adv-grid .field { display: flex; flex-direction: column; gap: 5px; }
+    .adv-grid .field > label { font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
+    .adv-grid .field input { width: 88px; }
+
+    /* ---------- Grow the corpus ---------- */
+    .grow-body { margin-top: 12px; display: grid; grid-template-columns: 1fr; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 16px; }
+    .grow-card h3 { margin: 0 0 4px; font-family: var(--display); font-size: 14.5px; font-weight: 700; }
+    .grow-card p { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+    .inline-form { display: flex; flex-wrap: wrap; gap: 8px; }
+    .inline-form input[type="text"], .inline-form input[type="search"] { flex: 1 1 190px; min-width: 0; height: 38px; padding: 0 12px; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
+    .inline-form input[type="number"] { width: 78px; height: 38px; padding: 0 10px; text-align: center; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
     .drop-zone {
-      min-height: 52px;
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 9px;
-      padding: 9px 14px;
-      color: var(--ink-2);
-      background: var(--surface);
-      border: 1px dashed var(--border-strong);
-      border-radius: var(--radius);
-      cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      min-height: 56px; padding: 12px 16px; text-align: center;
+      color: var(--ink-2); background: var(--surface-2);
+      border: 1.5px dashed var(--border-strong); border-radius: 11px; cursor: pointer;
       transition: border-color .12s ease, background .12s ease, color .12s ease;
     }
-    .drop-zone:hover, .drop-zone.dragging {
-      color: var(--accent);
-      border-color: var(--accent);
-      background: var(--accent-soft);
-    }
+    .drop-zone:hover, .drop-zone.dragging { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
     .drop-zone.uploading { cursor: wait; opacity: .7; }
     .drop-zone .upload-icon { font-size: 20px; line-height: 1; }
     .drop-zone strong { color: var(--ink); font-weight: 600; }
-    .drop-zone-status {
-      min-width: 220px;
-      color: var(--ink-3);
-      font-size: 12.5px;
-    }
-    .drop-zone-status.success { color: var(--direct); }
-    .drop-zone-status.error { color: var(--unsupported); }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    .field > label {
-      font-size: 11.5px;
-      font-weight: 600;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-    }
-    select, .num input {
-      height: 36px;
-      padding: 0 10px;
-      font: inherit;
-      font-size: 14px;
-      color: var(--ink);
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      border-radius: 6px;
-    }
-    select { min-width: 170px; cursor: pointer; }
-    .year-range { display: flex; align-items: center; gap: 6px; }
-    .year-range input { width: 72px; }
-    .num input { width: 68px; text-align: center; }
-    .year-range .sep { color: var(--ink-3); }
+    .status-line { font-size: 12.5px; color: var(--ink-3); margin-top: 8px; }
+    .status-line.success { color: var(--ok); }
+    .status-line.error { color: var(--bad); }
+    .divider { height: 1px; background: var(--border); margin: 2px 0; }
 
-    /* ---------- Layout ---------- */
-    main {
-      max-width: 1320px;
-      margin: 0 auto;
-      padding: 8px 28px 48px;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 396px;
-      gap: 26px;
-      align-items: start;
-    }
-    .col-results { min-width: 0; }
-    aside {
-      position: sticky;
-      top: 18px;
-      min-width: 0;
-    }
-
-    .col-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 6px 2px 12px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 14px;
-    }
-    .col-head h2 {
-      margin: 0;
-      font-family: var(--serif);
-      font-size: 15px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-    }
-    .col-head .meta { color: var(--ink-3); font-size: 12.5px; }
-
-    /* ---------- States ---------- */
+    /* ---------- Feed / states ---------- */
     .state {
-      padding: 30px 20px;
-      text-align: center;
-      color: var(--ink-2);
-      font-size: 14px;
-      border: 1px dashed var(--border-strong);
-      border-radius: var(--radius);
-      background: var(--surface);
+      padding: 40px 24px; text-align: center; color: var(--ink-2); font-size: 14.5px;
+      border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface);
     }
-    .state.error {
-      color: var(--unsupported);
-      border-color: var(--unsupported);
-      border-style: solid;
-      background: var(--surface);
-      text-align: left;
-    }
-    .state.error strong { display: block; margin-bottom: 3px; font-family: var(--serif); }
-    .state .spinner {
-      display: inline-block;
-      width: 15px; height: 15px;
-      margin-right: 8px;
-      vertical-align: -2px;
-      border: 2px solid var(--border-strong);
-      border-top-color: var(--accent);
-      border-radius: 50%;
-      animation: spin .7s linear infinite;
-    }
+    .state.error { color: var(--bad); border-style: solid; border-color: var(--bad); text-align: left; }
+    .state.error strong { display: block; margin-bottom: 3px; font-family: var(--display); }
+    .state .big { display: block; font-family: var(--display); font-size: 17px; color: var(--ink); margin-bottom: 6px; }
+    .spinner { display: inline-block; width: 15px; height: 15px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--border-strong); border-top-color: var(--primary); border-radius: 50%; animation: spin .7s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    .section-label { display: flex; align-items: baseline; gap: 10px; margin: 26px 2px 12px; }
+    .section-label h2 { margin: 0; font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
+    .section-label .meta { color: var(--ink-3); font-size: 12.5px; }
+
+    /* ---------- Answer card ---------- */
+    .answer-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; margin-top: 8px; }
+    .answer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+    .answer-head h2 { margin: 0; font-family: var(--display); font-size: 17px; font-weight: 700; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 999px; border: 1px solid transparent; }
+    .badge .dot { width: 8px; height: 8px; border-radius: 50%; }
+    .badge.verified { color: var(--ok); background: var(--ok-soft); }
+    .badge.verified .dot { background: var(--ok); }
+    .badge.partial { color: var(--warn); background: var(--warn-soft); }
+    .badge.partial .dot { background: var(--warn); }
+    .badge.failed { color: var(--bad); background: var(--bad-soft); }
+    .badge.failed .dot { background: var(--bad); }
+    .answer-body { padding: 18px 20px 20px; }
+    .answer { font-size: 15.5px; line-height: 1.7; color: var(--ink); }
+    .answer p { margin: 0 0 12px; }
+    .answer h4 { margin: 16px 0 8px; font-family: var(--display); font-size: 15px; }
+    .answer ul { margin: 0 0 12px; padding-left: 20px; }
+    .answer li { margin-bottom: 4px; }
+    .cite { font-family: var(--mono); font-size: 0.8em; font-weight: 600; color: var(--primary); background: var(--primary-soft); padding: 1px 5px; border-radius: 6px; vertical-align: 1px; cursor: pointer; }
+    .cite:hover { text-decoration: none; filter: brightness(1.05); }
+    .cite.invalid { color: var(--bad); background: transparent; text-decoration: line-through; cursor: help; }
+
+    .callout { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: 13.5px; color: var(--ink); }
+    .callout strong { color: var(--warn); }
+
+    .claims { margin-top: 18px; }
+    .claims-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+    .claims-head h3, .sources h3, .subhead { margin: 0; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2); }
+    .legend .dot { width: 8px; height: 8px; border-radius: 50%; }
+    .dot.direct { background: var(--ok); }
+    .dot.cited_unverified { background: var(--warn); }
+    .dot.unsupported { background: var(--bad); }
+    .claim { font-size: 13.5px; line-height: 1.5; padding: 8px 0 8px 12px; border-left: 3px solid var(--border-strong); color: var(--ink-2); }
+    .claim.direct { border-left-color: var(--ok); }
+    .claim.cited_unverified { border-left-color: var(--warn); }
+    .claim.unsupported { border-left-color: var(--bad); }
+    .claim .refs { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
+    .claim .status { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-left: 6px; vertical-align: 1px; }
+    .claim.direct .status { color: var(--ok); }
+    .claim.cited_unverified .status { color: var(--warn); }
+    .claim.unsupported .status { color: var(--bad); }
+
+    .sources { margin-top: 20px; }
+    .sources h3 { margin-bottom: 10px; }
+    .source { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+    .source .s-num { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--primary); padding-top: 1px; }
+    .source.flash { animation: flash 1.1s ease; border-radius: 8px; }
+    @keyframes flash { 0%, 30% { background: var(--primary-soft); } 100% { background: transparent; } }
+    .source .s-title { font-family: var(--display); font-weight: 600; font-size: 14.5px; line-height: 1.35; color: var(--primary); cursor: pointer; }
+    .source .s-title:hover { text-decoration: underline; }
+    .source .s-sub { font-size: 12.5px; color: var(--ink-3); margin-top: 1px; }
+    .source .s-ctx { margin-top: 5px; font-size: 12.5px; color: var(--ink-2); font-style: italic; padding-left: 10px; border-left: 2px solid var(--border); }
+
+    details.diag { margin-top: 16px; }
+    details.diag > summary.disclose { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
+    .metrics { display: flex; flex-wrap: wrap; gap: 16px 24px; margin-top: 12px; padding-top: 4px; }
+    .metric { display: flex; flex-direction: column; gap: 2px; }
+    .metric .m-val { font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--ink); }
+    .metric .m-lbl { font-size: 11px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
+    .metric.warn .m-val { color: var(--bad); }
 
     /* ---------- Result cards ---------- */
     .stack { display: flex; flex-direction: column; gap: 12px; }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-    }
-    .result {
-      padding: 15px 16px 14px;
-      cursor: pointer;
-      border-left: 3px solid transparent;
-      transition: border-color .12s ease, background .12s ease;
-    }
-    .result:hover { background: var(--surface-2); }
-    .result.active { border-left-color: var(--accent); background: var(--surface-2); }
-    .result-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 12px;
-    }
-    .result h3 {
-      margin: 0 0 3px;
-      font-family: var(--serif);
-      font-size: 16.5px;
-      font-weight: 600;
-      line-height: 1.32;
-    }
-    .result .paper-meta {
-      font-size: 12.5px;
-      color: var(--ink-2);
-      line-height: 1.5;
-    }
+    .result { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 16px 18px; cursor: pointer; transition: border-color .12s ease, transform .08s ease; }
+    .result:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .result:active { transform: none; }
+    .result-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .result h3 { margin: 0 0 4px; font-family: var(--display); font-size: 16.5px; font-weight: 600; line-height: 1.32; }
+    .result .paper-meta { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
     .result .paper-meta .dim { color: var(--ink-3); }
-    .score-chip {
-      flex: none;
-      font-family: var(--mono);
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--accent);
-      background: var(--accent-soft);
-      padding: 3px 8px;
-      border-radius: 5px;
-      white-space: nowrap;
-    }
-    .snippet {
-      margin: 9px 0 0;
-      font-size: 13.5px;
-      color: var(--ink-2);
-      line-height: 1.55;
-      display: -webkit-box;
-      -webkit-line-clamp: 3;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-    .explain {
-      margin-top: 9px;
-      font-size: 12.5px;
-      color: var(--ink-3);
-      display: flex;
-      align-items: baseline;
-      gap: 6px;
-    }
-    .explain .lbl { font-weight: 600; color: var(--ink-2); }
-
+    .score-chip { flex: none; font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--primary); background: var(--primary-soft); padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
+    .snippet { margin: 10px 0 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .pills { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--border); padding: 3px 9px; border-radius: 999px; }
+    a.pill:hover { border-color: var(--border-strong); color: var(--primary); text-decoration: none; }
     details.breakdown { margin-top: 10px; }
-    details.breakdown > summary {
-      list-style: none;
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      user-select: none;
-    }
-    details.breakdown > summary::-webkit-details-marker { display: none; }
-    details.breakdown > summary::before {
-      content: "▸";
-      font-size: 10px;
-      transition: transform .12s ease;
-    }
-    details.breakdown[open] > summary::before { transform: rotate(90deg); }
-    .signals {
-      margin-top: 10px;
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      gap: 6px 10px;
-      align-items: center;
-    }
-    .signals .sig-name {
-      font-size: 12px;
-      color: var(--ink-2);
-      font-family: var(--mono);
-    }
-    .bar-track {
-      height: 6px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .bar-fill { height: 100%; background: var(--accent); border-radius: 3px; }
-    .signals .sig-val {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--ink-3);
-      text-align: right;
-    }
+    details.breakdown > summary.disclose { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
+    .why { margin-top: 8px; font-size: 12.5px; color: var(--ink-3); }
+    .why .lbl { font-weight: 600; color: var(--ink-2); }
+    .signals { margin-top: 10px; display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; }
+    .signals .sig-name { font-size: 12px; color: var(--ink-2); font-family: var(--mono); }
+    .bar-track { height: 6px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--primary); }
+    .signals .sig-val { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); text-align: right; }
 
-    /* ---------- Detail panel ---------- */
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      max-height: calc(100vh - 40px);
-      overflow-y: auto;
+    /* ---------- Drawer (citations view) ---------- */
+    .scrim { position: fixed; inset: 0; background: rgba(16, 18, 28, 0.42); z-index: 40; opacity: 0; transition: opacity .18s ease; }
+    .scrim.show { opacity: 1; }
+    .drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100%);
+      background: var(--surface); border-left: 1px solid var(--border);
+      box-shadow: var(--shadow-lg); z-index: 41;
+      transform: translateX(100%); transition: transform .22s ease;
+      display: flex; flex-direction: column;
     }
-    .panel-body { padding: 18px 18px 20px; }
-    .detail-title {
-      margin: 0 0 6px;
-      font-family: var(--serif);
-      font-size: 19px;
-      font-weight: 600;
-      line-height: 1.3;
-    }
-    .detail-sub {
-      font-size: 13px;
-      color: var(--ink-2);
-      line-height: 1.5;
-    }
-    .detail-ids {
-      margin-top: 8px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .id-pill {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--ink-2);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      padding: 2px 7px;
-      border-radius: 4px;
-    }
-    a.id-pill:hover { border-color: var(--border-strong); text-decoration: none; }
+    .drawer.show { transform: translateX(0); }
+    .drawer-head { padding: 20px 22px 14px; border-bottom: 1px solid var(--border); }
+    .drawer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .drawer-close { flex: none; width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2); font-size: 18px; line-height: 1; display: grid; place-items: center; }
+    .drawer-close:hover { color: var(--ink); border-color: var(--border-strong); }
+    .drawer-title { margin: 0 0 6px; font-family: var(--display); font-size: 19px; font-weight: 700; line-height: 1.3; padding-right: 8px; }
+    .drawer-sub { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+    .drawer-abstract { margin-top: 12px; font-size: 13.5px; line-height: 1.6; color: var(--ink); }
+    .tabs { display: flex; gap: 4px; padding: 10px 16px 0; border-bottom: 1px solid var(--border); }
+    .tab { border: 0; background: none; padding: 10px 12px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+    .tab .count { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); margin-left: 5px; }
+    .tab[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
+    .tab[aria-selected="true"] .count { color: var(--primary); }
+    .drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 16px 22px 28px; }
+    .ref-list { display: flex; flex-direction: column; gap: 12px; }
+    .ref { padding-left: 12px; border-left: 2px solid var(--border-strong); }
+    .ref.resolved { border-left-color: var(--ok); }
+    .ref-title { font-weight: 600; font-size: 14px; line-height: 1.4; color: var(--ink); }
+    .ref-title.link { color: var(--primary); cursor: pointer; }
+    .ref-title.link:hover { text-decoration: underline; }
+    .ref-tags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .tag { font-size: 10.5px; font-family: var(--mono); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--ink-3); }
+    .tag.resolved { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: var(--ok-soft); }
+    .tag.unresolved { color: var(--ink-3); }
+    .ref-ctx { margin-top: 6px; font-size: 12.5px; color: var(--ink-2); font-style: italic; padding-left: 10px; border-left: 2px solid var(--border); }
+    .ref-ctx::before { content: "\201C"; }
+    .ref-ctx::after { content: "\201D"; }
+    .empty-tab { text-align: center; padding: 28px 16px; }
+    .empty-tab .big { display: block; font-family: var(--display); font-size: 15px; color: var(--ink); margin-bottom: 6px; }
+    .empty-tab p { margin: 0 0 14px; font-size: 13px; color: var(--ink-2); }
 
-    /* ---------- Operations disclosure ---------- */
-    .ops { margin-top: 14px; }
-    .ops > summary {
-      cursor: pointer;
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-    }
-    .ops-grid {
-      margin-top: 12px;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 14px;
-    }
-    .ops-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px 14px 16px;
-    }
-    .ops-card h3 {
-      margin: 0 0 10px;
-      font-family: var(--serif);
-      font-size: 15px;
-      font-weight: 600;
-    }
+    /* ---------- Operations panel ---------- */
+    .ops-panel { position: fixed; top: 64px; right: 20px; width: min(380px, calc(100% - 32px)); z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 16px 18px 18px; }
+    .ops-panel h2 { margin: 0 0 4px; font-family: var(--display); font-size: 16px; font-weight: 700; }
+    .ops-panel .ops-lede { margin: 0 0 14px; font-size: 12.5px; color: var(--ink-2); }
+    .ops-card + .ops-card { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+    .ops-card h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
     .ops-controls { display: flex; gap: 8px; margin-bottom: 10px; }
-    .ops-controls input {
-      flex: 1 1 auto;
-      min-width: 0;
-      height: 34px;
-      padding: 0 10px;
-      font: inherit;
-      color: var(--ink);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-    }
-    .ops-out {
-      font-size: 13px;
-      color: var(--ink-2);
-      line-height: 1.5;
-    }
+    .ops-controls input { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 10px; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
+    .ops-out { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
     .ops-out .ops-line { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
-    .ops-out .ops-key { color: var(--ink-3); min-width: 110px; }
-    .ops-out.error { color: var(--unsupported); }
-    .detail-section { margin-top: 20px; }
-    .detail-section > h4 {
-      margin: 0 0 8px;
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 5px;
-    }
-    .detail-section > h4 .count {
-      color: var(--ink-3);
-      font-weight: 600;
-    }
-    .abstract { font-size: 13.5px; color: var(--ink); line-height: 1.6; }
-    .ref-list { display: flex; flex-direction: column; gap: 9px; }
-    .ref {
-      font-size: 13px;
-      line-height: 1.45;
-      padding-left: 11px;
-      border-left: 2px solid var(--border-strong);
-    }
-    .ref .ref-title { font-weight: 600; color: var(--ink); }
-    .ref .ref-title.link { color: var(--accent); cursor: pointer; }
-    .ref .ref-title.link:hover { text-decoration: underline; }
-    .ref .ref-sub { color: var(--ink-3); font-size: 12px; margin-top: 1px; }
-    .ref .ctx {
-      margin-top: 4px;
-      font-size: 12.5px;
-      color: var(--ink-2);
-      font-style: italic;
-      font-family: var(--serif);
-    }
-    .ref .ctx::before { content: "“"; }
-    .ref .ctx::after { content: "”"; }
-    .intent-tag {
-      display: inline-block;
-      font-size: 10.5px;
-      font-family: var(--mono);
-      color: var(--ink-3);
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      padding: 0 5px;
-      margin-left: 6px;
-      vertical-align: 1px;
-    }
-    .empty-line { color: var(--ink-3); font-size: 13px; font-style: italic; }
+    .ops-out .ops-key { color: var(--ink-3); min-width: 108px; }
+    .ops-out.error { color: var(--bad); }
 
-    /* ---------- Synthesis ---------- */
-    .synth {
-      margin-bottom: 18px;
-      border-color: var(--border-strong);
-    }
-    .synth-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 18px;
-      border-bottom: 1px solid var(--border);
-    }
-    .synth-head h2 {
-      margin: 0;
-      font-family: var(--serif);
-      font-size: 17px;
-      font-weight: 600;
-    }
-    .synth-head .fmt { font-size: 12px; color: var(--ink-3); font-family: var(--mono); }
-    .synth-head .meta { display: flex; align-items: center; gap: 10px; }
-    .verify-badge {
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      text-transform: uppercase;
-      padding: 3px 9px;
-      border-radius: 999px;
-      border: 1px solid currentColor;
-      font-family: var(--mono);
-    }
-    .verify-badge.verified { color: var(--direct); }
-    .verify-badge.partial { color: var(--unverified); }
-    .verify-badge.failed { color: var(--unsupported); }
-    .synth-body { padding: 16px 18px 18px; }
-    .answer {
-      font-size: 15px;
-      line-height: 1.68;
-      color: var(--ink);
-    }
-    .answer p { margin: 0 0 12px; }
-    .answer h4 {
-      margin: 16px 0 8px;
-      font-family: var(--serif);
-      font-size: 15px;
-    }
-    .answer ul { margin: 0 0 12px; padding-left: 20px; }
-    .answer li { margin-bottom: 4px; }
-    .cite {
-      font-family: var(--mono);
-      font-size: 0.82em;
-      font-weight: 600;
-      color: var(--accent);
-      background: var(--accent-soft);
-      padding: 1px 4px;
-      border-radius: 4px;
-      vertical-align: 1px;
-      cursor: pointer;
-    }
-    .cite:hover { text-decoration: none; filter: brightness(0.95); }
-    .cite.invalid { color: var(--unsupported); background: transparent; text-decoration: line-through; }
+    /* ---------- Toast ---------- */
+    .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(12px); z-index: 50; background: var(--ink); color: var(--bg); padding: 11px 18px; border-radius: 999px; font-size: 13.5px; font-weight: 500; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; max-width: min(90vw, 460px); }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    .synth-metrics {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 18px 26px;
-      margin-top: 16px;
-      padding-top: 14px;
-      border-top: 1px solid var(--border);
-    }
-    .metric { display: flex; flex-direction: column; gap: 2px; }
-    .metric .m-val {
-      font-family: var(--mono);
-      font-size: 17px;
-      font-weight: 600;
-      color: var(--ink);
-    }
-    .metric .m-lbl {
-      font-size: 11px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-    }
-    .metric.warn .m-val { color: var(--unsupported); }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-    .claims { margin-top: 18px; }
-    .claims-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 10px;
-    }
-    .claims-head h3 {
-      margin: 0;
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-    }
-    .legend { display: flex; gap: 14px; flex-wrap: wrap; }
-    .legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-    .dot.direct { background: var(--direct); }
-    .dot.cited_unverified { background: var(--unverified); }
-    .dot.unsupported { background: var(--unsupported); }
-    .claim {
-      font-size: 13px;
-      line-height: 1.5;
-      padding: 7px 0 7px 12px;
-      border-left: 2px solid var(--border-strong);
-      color: var(--ink-2);
-    }
-    .claim.direct { border-left-color: var(--direct); }
-    .claim.cited_unverified { border-left-color: var(--unverified); }
-    .claim.unsupported { border-left-color: var(--unsupported); }
-    .claim .status {
-      display: inline-block;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      margin-left: 6px;
-      vertical-align: 1px;
-    }
-    .claim.direct .status { color: var(--direct); }
-    .claim.cited_unverified .status { color: var(--unverified); }
-    .claim.unsupported .status { color: var(--unsupported); }
-
-    /* ---------- Sources ---------- */
-    .sources { margin-top: 20px; }
-    .sources > h3 {
-      margin: 0 0 10px;
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--ink-3);
-    }
-    .source {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 10px;
-      padding: 9px 0;
-      border-top: 1px solid var(--border);
-    }
-    .source .s-num {
-      font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--accent);
-      padding-top: 1px;
-    }
-    .source.flash { animation: flash 1.1s ease; }
-    @keyframes flash {
-      0%, 30% { background: var(--accent-soft); }
-      100% { background: transparent; }
-    }
-    .source .s-title {
-      font-family: var(--serif);
-      font-weight: 600;
-      font-size: 14px;
-      line-height: 1.35;
-      color: var(--accent);
-      cursor: pointer;
-    }
-    .source .s-title:hover { text-decoration: underline; }
-    .source .s-sub { font-size: 12px; color: var(--ink-3); margin-top: 1px; }
-    .source .s-ctx {
-      margin-top: 4px;
-      font-size: 12.5px;
-      color: var(--ink-2);
-      font-style: italic;
-      font-family: var(--serif);
-    }
-
-    .visually-hidden {
-      position: absolute; width: 1px; height: 1px;
-      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-    }
-
-    @media (max-width: 900px) {
-      .header-inner, .controls, main { padding-left: 18px; padding-right: 18px; }
-      main {
-        grid-template-columns: 1fr;
-        gap: 20px;
-      }
-      aside { position: static; }
-      .panel { max-height: none; }
-      .search-row { grid-template-columns: 1fr; }
-      .search-actions { }
-      .search-actions .btn { flex: 1; }
-      .filters { gap: 12px 14px; }
-      select { min-width: 150px; }
-      .ingest-row { align-items: stretch; flex-direction: column; }
-      .drop-zone-status { min-width: 0; }
+    @media (max-width: 768px) {
+      .bar-inner, main { padding-left: 16px; padding-right: 16px; }
+      .ask-box { flex-wrap: wrap; padding: 12px; }
+      .ask-box input { flex-basis: 100%; }
+      .ask-actions { width: 100%; }
+      .ask-actions .btn { flex: 1; }
+      .ops-panel { top: 60px; right: 12px; left: 12px; width: auto; }
+      .drawer { width: 100%; }
+      .ask-title { font-size: 24px; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="header-inner">
-      <div class="wordmark">
-        <h1>SciQuery<span class="mark-dot">.</span></h1>
-        <p class="tagline">Graph-aware retrieval and grounded synthesis over the research literature.</p>
+  <header class="topbar">
+    <div class="bar-inner">
+      <div class="brand">
+        <span class="glyph" aria-hidden="true">Sc</span>
+        <h1>SciQuery</h1>
       </div>
+      <button type="button" class="nav-btn" id="ops-toggle" aria-expanded="false" aria-controls="ops-panel">Operations</button>
     </div>
   </header>
 
-  <div class="controls">
-    <form id="search-form" autocomplete="off">
-      <div class="search-row">
-        <div class="search-field">
-          <input id="query" name="query" type="search" required
-                 placeholder="Ask a research question — e.g. how does citation-graph expansion affect retrieval recall?">
-        </div>
-        <div class="search-actions">
-          <button type="submit" class="btn" id="search-btn">Search</button>
-          <button type="button" class="btn ghost" id="synth-btn">Synthesize</button>
-        </div>
-      </div>
+  <main>
+    <section class="ask">
+      <h1 class="ask-title">Ask the literature.</h1>
+      <p class="ask-lede">Get a grounded answer with every claim traced to a source, then dig into who cites whom.</p>
 
-      <div class="filters">
-        <div class="field">
-          <label for="mode">Retrieval mode</label>
-          <select id="mode" name="mode">
-            <option value="hybrid" selected>Hybrid (dense + BM25 + graph)</option>
-            <option value="semantic_only">Semantic (dense only)</option>
-            <option value="baseline_bm25">BM25 (keyword baseline)</option>
-            <option value="graph_expanded">Graph-expanded</option>
-            <option value="citation_only">Citation graph only</option>
-            <option value="ablation_no_graph">Ablation — no graph</option>
-            <option value="ablation_no_reranker">Ablation — no reranker</option>
-          </select>
+      <form id="ask-form" autocomplete="off">
+        <div class="ask-box">
+          <input id="query" name="query" type="search" required
+                 placeholder="e.g. How does citation-graph expansion affect retrieval recall?">
+          <div class="ask-actions">
+            <button type="submit" class="btn primary" id="ask-btn">Ask</button>
+            <button type="button" class="btn ghost" id="search-btn">Search papers</button>
+          </div>
         </div>
-        <div class="field num">
-          <label for="top-k">Top-K</label>
-          <input id="top-k" name="top-k" type="number" min="1" max="50" value="8" inputmode="numeric">
-        </div>
-        <div class="field">
-          <label for="year-min">Year range</label>
-          <div class="year-range">
+
+        <div class="controls">
+          <div class="ctl">
+            <span class="ctl-label">Depth</span>
+            <div class="seg" id="mode-seg" role="group" aria-label="Search depth">
+              <button type="button" data-mode="fast" aria-pressed="false">Fast</button>
+              <button type="button" data-mode="balanced" aria-pressed="true">Balanced</button>
+              <button type="button" data-mode="deep" aria-pressed="false">Deep</button>
+            </div>
+          </div>
+          <div class="ctl years">
+            <span class="ctl-label">Years</span>
             <input id="year-min" type="number" min="1900" max="2100" placeholder="from" inputmode="numeric" aria-label="Year from">
-            <span class="sep">—</span>
+            <span class="dash">–</span>
             <input id="year-max" type="number" min="1900" max="2100" placeholder="to" inputmode="numeric" aria-label="Year to">
           </div>
         </div>
-        <div class="field">
-          <label for="output-format">Synthesis format</label>
-          <select id="output-format" name="output-format">
-            <option value="literature_summary" selected>Literature summary</option>
-            <option value="direct_answer">Direct answer</option>
-            <option value="related_work">Related work</option>
-            <option value="method_comparison">Method comparison</option>
-            <option value="research_gap_summary">Research-gap summary</option>
-          </select>
-        </div>
-      </div>
-    </form>
-    <div class="ingest-row">
-      <label class="drop-zone" id="pdf-drop-zone" for="pdf-file" role="button" tabindex="0">
-        <span class="upload-icon" aria-hidden="true">&#8679;</span>
-        <span><strong>Drop a PDF here</strong> or click to browse <small>(max 50 MB)</small></span>
-        <input class="visually-hidden" id="pdf-file" type="file" accept="application/pdf,.pdf">
-      </label>
-      <div class="drop-zone-status" id="upload-status" role="status" aria-live="polite">Add a paper to the searchable corpus.</div>
-    </div>
-    <details class="ops">
-      <summary>Operations</summary>
-      <div class="ops-grid">
-        <section class="ops-card" aria-label="Job status">
-          <h3>Ingestion job status</h3>
-          <div class="ops-controls">
-            <input id="job-id" type="text" placeholder="job id" aria-label="Job id" autocomplete="off">
-            <button type="button" class="btn ghost" id="job-check">Check</button>
-          </div>
-          <div class="ops-out" id="job-out">Enter a job id to poll its status.</div>
-        </section>
-        <section class="ops-card" aria-label="Evaluation">
-          <h3>Evaluation · corpus snapshots</h3>
-          <div class="ops-controls">
-            <button type="button" class="btn ghost" id="eval-refresh">Refresh</button>
-          </div>
-          <div class="ops-out" id="eval-out">Refresh to list evaluation corpus snapshots.</div>
-        </section>
-      </div>
-    </details>
-  </div>
 
-  <main>
-    <section class="col-results" aria-label="Results and synthesis">
-      <div class="col-head">
-        <h2>Results</h2>
-        <span class="meta" id="results-meta"></span>
-      </div>
-      <div id="synth-region"></div>
-      <div id="results-region">
-        <div class="state">Enter a research question above to retrieve ranked passages.</div>
-      </div>
+        <details class="adv">
+          <summary class="disclose">Advanced</summary>
+          <div class="adv-grid">
+            <div class="field">
+              <label for="retrieval-mode">Retrieval channels</label>
+              <select id="retrieval-mode">
+                <option value="hybrid" selected>Hybrid (dense + BM25 + graph)</option>
+                <option value="semantic_only">Semantic (dense only)</option>
+                <option value="baseline_bm25">BM25 (keyword)</option>
+                <option value="graph_expanded">Graph-expanded</option>
+                <option value="citation_only">Citation graph only</option>
+                <option value="ablation_no_graph">Ablation — no graph</option>
+                <option value="ablation_no_reranker">Ablation — no reranker</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="top-k">Results</label>
+              <input id="top-k" type="number" min="1" max="50" value="10" inputmode="numeric">
+            </div>
+            <div class="field">
+              <label for="output-format">Answer format</label>
+              <select id="output-format">
+                <option value="literature_summary" selected>Literature summary</option>
+                <option value="direct_answer">Direct answer</option>
+                <option value="related_work">Related work</option>
+                <option value="method_comparison">Method comparison</option>
+                <option value="research_gap_summary">Research-gap summary</option>
+              </select>
+            </div>
+          </div>
+        </details>
+
+        <details class="grow" id="grow">
+          <summary class="disclose">Grow the corpus</summary>
+          <div class="grow-body">
+            <div class="grow-card">
+              <h3>Add a PDF</h3>
+              <p>Drop a paper to parse, chunk, and index it into the searchable corpus.</p>
+              <label class="drop-zone" id="pdf-drop-zone" for="pdf-file" role="button" tabindex="0">
+                <span class="upload-icon" aria-hidden="true">&#8679;</span>
+                <span><strong>Drop a PDF here</strong> or click to browse <small>(max 50&nbsp;MB)</small></span>
+                <input class="visually-hidden" id="pdf-file" type="file" accept="application/pdf,.pdf">
+              </label>
+              <div class="status-line" id="upload-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="divider"></div>
+            <div class="grow-card">
+              <h3>Fetch from arXiv</h3>
+              <p>Queue an ingestion job for papers matching a query.</p>
+              <div class="inline-form">
+                <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
+                <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
+                <button type="button" class="btn primary small" id="arxiv-add">Fetch</button>
+              </div>
+              <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="divider"></div>
+            <div class="grow-card">
+              <h3>Expand from references</h3>
+              <p>Pull in the papers your corpus already cites so dangling references resolve.</p>
+              <button type="button" class="btn ghost small" id="expand-btn">Preview expansion</button>
+              <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </details>
+      </form>
     </section>
 
-    <aside aria-label="Paper detail">
-      <div class="col-head">
-        <h2>Paper detail</h2>
-        <span class="meta" id="detail-meta"></span>
+    <div id="answer-region"></div>
+
+    <div id="results-header" hidden>
+      <div class="section-label">
+        <h2>Papers</h2>
+        <span class="meta" id="results-meta"></span>
       </div>
-      <div id="detail-region">
-        <div class="state">Select a result to inspect its metadata, abstract, citations, and graph neighbors.</div>
+    </div>
+    <div id="results-region">
+      <div class="state">
+        <span class="big">Start with a question.</span>
+        Ask for a grounded synthesis, or search papers directly. Every answer links back to the sources it stands on.
       </div>
-    </aside>
+    </div>
   </main>
+
+  <aside class="ops-panel" id="ops-panel" aria-label="Operations" hidden>
+    <h2>Operations</h2>
+    <p class="ops-lede">Track ingestion jobs and evaluation snapshots.</p>
+    <div class="ops-card">
+      <h3>Ingestion job</h3>
+      <div class="ops-controls">
+        <input id="job-id" type="text" placeholder="job id" aria-label="Job id" autocomplete="off">
+        <button type="button" class="btn ghost small" id="job-check">Check</button>
+      </div>
+      <div class="ops-out" id="job-out">Enter a job id to poll its status.</div>
+    </div>
+    <div class="ops-card">
+      <h3>Corpus snapshots</h3>
+      <div class="ops-controls">
+        <button type="button" class="btn ghost small" id="eval-refresh">Refresh</button>
+      </div>
+      <div class="ops-out" id="eval-out">Refresh to list evaluation corpus snapshots.</div>
+    </div>
+  </aside>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Paper detail" hidden></aside>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script>
   (function () {
     "use strict";
 
-    var MODE_LABELS = {
-      hybrid: "Hybrid", semantic_only: "Semantic", baseline_bm25: "BM25",
-      graph_expanded: "Graph-expanded", citation_only: "Citation-only",
-      ablation_no_graph: "No-graph ablation", ablation_no_reranker: "No-reranker ablation"
+    var VERIFY = {
+      verified: "Verified", partial: "Partial support", failed: "Unsupported"
+    };
+    var CLAIM_STATUS = {
+      direct: "supported", cited_unverified: "cited · unverified", unsupported: "unsupported"
     };
     var SIGNAL_ORDER = ["semantic", "bm25", "graph", "cross_encoder"];
-    var SIGNAL_LABELS = {
-      semantic: "semantic", bm25: "bm25", graph: "graph", cross_encoder: "cross-encoder"
-    };
-    var STATUS_LABEL = {
-      direct: "direct", cited_unverified: "cited · unverified", unsupported: "unsupported"
-    };
-    var VERIFY_LABEL = { verified: "Verified", partial: "Partial", failed: "Failed" };
+    var SIGNAL_LABELS = { semantic: "semantic", bm25: "bm25", graph: "graph", cross_encoder: "cross-encoder" };
+    var METHOD_LABELS = { doi: "DOI match", arxiv: "arXiv match", heuristic: "title match" };
 
     var $ = function (id) { return document.getElementById(id); };
-    var form = $("search-form");
-    var resultsRegion = $("results-region");
-    var synthRegion = $("synth-region");
-    var detailRegion = $("detail-region");
-    var resultsMeta = $("results-meta");
-    var detailMeta = $("detail-meta");
-    var searchBtn = $("search-btn");
-    var synthBtn = $("synth-btn");
-    var pdfInput = $("pdf-file");
-    var pdfDropZone = $("pdf-drop-zone");
-    var uploadStatus = $("upload-status");
-    var jobIdInput = $("job-id");
-    var jobCheckBtn = $("job-check");
-    var jobOut = $("job-out");
-    var evalRefreshBtn = $("eval-refresh");
-    var evalOut = $("eval-out");
+    var askForm = $("ask-form"), queryInput = $("query");
+    var askBtn = $("ask-btn"), searchBtn = $("search-btn");
+    var modeSeg = $("mode-seg");
+    var answerRegion = $("answer-region"), resultsRegion = $("results-region");
+    var resultsHeader = $("results-header"), resultsMeta = $("results-meta");
+    var drawer = $("drawer"), scrim = $("scrim");
+    var opsPanel = $("ops-panel"), opsToggle = $("ops-toggle");
+    var toast = $("toast");
 
-    var metaCache = {};        // paper_id -> PaperOut (or false when unavailable)
-    var jobPollTimer = null;
+    var metaCache = {};
     var activePaperId = null;
+    var jobPollTimer = null;
     var uploadDragDepth = 0;
+    var lastFocus = null;
+    var toastTimer = null;
 
     /* ---------- utilities ---------- */
     function esc(v) {
@@ -900,21 +539,25 @@
       return t.content.firstElementChild;
     }
     function idLink(label, value, href) {
-      return el('<a class="id-pill" href="' + esc(href) + '" target="_blank" rel="noopener">' +
+      return el('<a class="pill" href="' + esc(href) + '" target="_blank" rel="noopener">' +
         esc(label) + ' ' + esc(value) + '</a>');
     }
     function num(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n; }
     function fmtScore(s) { return (typeof s === "number" ? s : 0).toFixed(3); }
     function fmtMs(v) { return (typeof v === "number") ? (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" : "—"; }
 
-    function loadingState(msg) {
-      return '<div class="state"><span class="spinner"></span>' + esc(msg) + "</div>";
-    }
-    function errorState(msg) {
-      return '<div class="state error"><strong>Request failed</strong>' + esc(msg) + "</div>";
-    }
-    function emptyState(msg) {
-      return '<div class="state">' + esc(msg) + "</div>";
+    function loading(msg) { return '<div class="state"><span class="spinner"></span>' + esc(msg) + "</div>"; }
+    function errorState(msg) { return '<div class="state error"><strong>Something went wrong</strong>' + esc(msg) + "</div>"; }
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.hidden = false;
+      requestAnimationFrame(function () { toast.classList.add("show"); });
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () {
+        toast.classList.remove("show");
+        setTimeout(function () { toast.hidden = true; }, 220);
+      }, 3600);
     }
 
     async function api(path, opts) {
@@ -933,156 +576,139 @@
       try { data = await res.json(); } catch (e) { /* non-JSON */ }
       if (!res.ok) {
         var detail = data && data.detail;
-        if (Array.isArray(detail)) {
-          detail = detail.map(function (d) { return d.msg || JSON.stringify(d); }).join("; ");
-        }
+        if (Array.isArray(detail)) detail = detail.map(function (d) { return d.msg || JSON.stringify(d); }).join("; ");
         throw new Error(detail || (res.status + " " + res.statusText));
       }
       return data;
     }
 
+    function selectedMode() {
+      var active = modeSeg.querySelector('[aria-pressed="true"]');
+      return active ? active.dataset.mode : "balanced";
+    }
     function readControls() {
       return {
-        query: $("query").value.trim(),
-        mode: $("mode").value,
-        topK: num($("top-k").value) || 8,
+        query: queryInput.value.trim(),
+        mode: selectedMode(),
+        retrievalMode: $("retrieval-mode").value,
+        topK: num($("top-k").value) || 10,
         yearMin: num($("year-min").value),
         yearMax: num($("year-max").value),
         format: $("output-format").value
       };
     }
-
-    /* ---------- PDF upload ---------- */
-    function setUploadStatus(message, kind) {
-      uploadStatus.textContent = message;
-      uploadStatus.className = "drop-zone-status" + (kind ? " " + kind : "");
-    }
-
-    async function uploadPdf(file) {
-      if (!file) return;
-      var isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
-      if (!isPdf) {
-        setUploadStatus("Choose a PDF file.", "error");
-        return;
-      }
-      if (file.size > 50 * 1024 * 1024) {
-        setUploadStatus("That PDF is larger than 50 MB.", "error");
-        return;
-      }
-
-      pdfDropZone.classList.add("uploading");
-      pdfDropZone.setAttribute("aria-busy", "true");
-      pdfDropZone.setAttribute("aria-disabled", "true");
-      pdfInput.disabled = true;
-      setUploadStatus("Ingesting " + file.name + "…", "");
-      var body = new FormData();
-      body.append("file", file, file.name);
-      try {
-        var res = await fetch("/ingest/upload", { method: "POST", body: body });
-        var data = null;
-        try { data = await res.json(); } catch (e) { /* non-JSON */ }
-        if (!res.ok) throw new Error((data && data.detail) || (res.status + " " + res.statusText));
-        setUploadStatus("Ingested " + file.name + " · " + data.chunks + " searchable chunks", "success");
-        openDetail(data.paper_id, null);
-      } catch (e) {
-        setUploadStatus("Upload failed: " + e.message, "error");
-      } finally {
-        pdfDropZone.classList.remove("uploading", "dragging");
-        pdfDropZone.removeAttribute("aria-busy");
-        pdfDropZone.removeAttribute("aria-disabled");
-        pdfInput.disabled = false;
-        pdfInput.value = "";
-      }
-    }
-
     function metaLine(m) {
       if (!m) return "";
       var parts = [];
-      if (m.authors && m.authors.length) {
-        parts.push(m.authors.slice(0, 4).join(", ") + (m.authors.length > 4 ? " et al." : ""));
-      }
+      if (m.authors && m.authors.length) parts.push(m.authors.slice(0, 4).join(", ") + (m.authors.length > 4 ? " et al." : ""));
       var tail = [];
       if (m.year) tail.push(m.year);
       if (m.venue) tail.push(m.venue);
       if (m.source && !m.venue) tail.push(m.source);
       if (tail.length) parts.push(tail.join(" · "));
-      return parts.join("  ");
+      return parts.join("  ·  ");
     }
 
-    /* ---------- search ---------- */
-    async function runSearch(ev) {
-      if (ev) ev.preventDefault();
-      var c = readControls();
-      if (!c.query) { $("query").focus(); return; }
-
-      searchBtn.disabled = true;
-      resultsMeta.textContent = "";
-      resultsRegion.innerHTML = loadingState("Retrieving ranked passages…");
-
-      var body = { query: c.query, retrieval_mode: c.mode, top_k: c.topK, max_results: c.topK };
+    /* ---------- ask / search ---------- */
+    function baseBody(c) {
+      var body = { query: c.query, retrieval_mode: c.retrievalMode, top_k: c.topK };
       if (c.yearMin != null) body.year_min = c.yearMin;
       if (c.yearMax != null) body.year_max = c.yearMax;
+      return body;
+    }
 
+    async function runAsk(ev) {
+      if (ev) ev.preventDefault();
+      var c = readControls();
+      if (!c.query) { queryInput.focus(); return; }
+      askBtn.disabled = true; searchBtn.disabled = true;
+      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + loading("Reading the literature and grounding an answer…");
+      showResultsLoading("Ranking papers…");
+      var searchP = doSearch(c);
+      var synthP = doSynthesize(c);
+      await Promise.allSettled([searchP, synthP]);
+      askBtn.disabled = false; searchBtn.disabled = false;
+    }
+
+    async function runSearch() {
+      var c = readControls();
+      if (!c.query) { queryInput.focus(); return; }
+      askBtn.disabled = true; searchBtn.disabled = true;
+      answerRegion.innerHTML = "";
+      showResultsLoading("Ranking papers…");
+      await doSearch(c);
+      askBtn.disabled = false; searchBtn.disabled = false;
+    }
+
+    function showResultsLoading(msg) {
+      resultsHeader.hidden = true;
+      resultsRegion.innerHTML = loading(msg);
+    }
+
+    async function doSearch(c) {
+      var body = baseBody(c);
+      body.mode = c.mode;
+      body.max_results = c.topK;
       try {
         var data = await api("/search", { method: "POST", body: body });
         var results = (data && data.results) || [];
-        resultsMeta.textContent = results.length + " result" + (results.length === 1 ? "" : "s") +
-          " · " + (MODE_LABELS[data.mode] || data.mode || c.mode);
+        resultsHeader.hidden = false;
+        resultsMeta.textContent = results.length + " paper" + (results.length === 1 ? "" : "s") +
+          " · " + (data.mode || c.retrievalMode) + " · " + (data.operating_mode || c.mode);
         renderResults(results);
       } catch (e) {
+        resultsHeader.hidden = true;
         resultsRegion.innerHTML = errorState(e.message);
-        resultsMeta.textContent = "";
-      } finally {
-        searchBtn.disabled = false;
+      }
+    }
+
+    async function doSynthesize(c) {
+      var body = baseBody(c);
+      body.output_format = c.format;
+      body.expand_citations = true;
+      body.include_citation_contexts = true;
+      try {
+        var data = await api("/synthesize", { method: "POST", body: body });
+        renderAnswer(data);
+      } catch (e) {
+        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
       }
     }
 
     function renderResults(results) {
       resultsRegion.innerHTML = "";
       if (!results.length) {
-        resultsRegion.innerHTML = emptyState("No passages matched this query. Try another phrasing, a broader mode, or a wider year range.");
+        resultsRegion.innerHTML = '<div class="state"><span class="big">No papers matched.</span>' +
+          'Try another phrasing, a wider year range, or grow the corpus above.</div>';
         return;
       }
       var wrap = document.createElement("div");
       wrap.className = "stack";
-      results.forEach(function (item) {
-        wrap.appendChild(resultCard(item));
-      });
+      results.forEach(function (item) { wrap.appendChild(resultCard(item)); });
       resultsRegion.appendChild(wrap);
-      // Enrich metadata lazily from /papers/{id}.
       var ids = [];
       results.forEach(function (r) { if (ids.indexOf(r.paper_id) < 0) ids.push(r.paper_id); });
       ids.forEach(enrichMeta);
     }
 
     function resultCard(item) {
-      var card = el('<article class="card result" tabindex="0"></article>');
+      var card = el('<article class="result" tabindex="0"></article>');
       card.dataset.paperId = item.paper_id;
-
-      var titleText = esc(item.paper_id);
-      var top = el(
-        '<div class="result-top">' +
-          '<div style="min-width:0">' +
-            '<h3 data-role="title">' + titleText + '</h3>' +
-            '<div class="paper-meta" data-role="meta"><span class="dim">' + esc(item.paper_id) + '</span></div>' +
-          '</div>' +
-          '<span class="score-chip" title="Fused retrieval score">' + fmtScore(item.score) + '</span>' +
-        '</div>'
-      );
-      card.appendChild(top);
-
-      if (item.text) {
-        card.appendChild(el('<p class="snippet">' + esc(item.text) + '</p>'));
-      }
-      if (item.explanation) {
-        card.appendChild(el('<div class="explain"><span class="lbl">Why</span><span>' + esc(item.explanation) + '</span></div>'));
-      }
+      card.appendChild(el(
+        '<div class="result-top"><div style="min-width:0">' +
+          '<h3 data-role="title">' + esc(item.paper_id) + '</h3>' +
+          '<div class="paper-meta" data-role="meta"><span class="dim">' + esc(item.paper_id) + '</span></div>' +
+        '</div><span class="score-chip" title="Fused retrieval score">' + fmtScore(item.score) + '</span></div>'
+      ));
+      if (item.text) card.appendChild(el('<p class="snippet">' + esc(item.text) + '</p>'));
+      card.appendChild(el('<div class="pills" data-role="pills"></div>'));
+      if (item.explanation) card.appendChild(el('<div class="why"><span class="lbl">Why this ranked</span> · ' + esc(item.explanation) + '</div>'));
 
       var breakdown = item.score_breakdown || {};
       var keys = SIGNAL_ORDER.filter(function (k) { return k in breakdown; });
       Object.keys(breakdown).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
       if (keys.length) {
-        var det = el('<details class="breakdown"><summary>Score breakdown</summary></details>');
+        var det = el('<details class="breakdown"><summary class="disclose">Score breakdown</summary></details>');
         var grid = document.createElement("div");
         grid.className = "signals";
         var max = 0;
@@ -1100,12 +726,10 @@
         card.appendChild(det);
       }
 
-      card.addEventListener("click", function () { openDetail(item.paper_id, card); });
+      card.addEventListener("click", function () { openDetail(item.paper_id); });
       card.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail(item.paper_id, card); }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail(item.paper_id); }
       });
-
-      // Fill from cache immediately if present.
       if (metaCache[item.paper_id]) applyMetaToCard(card, metaCache[item.paper_id]);
       return card;
     }
@@ -1114,227 +738,75 @@
       if (!m) return;
       var titleEl = card.querySelector('[data-role="title"]');
       var metaEl = card.querySelector('[data-role="meta"]');
+      var pillsEl = card.querySelector('[data-role="pills"]');
       if (m.title) titleEl.textContent = m.title;
       var line = metaLine(m);
       metaEl.innerHTML = line ? esc(line) : '<span class="dim">' + esc(m.paper_id) + '</span>';
+      if (pillsEl) {
+        pillsEl.innerHTML = "";
+        if (m.arxiv_id) pillsEl.appendChild(idLink("arXiv", m.arxiv_id, "https://arxiv.org/abs/" + encodeURIComponent(m.arxiv_id)));
+        if (m.doi) pillsEl.appendChild(idLink("DOI", m.doi, "https://doi.org/" + encodeURIComponent(m.doi)));
+        if (m.field_of_study) pillsEl.appendChild(el('<span class="pill">' + esc(m.field_of_study) + '</span>'));
+      }
     }
 
     async function enrichMeta(paperId) {
-      if (paperId in metaCache) {
-        applyMetaToCards(paperId);
-        return;
+      if (!(paperId in metaCache)) {
+        try { metaCache[paperId] = await api("/papers/" + encodeURIComponent(paperId)); }
+        catch (e) { metaCache[paperId] = false; }
       }
-      try {
-        var m = await api("/papers/" + encodeURIComponent(paperId));
-        metaCache[paperId] = m;
-      } catch (e) {
-        metaCache[paperId] = false;
-      }
-      applyMetaToCards(paperId);
-    }
-
-    function applyMetaToCards(paperId) {
       var m = metaCache[paperId];
       if (!m) return;
-      var cards = resultsRegion.querySelectorAll('.result[data-paper-id]');
-      cards.forEach(function (c) {
+      resultsRegion.querySelectorAll('.result[data-paper-id]').forEach(function (c) {
         if (c.dataset.paperId === paperId) applyMetaToCard(c, m);
       });
     }
 
-    /* ---------- detail panel ---------- */
-    async function openDetail(paperId, card) {
-      activePaperId = paperId;
-      resultsRegion.querySelectorAll(".result.active").forEach(function (c) { c.classList.remove("active"); });
-      if (card) card.classList.add("active");
-
-      detailMeta.textContent = "";
-      detailRegion.innerHTML = loadingState("Loading paper…");
-
-      try {
-        var paperP = api("/papers/" + encodeURIComponent(paperId));
-        var citP = api("/papers/" + encodeURIComponent(paperId) + "/citations").catch(function () { return []; });
-        var citedByP = api("/papers/" + encodeURIComponent(paperId) + "/cited-by").catch(function () { return []; });
-        var neighP = api("/papers/" + encodeURIComponent(paperId) + "/neighbors?depth=1").catch(function () { return []; });
-
-        var paper = await paperP;
-        metaCache[paperId] = paper;
-        var citations = await citP, citedBy = await citedByP, neighbors = await neighP;
-        if (activePaperId !== paperId) return; // superseded
-        renderDetail(paper, citations || [], citedBy || [], neighbors || []);
-      } catch (e) {
-        detailRegion.innerHTML = errorState(e.message);
-      }
-    }
-
-    function citationRef(cit, dir) {
-      var title = cit.normalized_title || cit.raw_reference ||
-        (dir === "out" ? (cit.cited_paper_id || "Unresolved reference") : cit.citing_paper_id);
-      var resolvedId = dir === "out" ? cit.cited_paper_id : cit.citing_paper_id;
-      var canLink = !!resolvedId;
-      var sub = [];
-      if (cit.year) sub.push(cit.year);
-      if (cit.doi) sub.push(cit.doi);
-      if (cit.section_name) sub.push(cit.section_name);
-
-      var node = el('<div class="ref"></div>');
-      var titleEl = el('<div class="ref-title' + (canLink ? ' link' : '') + '">' + esc(title) +
-        (cit.intent ? '<span class="intent-tag">' + esc(cit.intent) + '</span>' : '') + '</div>');
-      if (canLink) {
-        titleEl.addEventListener("click", function () { openDetail(resolvedId, null); window.scrollTo({ top: 0, behavior: "smooth" }); });
-      }
-      node.appendChild(titleEl);
-      if (sub.length) node.appendChild(el('<div class="ref-sub">' + esc(sub.join(" · ")) + '</div>'));
-      if (cit.context_sentence) node.appendChild(el('<div class="ctx">' + esc(cit.context_sentence) + '</div>'));
-      return node;
-    }
-
-    function neighborRef(n) {
-      var m = n.metadata || {};
-      var title = m.title || n.paper_id;
-      var sub = [];
-      if (m.year) sub.push(m.year);
-      if (m.source) sub.push(m.source);
-      var node = el('<div class="ref"></div>');
-      var titleEl = el('<div class="ref-title link">' + esc(title) + '</div>');
-      titleEl.addEventListener("click", function () { openDetail(n.paper_id, null); window.scrollTo({ top: 0, behavior: "smooth" }); });
-      node.appendChild(titleEl);
-      sub.push(n.paper_id);
-      node.appendChild(el('<div class="ref-sub">' + esc(sub.join(" · ")) + '</div>'));
-      return node;
-    }
-
-    function refSection(title, items, renderer, emptyMsg) {
-      var sec = el('<div class="detail-section"><h4>' + esc(title) +
-        ' <span class="count">(' + items.length + ')</span></h4></div>');
-      if (!items.length) {
-        sec.appendChild(el('<div class="empty-line">' + esc(emptyMsg) + '</div>'));
-      } else {
-        var list = document.createElement("div");
-        list.className = "ref-list";
-        items.forEach(function (it) { list.appendChild(renderer(it)); });
-        sec.appendChild(list);
-      }
-      return sec;
-    }
-
-    function renderDetail(paper, citations, citedBy, neighbors) {
-      detailMeta.textContent = paper.paper_id;
-      var panel = el('<div class="panel"><div class="panel-body"></div></div>');
-      var body = panel.querySelector(".panel-body");
-
-      body.appendChild(el('<h2 class="detail-title">' + esc(paper.title || paper.paper_id) + '</h2>'));
-      var subLine = metaLine(paper);
-      if (subLine) body.appendChild(el('<div class="detail-sub">' + esc(subLine) + '</div>'));
-
-      var ids = el('<div class="detail-ids"></div>');
-      if (paper.doi) ids.appendChild(idLink("DOI", paper.doi, "https://doi.org/" + encodeURIComponent(paper.doi)));
-      if (paper.arxiv_id) ids.appendChild(idLink("arXiv", paper.arxiv_id, "https://arxiv.org/abs/" + encodeURIComponent(paper.arxiv_id)));
-      if (paper.field_of_study) ids.appendChild(el('<span class="id-pill">' + esc(paper.field_of_study) + '</span>'));
-      ids.appendChild(el('<span class="id-pill">' + esc(paper.paper_id) + '</span>'));
-      body.appendChild(ids);
-
-      var abs = el('<div class="detail-section"><h4>Abstract</h4></div>');
-      abs.appendChild(paper.abstract
-        ? el('<div class="abstract">' + esc(paper.abstract) + '</div>')
-        : el('<div class="empty-line">No abstract on record.</div>'));
-      body.appendChild(abs);
-
-      body.appendChild(refSection("References (outgoing)", citations, function (c) { return citationRef(c, "out"); }, "No outgoing citations recorded."));
-      body.appendChild(refSection("Cited by (incoming)", citedBy, function (c) { return citationRef(c, "in"); }, "No incoming citations recorded."));
-      body.appendChild(refSection("Graph neighbors", neighbors, neighborRef, "No graph neighbors — the graph may be empty for this paper."));
-
-      detailRegion.innerHTML = "";
-      detailRegion.appendChild(panel);
-    }
-
-    /* ---------- synthesis ---------- */
-    async function runSynthesize() {
-      var c = readControls();
-      if (!c.query) { $("query").focus(); return; }
-
-      synthBtn.disabled = true;
-      synthRegion.innerHTML = loadingState("Synthesizing a grounded answer…");
-      synthRegion.scrollIntoView({ block: "nearest", behavior: "smooth" });
-
-      var body = {
-        query: c.query, retrieval_mode: c.mode, top_k: c.topK,
-        output_format: c.format, expand_citations: true, include_citation_contexts: true
-      };
-      if (c.yearMin != null) body.year_min = c.yearMin;
-      if (c.yearMax != null) body.year_max = c.yearMax;
-
-      try {
-        var data = await api("/synthesize", { method: "POST", body: body });
-        renderSynthesis(data, c.format);
-      } catch (e) {
-        synthRegion.innerHTML = errorState(e.message);
-      } finally {
-        synthBtn.disabled = false;
-      }
-    }
-
-    function renderSynthesis(data, format) {
+    /* ---------- answer card ---------- */
+    function renderAnswer(data) {
       var sources = data.sources || [];
       var claims = data.claims || [];
       var dbg = data.retrieval_debug || {};
-
-      var card = el('<article class="card synth"></article>');
       var vs = data.verification_status;
-      var badge = vs
-        ? '<span class="verify-badge ' + esc(vs) + '">' + esc(VERIFY_LABEL[vs] || vs) + '</span>'
-        : '';
-      card.appendChild(el(
-        '<div class="synth-head"><h2>Synthesis</h2>' +
-        '<span class="meta">' + badge +
-        '<span class="fmt">' + esc(format) + '</span></span></div>'
-      ));
-      var bodyEl = el('<div class="synth-body"></div>');
 
-      var answer = el('<div class="answer"></div>');
-      answer.innerHTML = renderAnswer(data.answer || "", sources.length);
-      bodyEl.appendChild(answer);
+      var card = el('<article class="answer-card"></article>');
+      var badge = vs ? '<span class="badge ' + esc(vs) + '"><span class="dot"></span>' + esc(VERIFY[vs] || vs) + '</span>' : '';
+      card.appendChild(el('<div class="answer-head"><h2>Answer</h2>' + badge + '</div>'));
+      var body = el('<div class="answer-body"></div>');
 
-      // metrics
-      var metrics = el('<div class="synth-metrics"></div>');
-      metrics.appendChild(metric(fmtMs(dbg.retrieval_ms), "Retrieval"));
-      metrics.appendChild(metric(fmtMs(dbg.synthesis_ms), "Synthesis"));
-      if (typeof dbg.retrieved_count === "number") metrics.appendChild(metric(String(dbg.retrieved_count), "Retrieved"));
-      var hr = data.hallucination_rate;
-      if (typeof hr === "number") {
-        metrics.appendChild(metric((hr * 100).toFixed(0) + "%", "Hallucination", hr > 0));
+      var ans = el('<div class="answer"></div>');
+      ans.innerHTML = renderMarkdownish(data.answer || "", sources.length);
+      body.appendChild(ans);
+
+      var coverage = data.coverage, caveats = data.caveats;
+      if (coverage) body.appendChild(el('<div class="callout"><strong>Coverage.</strong> ' + esc(coverage) + '</div>'));
+      if (caveats) {
+        var list = Array.isArray(caveats) ? caveats.join(" ") : caveats;
+        body.appendChild(el('<div class="callout"><strong>Caveats.</strong> ' + esc(list) + '</div>'));
       }
-      if (dbg.mode) metrics.appendChild(metric(MODE_LABELS[dbg.mode] || String(dbg.mode), "Mode"));
-      bodyEl.appendChild(metrics);
 
-      // claims
       if (claims.length) {
         var cl = el('<div class="claims"></div>');
         cl.appendChild(el(
-          '<div class="claims-head"><h3>Claim support (' + claims.length + ')</h3>' +
-          '<div class="legend">' +
-            '<span><span class="dot direct"></span>direct</span>' +
-            '<span><span class="dot cited_unverified"></span>cited · unverified</span>' +
-            '<span><span class="dot unsupported"></span>unsupported</span>' +
-          '</div></div>'
+          '<div class="claims-head"><h3>Claim support (' + claims.length + ')</h3><div class="legend">' +
+          '<span><span class="dot direct"></span>supported</span>' +
+          '<span><span class="dot cited_unverified"></span>cited · unverified</span>' +
+          '<span><span class="dot unsupported"></span>unsupported</span></div></div>'
         ));
         claims.forEach(function (cm) {
           var st = cm.support_status || "unsupported";
           var refs = (cm.source_ids || []).join(", ");
-          var node = el('<div class="claim ' + esc(st) + '"></div>');
-          node.appendChild(el('<span>' + esc(cm.claim) +
-            (refs ? ' <span style="color:var(--ink-3);font-family:var(--mono);font-size:11px">' + esc(refs) + '</span>' : '') +
-            '</span><span class="status">' + esc(STATUS_LABEL[st] || st) + '</span>'));
-          cl.appendChild(node);
+          cl.appendChild(el('<div class="claim ' + esc(st) + '">' + esc(cm.claim) +
+            (refs ? ' <span class="refs">' + esc(refs) + '</span>' : '') +
+            '<span class="status">' + esc(CLAIM_STATUS[st] || st) + '</span></div>'));
         });
-        bodyEl.appendChild(cl);
+        body.appendChild(cl);
       }
 
-      // sources
       var src = el('<div class="sources"></div>');
       src.appendChild(el('<h3>Sources (' + sources.length + ')</h3>'));
       if (!sources.length) {
-        src.appendChild(el('<div class="empty-line">No sources were returned for this synthesis.</div>'));
+        src.appendChild(el('<div class="ref-ctx" style="border:0;padding:0;font-style:normal;color:var(--ink-3)">No sources grounded this answer.</div>'));
       } else {
         sources.forEach(function (s, i) {
           var n = i + 1;
@@ -1342,10 +814,7 @@
           node.appendChild(el('<div class="s-num">S' + n + '</div>'));
           var main = el('<div style="min-width:0"></div>');
           var titleEl = el('<div class="s-title">' + esc(s.title || s.paper_id) + '</div>');
-          titleEl.addEventListener("click", function () {
-            openDetail(s.paper_id, null);
-            document.querySelector("main").scrollIntoView({ behavior: "smooth", block: "start" });
-          });
+          titleEl.addEventListener("click", function () { openDetail(s.paper_id); });
           main.appendChild(titleEl);
           var sub = [];
           if (s.authors && s.authors.length) sub.push(s.authors.slice(0, 3).join(", ") + (s.authors.length > 3 ? " et al." : ""));
@@ -1358,37 +827,44 @@
           src.appendChild(node);
         });
       }
-      bodyEl.appendChild(src);
+      body.appendChild(src);
 
-      card.appendChild(bodyEl);
-      synthRegion.innerHTML = "";
-      synthRegion.appendChild(card);
+      var diag = el('<details class="diag"><summary class="disclose">Timing & diagnostics</summary></details>');
+      var metrics = el('<div class="metrics"></div>');
+      metrics.appendChild(metric(fmtMs(dbg.retrieval_ms), "Retrieval"));
+      metrics.appendChild(metric(fmtMs(dbg.synthesis_ms), "Synthesis"));
+      if (typeof dbg.retrieved_count === "number") metrics.appendChild(metric(String(dbg.retrieved_count), "Retrieved"));
+      var hr = data.hallucination_rate;
+      if (typeof hr === "number") metrics.appendChild(metric((hr * 100).toFixed(0) + "%", "Hallucination", hr > 0));
+      if (dbg.mode) metrics.appendChild(metric(String(dbg.mode), "Mode"));
+      diag.appendChild(metrics);
+      body.appendChild(diag);
 
-      // wire citation markers
+      card.appendChild(body);
+      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>';
+      answerRegion.appendChild(card);
+
       card.querySelectorAll(".cite[data-src]").forEach(function (a) {
         a.addEventListener("click", function () {
           var target = $("src-" + a.dataset.src);
-          if (target) {
-            target.scrollIntoView({ behavior: "smooth", block: "center" });
-            target.classList.remove("flash");
-            void target.offsetWidth;
-            target.classList.add("flash");
-          }
+          if (!target) return;
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          target.classList.remove("flash");
+          void target.offsetWidth;
+          target.classList.add("flash");
         });
       });
     }
 
     function metric(val, lbl, warn) {
-      return el('<div class="metric' + (warn ? ' warn' : '') + '">' +
-        '<span class="m-val">' + esc(val) + '</span><span class="m-lbl">' + esc(lbl) + '</span></div>');
+      return el('<div class="metric' + (warn ? ' warn' : '') + '"><span class="m-val">' +
+        esc(val) + '</span><span class="m-lbl">' + esc(lbl) + '</span></div>');
     }
 
-    // Minimal, safe markdown-ish renderer: escapes, then linkifies [S#] markers.
-    function renderAnswer(text, sourceCount) {
+    function renderMarkdownish(text, sourceCount) {
       var blocks = text.replace(/\r\n/g, "\n").split(/\n{2,}/);
       return blocks.map(function (block) {
         var lines = block.split("\n");
-        // bullet list
         if (lines.every(function (l) { return /^\s*[-*]\s+/.test(l) || l.trim() === ""; }) &&
             lines.some(function (l) { return /^\s*[-*]\s+/.test(l); })) {
           var items = lines.filter(function (l) { return /^\s*[-*]\s+/.test(l); })
@@ -1400,7 +876,6 @@
         return "<p>" + lines.map(function (l) { return inline(l, sourceCount); }).join("<br>") + "</p>";
       }).join("");
     }
-
     function inline(text, sourceCount) {
       var out = esc(text).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       out = out.replace(/\[S(\d+)\]/g, function (_, n) {
@@ -1413,16 +888,229 @@
       return out;
     }
 
-    /* ---------- operations: job status + evaluation ---------- */
-    function opsLine(key, value) {
-      return '<div class="ops-line"><span class="ops-key">' + esc(key) + '</span>' +
-        '<span>' + esc(value) + '</span></div>';
+    /* ---------- drawer: paper detail + citations ---------- */
+    async function openDetail(paperId) {
+      activePaperId = paperId;
+      lastFocus = document.activeElement;
+      drawer.hidden = false; scrim.hidden = false;
+      requestAnimationFrame(function () { drawer.classList.add("show"); scrim.classList.add("show"); });
+      drawer.innerHTML = '<div class="drawer-body">' + loading("Loading paper…") + '</div>';
+
+      try {
+        var paper = await api("/papers/" + encodeURIComponent(paperId));
+        metaCache[paperId] = paper;
+        var citations = await api("/papers/" + encodeURIComponent(paperId) + "/citations").catch(function () { return []; });
+        var citedBy = await api("/papers/" + encodeURIComponent(paperId) + "/cited-by").catch(function () { return []; });
+        if (activePaperId !== paperId) return;
+        renderDetail(paper, citations || [], citedBy || []);
+      } catch (e) {
+        drawer.innerHTML = '<div class="drawer-head"><div class="drawer-top"><div></div>' + closeBtnHtml() + '</div></div>' +
+          '<div class="drawer-body">' + errorState(e.message) + '</div>';
+        wireDrawerChrome();
+      }
     }
 
+    function closeBtnHtml() {
+      return '<button type="button" class="drawer-close" id="drawer-close" aria-label="Close">&times;</button>';
+    }
+
+    function renderDetail(paper, citations, citedBy) {
+      var sub = metaLine(paper);
+      var head = el('<div class="drawer-head"></div>');
+      head.appendChild(el('<div class="drawer-top"><h2 class="drawer-title">' + esc(paper.title || paper.paper_id) + '</h2>' + closeBtnHtml() + '</div>'));
+      if (sub) head.appendChild(el('<div class="drawer-sub">' + esc(sub) + '</div>'));
+      var pills = el('<div class="pills" style="margin-top:10px"></div>');
+      if (paper.arxiv_id) pills.appendChild(idLink("arXiv", paper.arxiv_id, "https://arxiv.org/abs/" + encodeURIComponent(paper.arxiv_id)));
+      if (paper.doi) pills.appendChild(idLink("DOI", paper.doi, "https://doi.org/" + encodeURIComponent(paper.doi)));
+      pills.appendChild(el('<span class="pill">' + esc(paper.paper_id) + '</span>'));
+      head.appendChild(pills);
+      if (paper.abstract) head.appendChild(el('<div class="drawer-abstract">' + esc(paper.abstract) + '</div>'));
+
+      var tabs = el('<div class="tabs" role="tablist"></div>');
+      tabs.appendChild(el('<button type="button" class="tab" role="tab" data-tab="refs" aria-selected="true">References <span class="count">' + citations.length + '</span></button>'));
+      tabs.appendChild(el('<button type="button" class="tab" role="tab" data-tab="citedby" aria-selected="false">Cited by <span class="count">' + citedBy.length + '</span></button>'));
+
+      var bodyEl = el('<div class="drawer-body"></div>');
+      var refsPane = el('<div data-pane="refs"></div>');
+      var citedPane = el('<div data-pane="citedby" hidden></div>');
+      renderRefs(refsPane, citations, "out");
+      renderRefs(citedPane, citedBy, "in");
+      bodyEl.appendChild(refsPane);
+      bodyEl.appendChild(citedPane);
+
+      drawer.innerHTML = "";
+      drawer.appendChild(head);
+      drawer.appendChild(tabs);
+      drawer.appendChild(bodyEl);
+
+      tabs.querySelectorAll(".tab").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          tabs.querySelectorAll(".tab").forEach(function (t) { t.setAttribute("aria-selected", String(t === tab)); });
+          bodyEl.querySelectorAll("[data-pane]").forEach(function (p) { p.hidden = p.dataset.pane !== tab.dataset.tab; });
+        });
+      });
+      wireDrawerChrome();
+    }
+
+    function renderRefs(pane, items, dir) {
+      pane.innerHTML = "";
+      if (!items.length) {
+        if (dir === "out") {
+          var empty = el('<div class="empty-tab"><span class="big">No references resolved yet.</span>' +
+            '<p>This paper has no parsed references linked to the corpus. Pull in the works it cites to connect them.</p></div>');
+          var btn = el('<button type="button" class="btn primary small">Expand corpus</button>');
+          btn.addEventListener("click", startExpand);
+          empty.appendChild(btn);
+          pane.appendChild(empty);
+        } else {
+          pane.appendChild(el('<div class="empty-tab"><span class="big">Not cited in the corpus yet.</span>' +
+            '<p>No corpus paper cites this one. As you ingest more papers, incoming citations will appear here.</p></div>'));
+        }
+        return;
+      }
+      var list = el('<div class="ref-list"></div>');
+      items.forEach(function (c) { list.appendChild(refRow(c, dir)); });
+      pane.appendChild(list);
+    }
+
+    function refRow(c, dir) {
+      var resolvedId = dir === "out" ? c.cited_paper_id : c.citing_paper_id;
+      var resolvedTitle = dir === "out" ? c.cited_title : c.citing_title;
+      var title = resolvedTitle || c.normalized_title || c.raw_reference ||
+        (dir === "out" ? "Unresolved reference" : resolvedId);
+      var canLink = !!resolvedId;
+
+      var node = el('<div class="ref' + (canLink ? ' resolved' : '') + '"></div>');
+      var titleEl = el('<div class="ref-title' + (canLink ? ' link' : '') + '">' + esc(title) + '</div>');
+      if (canLink) titleEl.addEventListener("click", function () { openDetail(resolvedId); });
+      node.appendChild(titleEl);
+
+      var tags = el('<div class="ref-tags"></div>');
+      if (canLink) {
+        var conf = typeof c.resolution_confidence === "number" ? " · " + Math.round(c.resolution_confidence * 100) + "%" : "";
+        tags.appendChild(el('<span class="tag resolved">' + esc(METHOD_LABELS[c.resolution_method] || c.resolution_method || "resolved") + conf + '</span>'));
+      } else if (dir === "out") {
+        tags.appendChild(el('<span class="tag unresolved">unresolved</span>'));
+      }
+      if (c.citation_marker) tags.appendChild(el('<span class="tag">[' + esc(c.citation_marker) + ']</span>'));
+      if (c.year) tags.appendChild(el('<span class="tag">' + esc(c.year) + '</span>'));
+      if (c.section_name) tags.appendChild(el('<span class="tag">' + esc(c.section_name) + '</span>'));
+      if (c.intent) tags.appendChild(el('<span class="tag">' + esc(c.intent) + '</span>'));
+      if (tags.children.length) node.appendChild(tags);
+
+      var ctx = c.context_sentence || c.context_paragraph;
+      if (ctx) node.appendChild(el('<div class="ref-ctx">' + esc(ctx) + '</div>'));
+      return node;
+    }
+
+    function wireDrawerChrome() {
+      var closeEl = $("drawer-close");
+      if (closeEl) { closeEl.addEventListener("click", closeDrawer); closeEl.focus(); }
+    }
+    function closeDrawer() {
+      activePaperId = null;
+      drawer.classList.remove("show"); scrim.classList.remove("show");
+      setTimeout(function () { drawer.hidden = true; scrim.hidden = true; drawer.innerHTML = ""; }, 220);
+      if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+
+    /* ---------- grow the corpus ---------- */
+    function setStatus(node, msg, kind) {
+      node.textContent = msg;
+      node.className = "status-line" + (kind ? " " + kind : "");
+    }
+
+    var pdfInput = $("pdf-file"), pdfDropZone = $("pdf-drop-zone"), uploadStatus = $("upload-status");
+    async function uploadPdf(file) {
+      if (!file) return;
+      var isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+      if (!isPdf) { setStatus(uploadStatus, "Choose a PDF file.", "error"); return; }
+      if (file.size > 50 * 1024 * 1024) { setStatus(uploadStatus, "That PDF is larger than 50 MB.", "error"); return; }
+      pdfDropZone.classList.add("uploading");
+      pdfDropZone.setAttribute("aria-busy", "true");
+      pdfInput.disabled = true;
+      setStatus(uploadStatus, "Ingesting " + file.name + "…");
+      var body = new FormData();
+      body.append("file", file, file.name);
+      try {
+        var res = await fetch("/ingest/upload", { method: "POST", body: body });
+        var data = null;
+        try { data = await res.json(); } catch (e) { /* non-JSON */ }
+        if (!res.ok) throw new Error((data && data.detail) || (res.status + " " + res.statusText));
+        setStatus(uploadStatus, "Added " + file.name + " · " + data.chunks + " searchable chunks", "success");
+        openDetail(data.paper_id);
+      } catch (e) {
+        setStatus(uploadStatus, "Upload failed: " + e.message, "error");
+      } finally {
+        pdfDropZone.classList.remove("uploading", "dragging");
+        pdfDropZone.removeAttribute("aria-busy");
+        pdfInput.disabled = false;
+        pdfInput.value = "";
+      }
+    }
+
+    async function addFromArxiv() {
+      var query = $("arxiv-query").value.trim();
+      var max = num($("arxiv-max").value) || 10;
+      var status = $("arxiv-status");
+      if (!query) { setStatus(status, "Enter a query to fetch.", "error"); return; }
+      setStatus(status, "Queuing arXiv job…");
+      try {
+        var data = await api("/ingest/source", { method: "POST", body: { source: "arxiv", query: query, max_results: max } });
+        setStatus(status, "Job queued — tracking in Operations.", "success");
+        trackJob(data.job_id);
+      } catch (e) {
+        setStatus(status, "Could not queue: " + e.message, "error");
+      }
+    }
+
+    async function startExpand() {
+      var status = $("expand-status");
+      $("grow").open = true;
+      setStatus(status, "Estimating expansion…");
+      var preview;
+      try {
+        preview = await api("/ingest/expand", { method: "POST", body: { dry_run: true } });
+      } catch (e) {
+        setStatus(status, "Preview failed: " + e.message, "error");
+        return;
+      }
+      var candidates = preview.arxiv_candidate_count != null ? preview.arxiv_candidate_count : (preview.candidate_count || 0);
+      if (!candidates) {
+        setStatus(status, "No arXiv-identified references to pull in yet.", "");
+        return;
+      }
+      if (!window.confirm("Ingest " + candidates + " arXiv paper(s) referenced by the corpus?")) {
+        setStatus(status, "Expansion cancelled.", "");
+        return;
+      }
+      setStatus(status, "Starting expansion job…");
+      try {
+        var run = await api("/ingest/expand", { method: "POST", body: { dry_run: false } });
+        if (run.job_id) {
+          setStatus(status, "Expansion running — tracking in Operations.", "success");
+          trackJob(run.job_id);
+        } else {
+          setStatus(status, run.detail || "Nothing to expand.", "");
+        }
+      } catch (e) {
+        setStatus(status, "Expansion failed: " + e.message, "error");
+      }
+    }
+
+    function trackJob(jobId) {
+      if (!jobId) return;
+      $("job-id").value = jobId;
+      openOps(true);
+      checkJob(false);
+      showToast("Job " + jobId.slice(0, 8) + "… queued");
+    }
+
+    /* ---------- operations ---------- */
+    function opsLine(key, value) {
+      return '<div class="ops-line"><span class="ops-key">' + esc(key) + '</span><span>' + esc(value) + '</span></div>';
+    }
     function renderJob(job) {
-      // "pending" and "running" are the only non-terminal states; anything
-      // else (completed, failed, interrupted, or an unrecognized status)
-      // stops polling rather than looping forever.
       var terminal = job.status !== "pending" && job.status !== "running";
       var problem = job.status === "failed" || job.status === "interrupted";
       var html = opsLine("Status", job.status) +
@@ -1431,22 +1119,17 @@
         opsLine("Downloaded", job.papers_downloaded) +
         opsLine("Processed", job.papers_processed) +
         opsLine("Failed", job.papers_failed);
-      if (job.error_log && job.error_log.length) {
-        html += opsLine("Errors", job.error_log.join(" · "));
-      }
+      if (job.error_log && job.error_log.length) html += opsLine("Errors", job.error_log.join(" · "));
+      var jobOut = $("job-out");
       jobOut.className = problem ? "ops-out error" : "ops-out";
       jobOut.innerHTML = html;
       return terminal;
     }
-
     async function checkJob(poll) {
-      var id = jobIdInput.value.trim();
+      var id = $("job-id").value.trim();
+      var jobOut = $("job-out");
       if (jobPollTimer) { clearTimeout(jobPollTimer); jobPollTimer = null; }
-      if (!id) {
-        jobOut.className = "ops-out";
-        jobOut.textContent = "Enter a job id to poll its status.";
-        return;
-      }
+      if (!id) { jobOut.className = "ops-out"; jobOut.textContent = "Enter a job id to poll its status."; return; }
       if (!poll) jobOut.textContent = "Checking…";
       try {
         var job = await api("/jobs/" + encodeURIComponent(id));
@@ -1457,56 +1140,63 @@
         jobOut.textContent = e.message;
       }
     }
-
     async function refreshEval() {
+      var evalOut = $("eval-out");
       evalOut.className = "ops-out";
       evalOut.textContent = "Loading…";
       try {
         var snapshots = await api("/evaluate/corpus-snapshots");
-        if (!snapshots || !snapshots.length) {
-          evalOut.textContent = "No corpus snapshots recorded yet.";
-          return;
-        }
+        if (!snapshots || !snapshots.length) { evalOut.textContent = "No corpus snapshots recorded yet."; return; }
         evalOut.innerHTML = snapshots.map(function (s) {
-          return opsLine(s.name || s.snapshot_id,
-            s.member_count + " papers · " + (s.sealed ? "sealed" : "open"));
+          return opsLine(s.name || s.snapshot_id, s.member_count + " papers · " + (s.sealed ? "sealed" : "open"));
         }).join("");
       } catch (e) {
         evalOut.className = "ops-out error";
         evalOut.textContent = e.message;
       }
     }
+    function openOps(force) {
+      var open = force === true ? true : opsPanel.hidden;
+      opsPanel.hidden = !open;
+      opsToggle.setAttribute("aria-expanded", String(open));
+    }
 
     /* ---------- wire up ---------- */
-    form.addEventListener("submit", runSearch);
-    synthBtn.addEventListener("click", runSynthesize);
-    jobCheckBtn.addEventListener("click", function () { checkJob(false); });
-    jobIdInput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); checkJob(false); }
+    askForm.addEventListener("submit", runAsk);
+    searchBtn.addEventListener("click", runSearch);
+    modeSeg.querySelectorAll("button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        modeSeg.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+      });
     });
-    evalRefreshBtn.addEventListener("click", refreshEval);
+    opsToggle.addEventListener("click", function () { openOps(); });
+    $("job-check").addEventListener("click", function () { checkJob(false); });
+    $("job-id").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); checkJob(false); } });
+    $("eval-refresh").addEventListener("click", refreshEval);
+    $("arxiv-add").addEventListener("click", addFromArxiv);
+    $("expand-btn").addEventListener("click", startExpand);
+    scrim.addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      if (!drawer.hidden) closeDrawer();
+      else if (!opsPanel.hidden) openOps(false);
+    });
+
     pdfInput.addEventListener("change", function () { uploadPdf(pdfInput.files[0]); });
     pdfDropZone.addEventListener("keydown", function (e) {
-      if ((e.key === "Enter" || e.key === " ") && !pdfInput.disabled) {
-        e.preventDefault();
-        pdfInput.click();
-      }
+      if ((e.key === "Enter" || e.key === " ") && !pdfInput.disabled) { e.preventDefault(); pdfInput.click(); }
     });
     pdfDropZone.addEventListener("dragenter", function (e) {
-      e.preventDefault();
-      uploadDragDepth += 1;
+      e.preventDefault(); uploadDragDepth += 1;
       if (!pdfDropZone.classList.contains("uploading")) pdfDropZone.classList.add("dragging");
     });
     pdfDropZone.addEventListener("dragover", function (e) { e.preventDefault(); });
     pdfDropZone.addEventListener("dragleave", function (e) {
-      e.preventDefault();
-      uploadDragDepth = Math.max(0, uploadDragDepth - 1);
+      e.preventDefault(); uploadDragDepth = Math.max(0, uploadDragDepth - 1);
       if (uploadDragDepth === 0) pdfDropZone.classList.remove("dragging");
     });
     pdfDropZone.addEventListener("drop", function (e) {
-      e.preventDefault();
-      uploadDragDepth = 0;
-      pdfDropZone.classList.remove("dragging");
+      e.preventDefault(); uploadDragDepth = 0; pdfDropZone.classList.remove("dragging");
       if (!pdfDropZone.classList.contains("uploading") && e.dataTransfer) uploadPdf(e.dataTransfer.files[0]);
     });
   })();

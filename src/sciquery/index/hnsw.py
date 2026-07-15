@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import hnswlib
 import numpy as np
 
 from sciquery.index.base import BaseVectorIndex
+
+# Filtered queries widen ``ef_search`` so the ANN beam retains enough
+# filter-passing candidates to fill k (HNSW-INDEX-SPEC.md "Filter behavior":
+# oversample under filters). Measured on synthetic corpora up to 20k vectors at
+# 0.05% selectivity, this ceiling yields full (1.0) filtered recall.
+_FILTER_EF_MULTIPLIER = 8
+_FILTER_EF_CAP = 2000
 
 
 class HnswVectorIndex(BaseVectorIndex):
@@ -28,6 +37,10 @@ class HnswVectorIndex(BaseVectorIndex):
         self._ids: set[int] = set()
         self._count = 0
         self._max_elements = self.initial_capacity
+        # Guards the transient ``set_ef`` change a filtered query needs, so two
+        # filtered queries never interleave their ef mutations on the shared
+        # index. Unfiltered queries take the fast path and skip the lock.
+        self._query_lock = threading.Lock()
         if dim is not None:
             self._init_index(self.initial_capacity)
 
@@ -71,23 +84,79 @@ class HnswVectorIndex(BaseVectorIndex):
         self._ids.update(deduped_ids)
         self._count += len(new_ids)
 
-    def search(self, vector: np.ndarray, k: int) -> list[tuple[int, float]]:
+    def search(
+        self,
+        vector: np.ndarray,
+        k: int,
+        allow: Callable[[int], bool] | None = None,
+    ) -> list[tuple[int, float]]:
+        """Return up to ``k`` (label, score) pairs nearest to ``vector``.
+
+        When ``allow`` is supplied the predicate is evaluated by hnswlib during
+        graph traversal (``knn_query(filter=...)``), so filtering happens at the
+        ANN layer rather than after candidate exploration -- restrictive filters
+        keep full recall instead of losing matches outside an unfiltered top-k
+        (HNSW-INDEX-SPEC.md "Filter behavior"). Fewer results than ``k`` are
+        returned when the filter admits fewer than ``k`` items.
+        """
         if k <= 0 or self._count == 0:
             return []
+        query = self._prepare_query(vector)
+        k_eff = min(k, self._count)
+        index = self._require_index()
+        if allow is None:
+            labels, distances = index.knn_query(query, k=k_eff)
+            return _results(labels[0], distances[0])
+        with self._query_lock:
+            index.set_ef(self._filtered_ef(k_eff))
+            try:
+                labels_row, distances_row = self._filtered_knn(index, query, k_eff, allow)
+            finally:
+                index.set_ef(self.ef_search)
+        return _results(labels_row, distances_row)
+
+    def _prepare_query(self, vector: np.ndarray) -> np.ndarray:
         query = np.asarray(vector, dtype=np.float32)
         if query.ndim == 1:
             query = query.reshape(1, -1)
         if self.dim is not None and query.shape[1] != self.dim:
             msg = f"expected query dim {self.dim}, got {query.shape[1]}"
             raise ValueError(msg)
-        labels, distances = self._require_index().knn_query(
-            _normalize(query),
-            k=min(k, self._count),
-        )
-        return [
-            (int(label), float(1.0 - distance))
-            for label, distance in zip(labels[0], distances[0], strict=True)
-        ]
+        return _normalize(query)
+
+    def _filtered_ef(self, k: int) -> int:
+        return max(k, min(max(self.ef_search, k * _FILTER_EF_MULTIPLIER), _FILTER_EF_CAP))
+
+    def _filtered_knn(
+        self,
+        index: hnswlib.Index,
+        query: np.ndarray,
+        k: int,
+        allow: Callable[[int], bool],
+    ) -> tuple[np.ndarray, np.ndarray]:
+        try:
+            labels, distances = index.knn_query(query, k=k, filter=allow)
+            return labels[0], distances[0]
+        except RuntimeError:
+            # hnswlib raises when the filter admits fewer than k items. Binary
+            # search the largest fillable count so the caller still receives
+            # every matching neighbour (and can flag the short fill).
+            lo, hi = 1, k - 1
+            best: tuple[np.ndarray, np.ndarray] | None = None
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                try:
+                    labels, distances = index.knn_query(query, k=mid, filter=allow)
+                except RuntimeError:
+                    hi = mid - 1
+                else:
+                    best = (labels[0], distances[0])
+                    lo = mid + 1
+            if best is None:
+                empty_i = np.empty(0, dtype=np.int64)
+                empty_f = np.empty(0, dtype=np.float32)
+                return empty_i, empty_f
+            return best
 
     def get_vectors(self, ids: list[int]) -> dict[int, np.ndarray]:
         if not ids or self._count == 0:
@@ -174,6 +243,13 @@ class HnswVectorIndex(BaseVectorIndex):
             msg = "index is not initialized"
             raise RuntimeError(msg)
         return self._index
+
+
+def _results(labels: np.ndarray, distances: np.ndarray) -> list[tuple[int, float]]:
+    return [
+        (int(label), float(1.0 - distance))
+        for label, distance in zip(labels, distances, strict=True)
+    ]
 
 
 def _index_paths(path: Path) -> tuple[Path, Path]:

@@ -43,6 +43,15 @@ class Settings(BaseSettings):
     synthesis_max_evidence_tokens: int = 12000
     synthesis_output_tokens: int = 1500
 
+    # Claim verification (CLAIM-VERIFICATION.md V4). When enabled, per-claim
+    # support is scored by a local NLI cross-encoder; the first synthesis call
+    # pays the one-time model load. Falls back to conservative lexical overlap
+    # when disabled or if the model cannot load/score.
+    synthesis_nli_enabled: bool = True
+    synthesis_nli_model: str = "cross-encoder/nli-deberta-v3-xsmall"
+    synthesis_nli_entailment_threshold: float = 0.6
+    synthesis_nli_partial_threshold: float = 0.3
+
     semantic_scholar_api_key: str | None = None
 
     hnsw_m: int = 16

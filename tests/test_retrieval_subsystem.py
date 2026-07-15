@@ -925,6 +925,178 @@ def test_search_request_validates_query_length_and_defaults_mode() -> None:
     assert ok.mode == OperatingMode.balanced
 
 
+class _FixedVectorEmbedder(BaseEmbedder):
+    """Returns a fixed query vector so tests control ANN geometry directly."""
+
+    model_name = "fixed-vector"
+
+    def __init__(self, query_vector: np.ndarray) -> None:
+        self._query = np.asarray(query_vector, dtype=np.float32)
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:  # pragma: no cover
+        raise NotImplementedError
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return self._query
+
+
+class _BoomEmbedder(BaseEmbedder):
+    model_name = "boom"
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:  # pragma: no cover
+        raise NotImplementedError
+
+    def embed_query(self, text: str) -> np.ndarray:
+        msg = "embedder unavailable"
+        raise RuntimeError(msg)
+
+
+def _year_filtered_paper_retriever(
+    n_recent: int, dim: int = 6, seed: int = 5
+) -> tuple[Retriever, np.ndarray, set[str]]:
+    rng = np.random.default_rng(seed)
+    n_old = 120
+    # Old papers cluster on the query axis; recent papers are near-orthogonal, so
+    # every recent match sits outside the unfiltered top-k (the recall-bug case).
+    old = np.zeros((n_old, dim), dtype=np.float32)
+    old[:, 0] = 1.0
+    old[:, 1:] = 0.02 * rng.standard_normal((n_old, dim - 1)).astype(np.float32)
+    old /= np.linalg.norm(old, axis=1, keepdims=True)
+    query = np.array([1.0, *([0.0] * (dim - 1))], dtype=np.float32)
+    recent = np.zeros((n_recent, dim), dtype=np.float32)
+    recent[:, 0] = 0.2
+    recent[:, 1:] = rng.standard_normal((n_recent, dim - 1)).astype(np.float32)
+    recent /= np.linalg.norm(recent, axis=1, keepdims=True)
+
+    papers: dict[str, dict[str, object]] = {
+        **{f"old-{i}": {"title": f"old {i}", "year": 2000} for i in range(n_old)},
+        **{f"recent-{j}": {"title": f"recent {j}", "year": 2025} for j in range(n_recent)},
+    }
+    manager = IndexManager(
+        dim=dim, metadata_lookup=papers.get, initial_capacity=8, ef_search=32
+    )
+    manager.add_papers([f"old-{i}" for i in range(n_old)], old)
+    manager.add_papers([f"recent-{j}" for j in range(n_recent)], recent)
+    retriever = Retriever(
+        embedder=_FixedVectorEmbedder(query),
+        index_manager=manager,
+        metadata_lookup=papers.get,
+        overfetch_factor=4,
+        current_year=2026,
+    )
+    recent_ids = {f"recent-{j}" for j in range(n_recent)}
+    return retriever, query, recent_ids
+
+
+def test_filtered_dense_query_full_recall_with_few_matches() -> None:
+    retriever, _query, recent_ids = _year_filtered_paper_retriever(n_recent=15)
+
+    unfiltered = {
+        item.paper_id
+        for item in retriever.retrieve("q", RetrievalMode.semantic_only, top_k=10)
+    }
+    assert unfiltered.isdisjoint(recent_ids)  # matches buried outside unfiltered top-k
+
+    items, report = retriever.retrieve_with_diagnostics(
+        "q", RetrievalMode.semantic_only, top_k=10, filters={"year_min": 2024}
+    )
+    assert len(items) == 10  # full k despite selectivity
+    assert all(item.paper_id in recent_ids for item in items)
+    assert "filtered_results_incomplete" not in report.degradations
+
+
+def test_filtered_dense_query_flags_incomplete_when_matches_below_k() -> None:
+    retriever, _query, recent_ids = _year_filtered_paper_retriever(n_recent=3)
+
+    items, report = retriever.retrieve_with_diagnostics(
+        "q", RetrievalMode.semantic_only, top_k=10, filters={"year_min": 2024}
+    )
+    assert {item.paper_id for item in items} == recent_ids  # only the 3 that match
+    assert len(items) < 10
+    assert "filtered_results_incomplete" in report.degradations
+
+
+def test_graph_expanded_candidates_respect_filters(world: RetrievalWorld) -> None:
+    # Seed p1 (2024) expands to p2 (2022), p3 (2023), p5 (2025). A year filter
+    # must gate the expanded candidates, not just the seeds.
+    results = world.retriever.retrieve(
+        "modern neural retrieval",
+        RetrievalMode.graph_expanded,
+        top_k=6,
+        max_hops=2,
+        filters={"year_min": 2024},
+    )
+    ids = {item.paper_id for item in results}
+    assert "p2" not in ids
+    assert "p3" not in ids
+    assert all(int(world.papers[item.paper_id]["year"]) >= 2024 for item in results)
+
+
+def test_concurrent_channels_match_sequential(world: RetrievalWorld) -> None:
+    sequential = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        bm25=world.retriever.bm25,
+        graph=world.graph,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        citation_context_lookup=world.retriever.citation_context_lookup,
+        overfetch_factor=1,
+        max_per_paper=2,
+        current_year=2026,
+        parallel_channels=False,
+    )
+    parallel = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        bm25=world.retriever.bm25,
+        graph=world.graph,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        citation_context_lookup=world.retriever.citation_context_lookup,
+        overfetch_factor=1,
+        max_per_paper=2,
+        current_year=2026,
+        parallel_channels=True,
+    )
+
+    seq = sequential.retrieve("modern neural retrieval", RetrievalMode.hybrid, top_k=5)
+    par = parallel.retrieve("modern neural retrieval", RetrievalMode.hybrid, top_k=5)
+
+    assert [(i.paper_id, i.chunk_id, i.score) for i in par] == [
+        (i.paper_id, i.chunk_id, i.score) for i in seq
+    ]
+
+
+def test_concurrent_channels_record_timings_for_both(world: RetrievalWorld) -> None:
+    _items, report = world.retriever.retrieve_with_diagnostics(
+        "modern neural retrieval", RetrievalMode.hybrid, top_k=4
+    )
+    assert "semantic" in report.stage_timings_ms
+    assert "sparse" in report.stage_timings_ms
+
+
+def test_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> None:
+    retriever = Retriever(
+        embedder=_BoomEmbedder(),
+        index_manager=world.retriever.index_manager,
+        bm25=world.retriever.bm25,
+        graph=None,
+        metadata_lookup=world.papers.get,
+        chunk_lookup=world.chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    items, report = retriever.retrieve_with_diagnostics(
+        "bayesian statistics", RetrievalMode.hybrid, top_k=3
+    )
+
+    assert items  # sparse channel still produced results
+    assert all("bm25" in item.score_breakdown for item in items)
+    assert "semantic_channel_failed" in report.degradations
+
+
 def _token_overlap_scores(_query: str, texts: list[str]) -> list[float]:
     query_tokens = set(TOKEN_RE.findall(_query.lower()))
     return [float(len(query_tokens & set(TOKEN_RE.findall(text.lower())))) for text in texts]

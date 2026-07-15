@@ -145,3 +145,36 @@ def test_health_live_and_ready_endpoints() -> None:
 def test_base_modules_import() -> None:
     for name in BASE_MODULES:
         importlib.import_module(name)
+
+
+def test_file_backed_sqlite_uses_wal(tmp_path) -> None:
+    db_module._engine = None
+    db_module._SessionLocal = None
+    try:
+        settings = Settings(
+            db_url=f"sqlite:///{tmp_path / 'wal.db'}",
+            data_dir=str(tmp_path),
+        )
+        engine = db_module.init_db(settings)
+        with engine.connect() as conn:
+            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+            busy = conn.execute(text("PRAGMA busy_timeout")).scalar()
+        assert str(mode).lower() == "wal"
+        assert int(busy) == 5000
+    finally:
+        db_module._engine = None
+        db_module._SessionLocal = None
+
+
+def test_in_memory_sqlite_not_switched_to_wal() -> None:
+    db_module._engine = None
+    db_module._SessionLocal = None
+    try:
+        engine = db_module.get_engine(Settings(db_url="sqlite:///:memory:"))
+        with engine.connect() as conn:
+            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+        # In-memory databases must be left untouched by the WAL configuration.
+        assert str(mode).lower() != "wal"
+    finally:
+        db_module._engine = None
+        db_module._SessionLocal = None

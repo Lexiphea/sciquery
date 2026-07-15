@@ -19,6 +19,7 @@ from sciquery.retrieval.base import (
 )
 from sciquery.schemas import (
     SearchDiagnostics,
+    SearchFilters,
     SearchRequest,
     SearchResponse,
     SearchRevisions,
@@ -38,10 +39,12 @@ class SearchApiRequest(SearchRequest):
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
     mode: OperatingMode = OperatingMode.balanced
     top_k: int | None = Field(default=None, ge=1, le=100)
-    filters: dict[str, Any] | None = None
+    filters: SearchFilters | None = None
     expand_citations: bool = True
     year_min: int | None = None
     year_max: int | None = None
+    venue: str | None = None
+    categories: list[str] | None = None
     max_hops: int = Field(default=2, ge=0, le=5)
 
     @field_validator("query")
@@ -62,6 +65,9 @@ class RetrieveRequest(BaseModel):
     max_hops: int = Field(default=2, ge=0, le=5)
     year_min: int | None = None
     year_max: int | None = None
+    source: str | None = None
+    venue: str | None = None
+    categories: list[str] | None = None
     include_citation_contexts: bool = True
 
 
@@ -82,6 +88,8 @@ def search(
             source=request.source,
             year_min=request.year_min,
             year_max=request.year_max,
+            venue=request.venue,
+            categories=request.categories,
         ),
         max_hops=request.max_hops,
         policy=policy,
@@ -201,9 +209,11 @@ def _retrieve_items(
         top_k=request.top_k,
         filters=_filters(
             None,
-            source=None,
+            source=getattr(request, "source", None),
             year_min=request.year_min,
             year_max=request.year_max,
+            venue=getattr(request, "venue", None),
+            categories=getattr(request, "categories", None),
         ),
         max_hops=request.max_hops,
     )
@@ -216,17 +226,27 @@ def _mode(mode: RetrievalMode, expand_citations: bool) -> RetrievalMode:
 
 
 def _filters(
-    filters: dict[str, Any] | None,
+    filters: SearchFilters | dict[str, Any] | None,
     *,
     source: str | None,
     year_min: int | None,
     year_max: int | None,
+    venue: str | None = None,
+    categories: list[str] | None = None,
 ) -> dict[str, Any] | None:
-    compact = dict(filters or {})
+    if isinstance(filters, SearchFilters):
+        compact = filters.to_filter_dict()
+    else:
+        compact = dict(filters or {})
+    # Top-level request fields override/augment the structured filter block.
     if source is not None:
         compact["source"] = source
     if year_min is not None:
         compact["year_min"] = year_min
     if year_max is not None:
         compact["year_max"] = year_max
+    if venue is not None:
+        compact["venue"] = venue
+    if categories:
+        compact["categories"] = list(categories)
     return compact or None

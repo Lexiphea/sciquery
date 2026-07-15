@@ -7,13 +7,17 @@ import uuid
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request, Response
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Message
 
 from sciquery.logging import get_logger
+from sciquery.models import IdempotencyRecord
 
 Handler = Callable[[Request], Awaitable[Response]]
 
@@ -100,20 +104,33 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
 
 class IdempotencyMiddleware(BaseHTTPMiddleware):
-    """Opt-in, single-process best-effort ``Idempotency-Key`` handling.
+    """Opt-in, durable ``Idempotency-Key`` handling backed by the shared DB.
 
     When a mutating request carries an ``Idempotency-Key`` header, the first
-    response for ``(key, method, path)`` is cached for a short TTL and replayed
-    for identical retries; a retry with a different body fingerprint yields
-    ``409 IDEMPOTENCY_CONFLICT``. This store is in-memory and per-process, so it
-    is a demo/dev convenience only: it does NOT provide durable, cross-worker
-    idempotency guarantees. A production implementation would persist keys and
-    response fingerprints (e.g. a dedicated table) shared across workers.
+    non-5xx response for ``(key, method, path)`` is persisted to the
+    ``idempotency_records`` table (PK on key+method+path) for a short TTL and
+    replayed for identical retries; a retry with a different body fingerprint
+    yields ``409 IDEMPOTENCY_CONFLICT``. Because the record lives in the DB the
+    API and worker processes share, replay survives restarts and works across
+    workers. First-write races are resolved with an INSERT-first pattern: a
+    losing concurrent insert catches ``IntegrityError`` and replays (or 409s on
+    a body mismatch) the committed winner.
+
+    5xx outcomes are transient and never stored, so a retrying client always
+    gets a fresh attempt. Responses larger than ``_MAX_BODY_BYTES`` are not
+    cached. Expired rows are cleaned up opportunistically (bounded DELETE) on
+    access.
+
+    The in-memory store is a fallback used ONLY when the app has no DB session
+    factory wired on ``app.state`` (e.g. a bare test app); it is per-process and
+    non-durable.
     """
 
     HEADER = "Idempotency-Key"
     _METHODS = frozenset({"POST", "PUT", "PATCH"})
     _DEFAULT_MAX_ENTRIES = 1000
+    _MAX_BODY_BYTES = 256 * 1024
+    _CLEANUP_LIMIT = 100
 
     def __init__(
         self, app: ASGIApp, ttl_seconds: int = 300, max_entries: int = _DEFAULT_MAX_ENTRIES
@@ -132,6 +149,157 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         fingerprint = hashlib.sha256(
             f"{request.method} {request.url.path}\n".encode() + body
         ).hexdigest()
+        session_factory = _session_factory(request)
+        if session_factory is None:
+            return await self._dispatch_memory(request, call_next, key, fingerprint)
+        return await self._dispatch_db(request, call_next, session_factory, key, fingerprint)
+
+    # -- durable DB-backed path ------------------------------------------------
+
+    async def _dispatch_db(
+        self,
+        request: Request,
+        call_next: Handler,
+        session_factory: Callable[[], Any],
+        key: str,
+        fingerprint: str,
+    ) -> Response:
+        method = request.method
+        path = request.url.path
+        now = datetime.now(UTC)
+        replay = self._db_lookup(session_factory, request, key, method, path, fingerprint, now)
+        if replay is not None:
+            return replay
+
+        response = await call_next(request)
+        payload = b"".join([chunk async for chunk in response.body_iterator])
+        if response.status_code < 500 and len(payload) <= self._MAX_BODY_BYTES:
+            raced = self._db_store(
+                session_factory,
+                request,
+                key,
+                method,
+                path,
+                fingerprint,
+                response.status_code,
+                payload,
+                response.media_type,
+                now,
+            )
+            if raced is not None:
+                return raced
+        return Response(
+            content=payload,
+            status_code=response.status_code,
+            headers=dict(response.headers),
+            media_type=response.media_type,
+        )
+
+    def _db_lookup(
+        self,
+        session_factory: Callable[[], Any],
+        request: Request,
+        key: str,
+        method: str,
+        path: str,
+        fingerprint: str,
+        now: datetime,
+    ) -> Response | None:
+        with session_factory() as session:
+            self._cleanup_expired(session, now)
+            record = session.get(IdempotencyRecord, (key, method, path))
+            if record is None:
+                session.commit()
+                return None
+            if self._is_expired(record.created_at, now):
+                session.delete(record)
+                session.commit()
+                return None
+            body_sha256 = record.body_sha256
+            replay = self._replay(record)
+            session.commit()
+            if body_sha256 != fingerprint:
+                return _idempotency_conflict(request)
+            return replay
+
+    def _db_store(
+        self,
+        session_factory: Callable[[], Any],
+        request: Request,
+        key: str,
+        method: str,
+        path: str,
+        fingerprint: str,
+        status_code: int,
+        payload: bytes,
+        media_type: str | None,
+        now: datetime,
+    ) -> Response | None:
+        with session_factory() as session:
+            session.add(
+                IdempotencyRecord(
+                    key=key,
+                    method=method,
+                    path=path,
+                    body_sha256=fingerprint,
+                    status_code=status_code,
+                    response_body=payload,
+                    content_type=media_type,
+                    created_at=now,
+                )
+            )
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                # Another request committed the same key first (concurrent first
+                # write). Replay/conflict against the committed winner.
+                existing = session.get(IdempotencyRecord, (key, method, path))
+                if existing is None or self._is_expired(existing.created_at, now):
+                    return None
+                if existing.body_sha256 != fingerprint:
+                    return _idempotency_conflict(request)
+                return self._replay(existing)
+        return None
+
+    def _cleanup_expired(self, session: Any, now: datetime) -> None:
+        """Opportunistically drop a bounded batch of expired rows on access."""
+        cutoff = now - timedelta(seconds=self.ttl_seconds)
+        expired = session.execute(
+            select(
+                IdempotencyRecord.key,
+                IdempotencyRecord.method,
+                IdempotencyRecord.path,
+            )
+            .where(IdempotencyRecord.created_at < cutoff)
+            .limit(self._CLEANUP_LIMIT)
+        ).all()
+        for key, method, path in expired:
+            session.execute(
+                delete(IdempotencyRecord).where(
+                    IdempotencyRecord.key == key,
+                    IdempotencyRecord.method == method,
+                    IdempotencyRecord.path == path,
+                )
+            )
+
+    def _is_expired(self, created_at: datetime, now: datetime) -> bool:
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+        return (now - created_at).total_seconds() > self.ttl_seconds
+
+    def _replay(self, record: IdempotencyRecord) -> Response:
+        return Response(
+            content=record.response_body,
+            status_code=record.status_code,
+            media_type=record.content_type,
+        )
+
+    # -- in-memory fallback (no DB configured) ---------------------------------
+
+    async def _dispatch_memory(
+        self, request: Request, call_next: Handler, key: str, fingerprint: str
+    ) -> Response:
         cache_key = (key, request.method, request.url.path)
         now = time.monotonic()
         self._evict_expired(now)
@@ -183,6 +351,12 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         oldest = sorted(self._store, key=lambda k: self._store[k]["expires"])[:overflow]
         for k in oldest:
             del self._store[k]
+
+
+def _session_factory(request: Request) -> Callable[[], Any] | None:
+    """Return the DB session factory wired on ``app.state``, or None if absent."""
+    app_state = getattr(request.app.state, "app_state", None)
+    return getattr(app_state, "session_factory", None) if app_state is not None else None
 
 
 def _idempotency_conflict(request: Request) -> Response:
