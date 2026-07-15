@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from sciquery.api.container import AppState, ComponentUnavailable
+from sciquery.db import init_db
+from sciquery.ingestion.jobs import sweep_stale_jobs
 from sciquery.ingestion.pipeline import run_existing_source_job
 
 
@@ -12,6 +14,11 @@ def run_ingestion_job(source: str, job_id: str) -> None:
 
 def main() -> None:
     state = AppState()
+    # Ensure the schema (including additive columns such as heartbeat_at) exists
+    # before the sweep selects them, so a worker started against an un-migrated
+    # DB does not crash on the ORM select.
+    init_db(state.settings)
+    sweep_stale_jobs(state.session_factory, state.settings.ingestion_stale_job_seconds)
     try:
         from redis import Redis
         from rq import Queue, Worker

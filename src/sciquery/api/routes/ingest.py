@@ -5,19 +5,20 @@ import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.routes.deps import get_state
 from sciquery.embedding import EmbeddingRegistry
 from sciquery.embedding.chunker import build_paper_text, chunk_sections
+from sciquery.errors import SciQueryError
 from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
@@ -52,10 +53,29 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 PDF_TYPES = {"application/pdf", "application/x-pdf"}
 
 
+# Reviewed arXiv category allowlist (ARXIV-SOURCE-SPEC.md). Category choice is
+# part of research scope and must not be silently expanded.
+ARXIV_CATEGORY_ALLOWLIST = frozenset(
+    {"cs.AI", "cs.CL", "cs.CV", "cs.IR", "cs.LG", "cs.NE", "cs.RO", "stat.ML"}
+)
+
+
 class SourceIngestRequest(BaseModel):
     source: str
     query: str = ""
     max_results: int = Field(default=20, ge=1, le=200)
+    categories: list[str] = Field(default_factory=list)
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+class JobStatusOut(JobStatus):
+    stage: str | None = None
+    attempt: int = 0
+    failure_code: str | None = None
+    retry_eligible: bool = False
+    quarantined: bool = False
+    cursor: int | None = None
 
 
 class ScheduledQueryRequest(BaseModel):
@@ -227,19 +247,124 @@ def ingest_source(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    job_id = _create_ingestion_job(state, adapter.source_name, request.query, request.max_results)
+    query = _compose_source_query(request)
+    job_id = _create_ingestion_job(state, adapter.source_name, query, request.max_results)
+    _enqueue_source_job(state, adapter, request.source, job_id, background_tasks)
+    return {"job_id": job_id}
 
+
+@router.post("/jobs/{job_id}/retry", response_model=JobStatusOut)
+def retry_job(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    state: StateDep,
+) -> JobStatusOut:
+    with state.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        # Only failed/interrupted, non-quarantined, retry-eligible jobs may be
+        # retried. Running/pending jobs are already in flight; completed jobs
+        # have nothing to resume.
+        if (
+            job.status in {"running", "pending", "completed"}
+            or job.quarantined
+            or not job.retry_eligible
+        ):
+            raise SciQueryError("JOB_NOT_RETRYABLE", detail="Job is not in a retryable state")
+        previous_status = job.status
+        source = job.source or ""
+
+    # Resolve the adapter before flipping status (M2): a bad source must not
+    # strand the job in ``pending``.
+    try:
+        adapter = state.adapter_for(source)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Compare-and-swap the status so two concurrent retries cannot both proceed;
+    # counters/cursor/attempt are preserved so the retry resumes.
+    with state.session_factory() as session:
+        result = session.execute(
+            update(IngestionJob)
+            .where(IngestionJob.job_id == job_id, IngestionJob.status == previous_status)
+            .values(status="pending")
+        )
+        session.commit()
+        if result.rowcount != 1:
+            raise SciQueryError("JOB_NOT_RETRYABLE", detail="Job is not in a retryable state")
+
+    try:
+        _enqueue_source_job(state, adapter, source, job_id, background_tasks)
+    except Exception:
+        # Enqueue failed: restore the prior status so the job is not stranded.
+        with state.session_factory() as session:
+            session.execute(
+                update(IngestionJob)
+                .where(IngestionJob.job_id == job_id, IngestionJob.status == "pending")
+                .values(status=previous_status)
+            )
+            session.commit()
+        raise
+
+    with state.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return _job_status(job)
+
+
+def _enqueue_source_job(
+    state: AppState,
+    adapter: object,
+    source: str,
+    job_id: str,
+    background_tasks: BackgroundTasks,
+) -> None:
     if state.settings.task_queue == "background":
         background_tasks.add_task(_run_source_job, state, adapter, job_id)
     elif state.settings.task_queue == "rq":
         from sciquery.worker import run_ingestion_job
 
-        state.task_queue_client.enqueue(run_ingestion_job, request.source, job_id)
+        state.task_queue_client.enqueue(run_ingestion_job, source, job_id)
     else:
         raise ComponentUnavailable(
             "Unsupported SCIQUERY_TASK_QUEUE value. Use 'background' or 'rq'."
         )
-    return {"job_id": job_id}
+
+
+def _compose_source_query(request: SourceIngestRequest) -> str:
+    """Fold typed arXiv category/date filters into the source query expression.
+
+    Categories are validated against the reviewed allowlist; other sources keep
+    the free-form query unchanged.
+    """
+    if request.source != "arxiv":
+        return request.query
+    if request.date_from and request.date_to and request.date_from > request.date_to:
+        raise HTTPException(
+            status_code=422,
+            detail="date_from must be on or before date_to",
+        )
+    clauses: list[str] = []
+    if request.query:
+        clauses.append(f"({request.query})" if request.categories else request.query)
+    for category in request.categories:
+        if category not in ARXIV_CATEGORY_ALLOWLIST:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Category {category!r} is outside the reviewed allowlist",
+            )
+    if request.categories:
+        # Parenthesize the category OR-group so arXiv's AND-before-OR precedence
+        # does not fold a later AND clause into the last category alone.
+        category_group = " OR ".join(f"cat:{category}" for category in request.categories)
+        clauses.append(f"({category_group})")
+    if request.date_from or request.date_to:
+        start = request.date_from.strftime("%Y%m%d0000") if request.date_from else "*"
+        end = request.date_to.strftime("%Y%m%d2359") if request.date_to else "*"
+        clauses.append(f"submittedDate:[{start} TO {end}]")
+    return " AND ".join(clauses)
 
 
 @router.post("/ingest/schedules", response_model=ScheduledQueryOut)
@@ -282,8 +407,8 @@ def delete_schedule(schedule_id: str, state: StateDep) -> dict[str, str]:
     return {"deleted": schedule_id}
 
 
-@router.get("/jobs/{job_id}", response_model=JobStatus)
-def get_job(job_id: str, state: StateDep) -> JobStatus:
+@router.get("/jobs/{job_id}", response_model=JobStatusOut)
+def get_job(job_id: str, state: StateDep) -> JobStatusOut:
     with state.session_factory() as session:
         job = session.get(IngestionJob, job_id)
         if job is None:
@@ -703,8 +828,8 @@ def _paper_arxiv_ids(paper: Paper) -> set[str]:
     return {_normalize_arxiv(str(candidate)) for candidate in candidates if candidate}
 
 
-def _job_status(job: IngestionJob) -> JobStatus:
-    return JobStatus(
+def _job_status(job: IngestionJob) -> JobStatusOut:
+    return JobStatusOut(
         job_id=job.job_id,
         source=job.source,
         status=job.status,
@@ -715,6 +840,12 @@ def _job_status(job: IngestionJob) -> JobStatus:
         started_at=job.started_at,
         completed_at=job.completed_at,
         error_log=job.error_log or [],
+        stage=job.stage,
+        attempt=job.attempt or 0,
+        failure_code=job.failure_code,
+        retry_eligible=bool(job.retry_eligible),
+        quarantined=bool(job.quarantined),
+        cursor=job.cursor,
     )
 
 

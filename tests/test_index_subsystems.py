@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
+import pickle
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from sciquery.index.bm25 import Bm25Index
 from sciquery.index.hnsw import HnswVectorIndex
@@ -68,6 +71,144 @@ def test_bm25_ranking_and_persistence(tmp_path: Path) -> None:
     reloaded.load(tmp_path / "bm25")
 
     assert reloaded.search("citations", k=1)[0][0] == "d1"
+    assert reloaded.search("citations", k=1) == index.search("citations", k=1)
+
+
+def test_bm25_save_load_round_trip_equal_results(tmp_path: Path) -> None:
+    index = Bm25Index()
+    index.build(
+        ["d1", "d2", "d3", "d4"],
+        [
+            "neural retrieval with citations and graphs",
+            "graph databases and edges for citations",
+            "statistical parsing for scientific papers",
+            "citation graphs support retrieval evaluation",
+        ],
+    )
+    before = index.search("citation graph retrieval", k=10)
+
+    index.save(tmp_path / "bm25")
+    reloaded = Bm25Index()
+    reloaded.load(tmp_path / "bm25")
+    after = reloaded.search("citation graph retrieval", k=10)
+
+    assert before == after
+    assert before  # sanity: the query actually matched something
+
+
+def test_bm25_empty_corpus_does_not_crash(tmp_path: Path) -> None:
+    index = Bm25Index()
+    index.build([], [])
+
+    assert index.search("anything", k=5) == []
+
+    index.save(tmp_path / "bm25")
+    reloaded = Bm25Index()
+    reloaded.load(tmp_path / "bm25")
+
+    assert reloaded.search("anything", k=5) == []
+
+
+def test_bm25_single_doc_and_unknown_token_query() -> None:
+    index = Bm25Index()
+    index.build(["d1"], ["a lone document about neural graphs"])
+
+    assert index.search("neural", k=5)[0][0] == "d1"
+    assert index.search("neural", k=100)[0][0] == "d1"
+    assert index.search("qqqzzzunknowntoken", k=5) == []
+
+
+def test_bm25_load_falls_back_gracefully_on_legacy_or_corrupt_index(tmp_path: Path) -> None:
+    # Simulate the old rank-bm25 pickle format left over on disk.
+    legacy_dir = tmp_path / "legacy"
+    legacy_dir.mkdir()
+    with (legacy_dir / "bm25.pkl").open("wb") as file:
+        pickle.dump({"doc_ids": ["d1"], "tokenized_corpus": [["a", "b"]]}, file)
+
+    index = Bm25Index()
+    with pytest.raises(FileNotFoundError):
+        index.load(legacy_dir)
+
+    # Simulate a corrupted bm25s persisted index (right filenames, bad content).
+    corrupt_dir = tmp_path / "corrupt"
+    corrupt_dir.mkdir()
+    (corrupt_dir / "bm25_doc_ids.json").write_text(json.dumps(["d1"]), encoding="utf-8")
+    (corrupt_dir / "params.index.json").write_text("{not valid json", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError):
+        Bm25Index().load(corrupt_dir)
+
+    # Missing directory entirely also raises FileNotFoundError so callers can rebuild.
+    with pytest.raises(FileNotFoundError):
+        Bm25Index().load(tmp_path / "does-not-exist")
+
+
+def test_bm25_save_overwrites_existing_index_directory(tmp_path: Path) -> None:
+    save_dir = tmp_path / "bm25"
+    first = Bm25Index()
+    first.build(["a1", "a2"], ["neural networks", "graph theory"])
+    first.save(save_dir)
+
+    second = Bm25Index()
+    second.build(
+        ["b1", "b2", "b3"],
+        ["citation graphs", "retrieval systems", "parsing papers"],
+    )
+    second.save(save_dir)
+
+    reloaded = Bm25Index()
+    reloaded.load(save_dir)
+
+    assert reloaded.doc_ids == ["b1", "b2", "b3"]
+    assert reloaded.search("citation", k=5)[0][0] == "b1"
+    # The atomic swap must not leave temp/backup staging directories behind.
+    leftovers = [p.name for p in save_dir.parent.iterdir() if p.name != "bm25"]
+    assert leftovers == []
+
+
+def test_bm25_load_falls_back_on_torn_write_missing_matrix(tmp_path: Path) -> None:
+    # Simulate a crash right after the new sidecar landed but before bm25s
+    # wrote any of its matrix/vocab files into the swapped-in directory.
+    save_dir = tmp_path / "bm25"
+    save_dir.mkdir()
+    (save_dir / "bm25_doc_ids.json").write_text(
+        json.dumps({"doc_ids": ["d1", "d2"], "count": 2}), encoding="utf-8"
+    )
+
+    with pytest.raises(FileNotFoundError):
+        Bm25Index().load(save_dir)
+
+
+def test_bm25_load_falls_back_on_torn_write_stale_matrix(tmp_path: Path) -> None:
+    # Simulate a crash where a new sidecar was written for a different corpus
+    # than the (still old) bm25s matrix files sitting next to it.
+    save_dir = tmp_path / "bm25"
+    old_index = Bm25Index()
+    old_index.build(["d1", "d2", "d3"], ["alpha beta", "gamma delta", "epsilon zeta"])
+    old_index.save(save_dir)
+
+    torn_sidecar = {"doc_ids": ["e1", "e2"], "count": 2}
+    (save_dir / "bm25_doc_ids.json").write_text(json.dumps(torn_sidecar), encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError):
+        Bm25Index().load(save_dir)
+
+
+def test_bm25_load_falls_back_when_sidecar_count_disagrees_with_matrix(
+    tmp_path: Path,
+) -> None:
+    save_dir = tmp_path / "bm25"
+    index = Bm25Index()
+    index.build(["d1", "d2"], ["alpha beta gamma", "delta epsilon zeta"])
+    index.save(save_dir)
+
+    sidecar_path = save_dir / "bm25_doc_ids.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    sidecar["count"] = 99
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError):
+        Bm25Index().load(save_dir)
 
 
 def test_tfidf_ranking_and_persistence(tmp_path: Path) -> None:

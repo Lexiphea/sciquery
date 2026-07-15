@@ -130,6 +130,18 @@ def test_health_endpoint() -> None:
     assert resp.json()["status"] == "ok"
 
 
+def test_health_live_and_ready_endpoints() -> None:
+    client = TestClient(create_app())
+    live = client.get("/health/live")
+    assert live.status_code == 200
+    assert live.json()["status"] == "ok"
+    assert "components" not in live.json()
+
+    ready = client.get("/health/ready")
+    assert ready.status_code == 200
+    assert "components" in ready.json()
+
+
 def test_base_modules_import() -> None:
     for name in BASE_MODULES:
         importlib.import_module(name)

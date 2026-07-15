@@ -9,6 +9,7 @@ from pathlib import Path
 import fitz
 import numpy as np
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -17,10 +18,12 @@ from sqlalchemy.pool import StaticPool
 import sciquery.api.container as container_module
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState, ComponentUnavailable
+from sciquery.api.middleware import IdempotencyMiddleware
 from sciquery.api.routes.search import RetrieveRequest, SearchApiRequest, _mode
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.embedding.registry import EmbeddingRegistry
+from sciquery.errors import SciQueryError
 from sciquery.evaluation import generate_citation_pairs
 from sciquery.graph import SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
@@ -175,6 +178,181 @@ def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:
     assert 'id="pdf-drop-zone"' in response.text
     assert 'id="pdf-file"' in response.text
     assert 'fetch("/ingest/upload"' in response.text
+
+
+def test_v1_prefix_aliases_legacy_paths(api_world: ApiWorld) -> None:
+    legacy = api_world.client.get("/papers", params={"query": "academic"}).json()
+    versioned = api_world.client.get("/v1/papers", params={"query": "academic"}).json()
+    assert legacy == versioned == [versioned[0]]
+    assert api_world.client.get("/v1/papers/p1").json()["title"] == "Neural Retrieval"
+
+    legacy_search = api_world.client.post(
+        "/search", json={"query": "neural retrieval", "top_k": 2}
+    ).json()
+    versioned_search = api_world.client.post(
+        "/v1/search", json={"query": "neural retrieval", "top_k": 2}
+    ).json()
+    assert legacy_search["results"][0]["paper_id"] == versioned_search["results"][0]["paper_id"]
+
+
+def test_health_live_ready_split(api_world: ApiWorld) -> None:
+    live = api_world.client.get("/health/live")
+    assert live.status_code == 200
+    assert live.json()["status"] == "ok"
+    assert "components" not in live.json()
+
+    ready = api_world.client.get("/health/ready").json()
+    assert ready["status"] == "ok"
+    assert ready["components"]["db"] == "ok"
+
+    # /health remains as the legacy readiness alias.
+    assert api_world.client.get("/health").json()["components"]["db"] == "ok"
+
+
+def test_error_body_is_problem_shaped_with_stable_code(api_world: ApiWorld) -> None:
+    response = api_world.client.get("/papers/missing")
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = response.json()
+    assert body["code"] == "NOT_FOUND"
+    assert body["status"] == 404
+    assert body["detail"] == "Paper not found"
+    assert body["retryable"] is False
+    assert body["correlation_id"]
+
+
+def test_correlation_id_is_echoed_from_inbound_header(api_world: ApiWorld) -> None:
+    inbound = "test-correlation-123"
+    response = api_world.client.get("/papers/missing", headers={"X-Correlation-ID": inbound})
+    assert response.headers["X-Correlation-ID"] == inbound
+    assert response.json()["correlation_id"] == inbound
+
+    generated = api_world.client.get("/papers/missing")
+    assert generated.headers["X-Correlation-ID"]
+
+
+def test_dependency_unavailable_maps_to_problem_body(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/ingest/source", json={"source": "arxiv", "query": "rag", "max_results": 1}
+    )
+    # Force the task-queue branch that raises ComponentUnavailable.
+    api_world.state.settings.task_queue = "invalid"
+    unavailable = api_world.client.post(
+        "/ingest/source", json={"source": "arxiv", "query": "rag", "max_results": 1}
+    )
+    assert response.status_code == 200
+    assert unavailable.status_code == 503
+    body = unavailable.json()
+    assert body["code"] == "DEPENDENCY_UNAVAILABLE"
+    assert body["retryable"] is True
+    assert body["correlation_id"]
+
+
+def test_idempotency_key_replays_and_detects_conflict(api_world: ApiWorld) -> None:
+    headers = {"Idempotency-Key": "abc-123"}
+    payload = {"source": "arxiv", "query": "rag", "max_results": 1}
+    first = api_world.client.post("/ingest/source", json=payload, headers=headers).json()
+    replay = api_world.client.post("/ingest/source", json=payload, headers=headers).json()
+    assert first["job_id"] == replay["job_id"]
+
+    conflict = api_world.client.post(
+        "/ingest/source",
+        json={"source": "arxiv", "query": "different", "max_results": 1},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def test_transient_5xx_is_not_cached_by_idempotency_middleware(api_world: ApiWorld) -> None:
+    headers = {"Idempotency-Key": "retry-me"}
+    payload = {"source": "arxiv", "query": "rag", "max_results": 1}
+
+    api_world.state.settings.task_queue = "invalid"
+    failed = api_world.client.post("/ingest/source", json=payload, headers=headers)
+    assert failed.status_code == 503
+
+    # A 5xx must not be replayed: with the dependency healthy again, the same
+    # idempotency key + body should re-execute rather than replay the 503.
+    api_world.state.settings.task_queue = "background"
+    retried = api_world.client.post("/ingest/source", json=payload, headers=headers)
+    assert retried.status_code == 200
+    assert retried.json()["job_id"]
+
+
+def _idempotent_echo_app(ttl_seconds: float, max_entries: int) -> tuple[FastAPI, list[int]]:
+    app = FastAPI()
+    calls: list[int] = []
+
+    @app.post("/echo")
+    def echo(payload: dict) -> dict:
+        del payload
+        calls.append(len(calls) + 1)
+        return {"calls": len(calls)}
+
+    app.add_middleware(IdempotencyMiddleware, ttl_seconds=ttl_seconds, max_entries=max_entries)
+    return app, calls
+
+
+def test_idempotency_store_evicts_expired_entries() -> None:
+    app, calls = _idempotent_echo_app(ttl_seconds=0, max_entries=10)
+    client = TestClient(app)
+
+    first = client.post("/echo", json={"v": 1}, headers={"Idempotency-Key": "k1"})
+    assert first.status_code == 200
+
+    # ttl=0 means the cached entry is already expired by the next request, so
+    # a same-key request with a *different* body re-executes instead of 409ing.
+    second = client.post("/echo", json={"v": 2}, headers={"Idempotency-Key": "k1"})
+    assert second.status_code == 200
+    assert second.json()["calls"] == 2
+
+
+def test_idempotency_store_caps_entries_and_drops_oldest() -> None:
+    app, calls = _idempotent_echo_app(ttl_seconds=300, max_entries=2)
+    client = TestClient(app)
+
+    client.post("/echo", json={"v": 1}, headers={"Idempotency-Key": "k1"})
+    client.post("/echo", json={"v": 2}, headers={"Idempotency-Key": "k2"})
+    client.post("/echo", json={"v": 3}, headers={"Idempotency-Key": "k3"})
+
+    # max_entries=2 forces k1 (the oldest) out of the store; replaying it with
+    # a different body re-executes instead of 409ing on a stale fingerprint.
+    replay = client.post("/echo", json={"v": 999}, headers={"Idempotency-Key": "k1"})
+    assert replay.status_code == 200
+    assert replay.json()["calls"] == 4
+    assert len(calls) == 4
+
+
+def test_retry_after_header_is_emitted_for_retryable_problem(api_world: ApiWorld) -> None:
+    app = api_world.client.app
+
+    @app.get("/_test/retryable")
+    def _retryable() -> None:
+        raise SciQueryError("DEPENDENCY_UNAVAILABLE", "boom", retry_after_seconds=7)
+
+    response = api_world.client.get("/_test/retryable")
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "7"
+    assert response.json()["retry_after_seconds"] == 7
+
+
+def test_method_not_allowed_maps_to_stable_code_and_keeps_allow_header(
+    api_world: ApiWorld,
+) -> None:
+    response = api_world.client.post("/papers")
+    assert response.status_code == 405
+    body = response.json()
+    assert body["code"] == "METHOD_NOT_ALLOWED"
+    assert "Allow" in response.headers
+
+
+def test_frontend_links_sources_and_exposes_ops_views(api_world: ApiWorld) -> None:
+    text = api_world.client.get("/").text
+    assert "https://arxiv.org/abs/" in text
+    assert "https://doi.org/" in text
+    assert 'id="job-out"' in text
+    assert '/evaluate/corpus-snapshots' in text
 
 
 def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:

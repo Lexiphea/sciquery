@@ -16,6 +16,22 @@ StateDep = Annotated[AppState, Depends(get_state)]
 
 @router.get("/health")
 def health(state: StateDep) -> dict[str, object]:
+    return _readiness(state)
+
+
+@router.get("/health/live")
+def health_live() -> dict[str, str]:
+    # Liveness: the process is up and serving. No dependency checks.
+    return {"status": "ok", "version": __version__}
+
+
+@router.get("/health/ready")
+def health_ready(state: StateDep) -> dict[str, object]:
+    # Readiness: dependency/component summary used to gate traffic.
+    return _readiness(state)
+
+
+def _readiness(state: AppState) -> dict[str, object]:
     db_status = "ok"
     try:
         with state.session_factory() as session:

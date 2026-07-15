@@ -434,6 +434,56 @@
       padding: 2px 7px;
       border-radius: 4px;
     }
+    a.id-pill:hover { border-color: var(--border-strong); text-decoration: none; }
+
+    /* ---------- Operations disclosure ---------- */
+    .ops { margin-top: 14px; }
+    .ops > summary {
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+    .ops-grid {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .ops-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 14px 16px;
+    }
+    .ops-card h3 {
+      margin: 0 0 10px;
+      font-family: var(--serif);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .ops-controls { display: flex; gap: 8px; margin-bottom: 10px; }
+    .ops-controls input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      font: inherit;
+      color: var(--ink);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .ops-out {
+      font-size: 13px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+    .ops-out .ops-line { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+    .ops-out .ops-key { color: var(--ink-3); min-width: 110px; }
+    .ops-out.error { color: var(--unsupported); }
     .detail-section { margin-top: 20px; }
     .detail-section > h4 {
       margin: 0 0 8px;
@@ -738,6 +788,26 @@
       </label>
       <div class="drop-zone-status" id="upload-status" role="status" aria-live="polite">Add a paper to the searchable corpus.</div>
     </div>
+    <details class="ops">
+      <summary>Operations</summary>
+      <div class="ops-grid">
+        <section class="ops-card" aria-label="Job status">
+          <h3>Ingestion job status</h3>
+          <div class="ops-controls">
+            <input id="job-id" type="text" placeholder="job id" aria-label="Job id" autocomplete="off">
+            <button type="button" class="btn ghost" id="job-check">Check</button>
+          </div>
+          <div class="ops-out" id="job-out">Enter a job id to poll its status.</div>
+        </section>
+        <section class="ops-card" aria-label="Evaluation">
+          <h3>Evaluation · corpus snapshots</h3>
+          <div class="ops-controls">
+            <button type="button" class="btn ghost" id="eval-refresh">Refresh</button>
+          </div>
+          <div class="ops-out" id="eval-out">Refresh to list evaluation corpus snapshots.</div>
+        </section>
+      </div>
+    </details>
   </div>
 
   <main>
@@ -792,8 +862,14 @@
     var pdfInput = $("pdf-file");
     var pdfDropZone = $("pdf-drop-zone");
     var uploadStatus = $("upload-status");
+    var jobIdInput = $("job-id");
+    var jobCheckBtn = $("job-check");
+    var jobOut = $("job-out");
+    var evalRefreshBtn = $("eval-refresh");
+    var evalOut = $("eval-out");
 
     var metaCache = {};        // paper_id -> PaperOut (or false when unavailable)
+    var jobPollTimer = null;
     var activePaperId = null;
     var uploadDragDepth = 0;
 
@@ -807,6 +883,10 @@
       var t = document.createElement("template");
       t.innerHTML = html.trim();
       return t.content.firstElementChild;
+    }
+    function idLink(label, value, href) {
+      return el('<a class="id-pill" href="' + esc(href) + '" target="_blank" rel="noopener">' +
+        esc(label) + ' ' + esc(value) + '</a>');
     }
     function num(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n; }
     function fmtScore(s) { return (typeof s === "number" ? s : 0).toFixed(3); }
@@ -1133,8 +1213,8 @@
       if (subLine) body.appendChild(el('<div class="detail-sub">' + esc(subLine) + '</div>'));
 
       var ids = el('<div class="detail-ids"></div>');
-      if (paper.doi) ids.appendChild(el('<span class="id-pill">DOI ' + esc(paper.doi) + '</span>'));
-      if (paper.arxiv_id) ids.appendChild(el('<span class="id-pill">arXiv ' + esc(paper.arxiv_id) + '</span>'));
+      if (paper.doi) ids.appendChild(idLink("DOI", paper.doi, "https://doi.org/" + encodeURIComponent(paper.doi)));
+      if (paper.arxiv_id) ids.appendChild(idLink("arXiv", paper.arxiv_id, "https://arxiv.org/abs/" + encodeURIComponent(paper.arxiv_id)));
       if (paper.field_of_study) ids.appendChild(el('<span class="id-pill">' + esc(paper.field_of_study) + '</span>'));
       ids.appendChild(el('<span class="id-pill">' + esc(paper.paper_id) + '</span>'));
       body.appendChild(ids);
@@ -1312,9 +1392,78 @@
       return out;
     }
 
+    /* ---------- operations: job status + evaluation ---------- */
+    function opsLine(key, value) {
+      return '<div class="ops-line"><span class="ops-key">' + esc(key) + '</span>' +
+        '<span>' + esc(value) + '</span></div>';
+    }
+
+    function renderJob(job) {
+      // "pending" and "running" are the only non-terminal states; anything
+      // else (completed, failed, interrupted, or an unrecognized status)
+      // stops polling rather than looping forever.
+      var terminal = job.status !== "pending" && job.status !== "running";
+      var problem = job.status === "failed" || job.status === "interrupted";
+      var html = opsLine("Status", job.status) +
+        opsLine("Source", job.source || "—") +
+        opsLine("Discovered", job.papers_discovered) +
+        opsLine("Downloaded", job.papers_downloaded) +
+        opsLine("Processed", job.papers_processed) +
+        opsLine("Failed", job.papers_failed);
+      if (job.error_log && job.error_log.length) {
+        html += opsLine("Errors", job.error_log.join(" · "));
+      }
+      jobOut.className = problem ? "ops-out error" : "ops-out";
+      jobOut.innerHTML = html;
+      return terminal;
+    }
+
+    async function checkJob(poll) {
+      var id = jobIdInput.value.trim();
+      if (jobPollTimer) { clearTimeout(jobPollTimer); jobPollTimer = null; }
+      if (!id) {
+        jobOut.className = "ops-out";
+        jobOut.textContent = "Enter a job id to poll its status.";
+        return;
+      }
+      if (!poll) jobOut.textContent = "Checking…";
+      try {
+        var job = await api("/jobs/" + encodeURIComponent(id));
+        var terminal = renderJob(job);
+        if (!terminal) jobPollTimer = setTimeout(function () { checkJob(true); }, 1500);
+      } catch (e) {
+        jobOut.className = "ops-out error";
+        jobOut.textContent = e.message;
+      }
+    }
+
+    async function refreshEval() {
+      evalOut.className = "ops-out";
+      evalOut.textContent = "Loading…";
+      try {
+        var snapshots = await api("/evaluate/corpus-snapshots");
+        if (!snapshots || !snapshots.length) {
+          evalOut.textContent = "No corpus snapshots recorded yet.";
+          return;
+        }
+        evalOut.innerHTML = snapshots.map(function (s) {
+          return opsLine(s.name || s.snapshot_id,
+            s.member_count + " papers · " + (s.sealed ? "sealed" : "open"));
+        }).join("");
+      } catch (e) {
+        evalOut.className = "ops-out error";
+        evalOut.textContent = e.message;
+      }
+    }
+
     /* ---------- wire up ---------- */
     form.addEventListener("submit", runSearch);
     synthBtn.addEventListener("click", runSynthesize);
+    jobCheckBtn.addEventListener("click", function () { checkJob(false); });
+    jobIdInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); checkJob(false); }
+    });
+    evalRefreshBtn.addEventListener("click", refreshEval);
     pdfInput.addEventListener("change", function () { uploadPdf(pdfInput.files[0]); });
     pdfDropZone.addEventListener("keydown", function (e) {
       if ((e.key === "Enter" || e.key === " ") && !pdfInput.disabled) {
