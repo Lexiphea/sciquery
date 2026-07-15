@@ -9,6 +9,9 @@ from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.schemas import PaperMetadata
 
+# Adapter revision recorded on each SourceRecord (FR-014).
+ADAPTER_REVISION = "semantic_scholar-2026-07-15"
+
 
 class SemanticScholarAdapter(BaseSourceAdapter):
     source_name = "semantic_scholar"
@@ -65,6 +68,9 @@ class SemanticScholarAdapter(BaseSourceAdapter):
                     external_ids=external_ids
                     | {"semantic_scholar_id": str(item.get("paperId", ""))},
                     keywords=[str(field) for field in item.get("fieldsOfStudy") or [] if field],
+                    license=(item.get("openAccessPdf") or {}).get("license"),
+                    adapter_revision=ADAPTER_REVISION,
+                    raw_source=item,
                 )
             )
         return papers

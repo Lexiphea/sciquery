@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,9 @@ import httpx
 from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.schemas import PaperMetadata
+
+# Adapter revision recorded on each SourceRecord (FR-014).
+ADAPTER_REVISION = "openalex-2026-07-15"
 
 
 class OpenAlexAdapter(BaseSourceAdapter):
@@ -45,6 +49,7 @@ class OpenAlexAdapter(BaseSourceAdapter):
         if not source:
             source = item.get("host_venue") or {}
         open_access = item.get("open_access") or {}
+        primary_location = item.get("primary_location") or {}
         external_ids = {"openalex_id": openalex_id} if openalex_id else {}
         if doi:
             external_ids["doi"] = doi
@@ -68,6 +73,10 @@ class OpenAlexAdapter(BaseSourceAdapter):
                 for concept in item.get("concepts", [])
                 if concept.get("display_name")
             ],
+            license=primary_location.get("license"),
+            source_updated_at=_updated(item.get("updated_date")),
+            adapter_revision=ADAPTER_REVISION,
+            raw_source=item,
         )
 
 
@@ -84,3 +93,12 @@ def _clean_doi(value: str | None) -> str | None:
     if not value:
         return None
     return value.removeprefix("https://doi.org/").removeprefix("http://doi.org/")
+
+
+def _updated(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None

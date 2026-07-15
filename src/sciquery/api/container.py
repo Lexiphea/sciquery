@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from sciquery.config import Settings, get_settings
@@ -29,7 +29,11 @@ from sciquery.ingestion.pipeline import paper_index_text
 from sciquery.models import Chunk, Citation, EvidencePackageRecord, Paper
 from sciquery.parsing import parse_and_extract
 from sciquery.parsing.base import ParsedPaper
-from sciquery.parsing.resolve import ReferenceResolver
+from sciquery.parsing.resolve import (
+    PARSER_REVISION,
+    UNKNOWN_CITATION_CONFIDENCE,
+    ReferenceResolver,
+)
 from sciquery.retrieval import CrossEncoderReranker, Retriever
 from sciquery.synthesis import BaseLLMProvider, Synthesizer, get_provider
 
@@ -78,6 +82,10 @@ class AppState:
         self._task_queue_client = task_queue_client
         self._index_generation: str | None = None
         self._reload_lock = threading.Lock()
+        # Serialises a whole incremental upload-indexing operation (vector add +
+        # save + keyword swap + graph extend) so two concurrent uploads never
+        # interleave their index writes.
+        self._index_write_lock = threading.Lock()
         self._parser_override = parser is not None
         self.parser = parser or self._default_parser()
         self._default_parser_instance = self.parser
@@ -472,6 +480,10 @@ class AppState:
         self._graph = graph
         self.refresh_retrieval()
 
+    @property
+    def index_write_lock(self) -> threading.Lock:
+        return self._index_write_lock
+
     def rebuild_graph(self) -> NetworkXKnowledgeGraph:
         with self.session_factory() as session:
             graph = build_graph(
@@ -490,6 +502,84 @@ class AppState:
         graph.save(path)
         self.set_graph(graph)
         return graph
+
+    def add_paper_to_graph(self, paper_id: str) -> NetworkXKnowledgeGraph:
+        """Extend the in-memory graph with one paper's node and edges.
+
+        Adds the paper node, its outgoing (resolved, above-threshold) citation
+        edges, and semantic edges found by a single kNN query from the paper's
+        own vector against the existing ``papers`` index -- not the all-pairs
+        kNN sweep :meth:`rebuild_graph` runs. Persists and saves the whole graph
+        so it stays consistent for the graph endpoints and rq-mode reloads.
+        """
+        graph = self.graph
+        with self.session_factory() as session:
+            paper = session.get(Paper, paper_id)
+            if paper is None:
+                return graph
+            citation_count = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(Citation)
+                    .where(Citation.cited_paper_id == paper_id)
+                )
+                or 0
+            )
+            graph.add_paper_node(
+                paper_id,
+                title=paper.title,
+                year=paper.year,
+                venue=paper.venue,
+                doi=paper.doi,
+                keywords=paper.keywords or [],
+                authors=paper.authors,
+                citation_count=citation_count,
+            )
+            threshold = self.settings.citation_confidence_threshold
+            citations = session.scalars(
+                select(Citation).where(
+                    Citation.citing_paper_id == paper_id,
+                    Citation.cited_paper_id.is_not(None),
+                )
+            ).all()
+            for citation in citations:
+                confidence = _citation_confidence(citation)
+                if confidence < threshold:
+                    continue
+                graph.add_citation_edge(
+                    citation.citing_paper_id,
+                    citation.cited_paper_id,
+                    context_sentence=citation.context_sentence,
+                    intent=citation.intent,
+                    confidence=confidence,
+                    resolver_method=citation.resolution_method or "unknown",
+                    source_marker=citation.citation_marker,
+                    parser_revision=PARSER_REVISION,
+                )
+            self._add_semantic_edges_for_paper(graph, paper_id)
+            persist_edges(session, graph)
+            session.commit()
+        path = Path(self.settings.index_dir) / "graph.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        graph.save(path)
+        self.set_graph(graph)
+        return graph
+
+    def _add_semantic_edges_for_paper(
+        self, graph: NetworkXKnowledgeGraph, paper_id: str
+    ) -> None:
+        if self.index_manager.namespaces["papers"].index.count == 0:
+            return
+        vector = self.index_manager.get_vector("papers", paper_id)
+        if vector is None:
+            return
+        for neighbor_id, score in self.index_manager.search_papers(
+            vector, self.settings.semantic_edge_top_k + 1
+        ):
+            if neighbor_id == paper_id:
+                continue
+            if score >= self.settings.semantic_edge_threshold:
+                graph.add_semantic_edge(paper_id, neighbor_id, score)
 
     def _validate_embedding_registry(self, index_dir: Path) -> None:
         registry = EmbeddingRegistry(index_dir)
@@ -596,6 +686,15 @@ class AppState:
                 key = tuple(sorted((paper.paper_id, neighbor_id)))
                 pairs[key] = max(pairs.get(key, float("-inf")), score)
         return [(left, right, score) for (left, right), score in pairs.items()]
+
+
+def _citation_confidence(citation: Citation) -> float:
+    """Confidence used for graph-edge gating (mirrors graph.builder)."""
+    if citation.resolution_confidence is not None:
+        return float(citation.resolution_confidence)
+    if citation.extraction_confidence is not None:
+        return float(citation.extraction_confidence)
+    return UNKNOWN_CITATION_CONFIDENCE
 
 
 def _int_or_none(value: str) -> int | None:

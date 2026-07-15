@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,9 @@ class IndexManager:
         self.ef_construction = ef_construction
         self.ef_search = ef_search
         self.initial_capacity = initial_capacity
+        # Serialises id-map/index mutations so concurrent uploads running in the
+        # FastAPI threadpool cannot interleave next_id/entity map updates.
+        self._write_lock = threading.Lock()
         self.namespaces = {
             namespace: _NamespaceState(
                 HnswVectorIndex(
@@ -152,16 +156,17 @@ class IndexManager:
         vectors: np.ndarray | None = None,
     ) -> None:
         state = self._state(namespace)
-        state.index = HnswVectorIndex(
-            None,
-            m=self.m,
-            ef_construction=self.ef_construction,
-            ef_search=self.ef_search,
-            initial_capacity=self.initial_capacity,
-        )
-        state.int_to_entity.clear()
-        state.entity_to_int.clear()
-        state.next_id = 0
+        with self._write_lock:
+            state.index = HnswVectorIndex(
+                None,
+                m=self.m,
+                ef_construction=self.ef_construction,
+                ef_search=self.ef_search,
+                initial_capacity=self.initial_capacity,
+            )
+            state.int_to_entity.clear()
+            state.entity_to_int.clear()
+            state.next_id = 0
         if ids is not None or vectors is not None:
             if ids is None or vectors is None:
                 msg = "ids and vectors must be provided together"
@@ -178,22 +183,25 @@ class IndexManager:
             msg = "ids and vectors must have the same length"
             raise ValueError(msg)
 
-        int_ids: list[int] = []
-        vector_by_int_id: dict[int, np.ndarray] = {}
-        for offset, entity_id in enumerate(ids):
-            if entity_id in state.entity_to_int:
-                int_id = state.entity_to_int[entity_id]
-            else:
-                int_id = state.next_id
-                state.next_id += 1
-                state.entity_to_int[entity_id] = int_id
-                state.int_to_entity[int_id] = entity_id
-            if int_id not in vector_by_int_id:
-                int_ids.append(int_id)
-            vector_by_int_id[int_id] = vectors[offset]
+        with self._write_lock:
+            int_ids: list[int] = []
+            vector_by_int_id: dict[int, np.ndarray] = {}
+            for offset, entity_id in enumerate(ids):
+                if entity_id in state.entity_to_int:
+                    int_id = state.entity_to_int[entity_id]
+                else:
+                    int_id = state.next_id
+                    state.next_id += 1
+                    state.entity_to_int[entity_id] = int_id
+                    state.int_to_entity[int_id] = entity_id
+                if int_id not in vector_by_int_id:
+                    int_ids.append(int_id)
+                vector_by_int_id[int_id] = vectors[offset]
 
-        if int_ids:
-            state.index.add(int_ids, np.vstack([vector_by_int_id[int_id] for int_id in int_ids]))
+            if int_ids:
+                state.index.add(
+                    int_ids, np.vstack([vector_by_int_id[int_id] for int_id in int_ids])
+                )
 
     def _search(
         self,

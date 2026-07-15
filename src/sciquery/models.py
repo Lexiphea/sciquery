@@ -53,6 +53,13 @@ class Paper(Base):
     version: Mapped[str | None] = mapped_column(String)
     metadata_confidence: Mapped[float | None] = mapped_column(Float)
     content_hash: Mapped[str | None] = mapped_column(String)
+    # Ingestion lineage (FR-013/FR-014): source-provided license and update
+    # timestamp, the active arXiv source version, and an append-only history of
+    # observed versions ({version, seen_at, source_updated_at}).
+    license: Mapped[str | None] = mapped_column(String)
+    source_updated_at: Mapped[datetime | None] = mapped_column()
+    arxiv_version: Mapped[str | None] = mapped_column(String)
+    version_history: Mapped[list | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         default=_now, onupdate=_now, server_default=func.now()
@@ -280,4 +287,54 @@ class SearchRun(Base):
     diagnostics: Mapped[dict | None] = mapped_column(JSON)
     embedding_model: Mapped[str | None] = mapped_column(String)
     index_revision: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class SourceRecord(Base):
+    """Raw source API response captured per paper ingest (FR-014).
+
+    Preserves the unnormalized payload (truncated to a sane cap), the source
+    license URI/code, the source update timestamp, and the adapter revision so
+    a paper's provenance can be audited and re-normalized after an adapter
+    change. Deduplicated on ``payload_sha256`` so re-ingesting an identical
+    response (or the metadata-then-PDF double upsert) records a single row.
+    """
+
+    __tablename__ = "source_records"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    source: Mapped[str | None] = mapped_column(String)
+    adapter_revision: Mapped[str | None] = mapped_column(String)
+    license: Mapped[str | None] = mapped_column(String)
+    source_updated_at: Mapped[datetime | None] = mapped_column()
+    raw_payload: Mapped[dict | None] = mapped_column(JSON)
+    payload_sha256: Mapped[str | None] = mapped_column(String, index=True)
+    fetched_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class ParserRun(Base):
+    """Provenance for a single PDF parse (FR-018).
+
+    Records the parser name/revision, input and normalized-output hashes,
+    warnings, duration, quality flags, confidence, and whether the fallback
+    (non-structured) path produced the output, so a parse can be reproduced and
+    re-run after a parser revision. ``paper_id`` is nullable because a parse may
+    run before its paper row is linked.
+    """
+
+    __tablename__ = "parser_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str | None] = mapped_column(String, index=True)
+    parser_name: Mapped[str] = mapped_column(String)
+    parser_revision: Mapped[str | None] = mapped_column(String)
+    input_sha256: Mapped[str | None] = mapped_column(String, index=True)
+    output_hash: Mapped[str | None] = mapped_column(String)
+    warnings: Mapped[list | None] = mapped_column(JSON)
+    duration_ms: Mapped[float | None] = mapped_column(Float)
+    quality_flags: Mapped[dict | None] = mapped_column(JSON)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    fallback: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())

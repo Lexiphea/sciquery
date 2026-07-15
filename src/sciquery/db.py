@@ -15,6 +15,13 @@ _SessionLocal: sessionmaker[Session] | None = None
 
 _SQLITE_ADDITIVE_COLUMNS = (
     ("papers", "keywords", "JSON"),
+    # Ingestion lineage (FR-013/FR-014): additive so pre-existing DBs gain the
+    # columns without a destructive migration. The source_records/parser_runs
+    # tables are created wholesale by create_all.
+    ("papers", "license", "VARCHAR"),
+    ("papers", "source_updated_at", "DATETIME"),
+    ("papers", "arxiv_version", "VARCHAR"),
+    ("papers", "version_history", "JSON"),
     ("citations", "venue", "VARCHAR"),
     ("citations", "resolution_method", "VARCHAR"),
     ("evaluation_runs", "code_commit", "VARCHAR"),

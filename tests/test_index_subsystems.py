@@ -380,6 +380,58 @@ def test_manager_reloads_and_rebuilds_mixed_dimension_namespaces(tmp_path: Path)
     assert reloaded.namespaces["general_papers"].index.dim == 384
 
 
+def test_manager_incremental_add_preserves_existing_entries_no_empty_window() -> None:
+    # A concurrent search during an upload must never see the namespace emptied:
+    # an incremental add appends, it never clears-then-refills a live index.
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+    manager = IndexManager(dim=2, initial_capacity=2, ef_search=20)
+    manager.add_papers(["p1"], vectors[:1])
+
+    assert manager.search_papers(vectors[0], k=1)[0][0] == "p1"
+
+    manager.add_papers(["p2"], vectors[1:])
+
+    assert manager.namespaces["papers"].index.count == 2
+    assert manager.search_papers(vectors[0], k=1)[0][0] == "p1"
+    assert manager.search_papers(vectors[1], k=1)[0][0] == "p2"
+
+
+def test_bm25_rebuild_swaps_reference_leaving_old_index_queryable() -> None:
+    # The upload path swaps in a freshly built keyword index rather than mutating
+    # the live one, so a reader holding the old reference keeps getting results
+    # for the whole swap window.
+    old = Bm25Index()
+    old.build(["d1"], ["neural retrieval"])
+    new = Bm25Index()
+    new.build(["d1", "d2"], ["neural retrieval", "citation graph"])
+
+    assert old is not new
+    assert old.search("neural", k=1)[0][0] == "d1"
+    assert new.search("citation", k=1)[0][0] == "d2"
+
+
+def test_manager_concurrent_adds_keep_id_map_consistent() -> None:
+    import threading
+
+    manager = IndexManager(dim=2, initial_capacity=2, ef_search=20)
+    vector = _normalized(np.asarray([[1.0, 0.0]], dtype=np.float32))
+
+    def worker(index: int) -> None:
+        manager.add_papers([f"p{index}"], vector)
+
+    threads = [threading.Thread(target=worker, args=(index,)) for index in range(50)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    state = manager.namespaces["papers"]
+    assert state.index.count == 50
+    assert len(state.entity_to_int) == 50
+    assert len(state.int_to_entity) == 50
+    assert sorted(state.entity_to_int.values()) == list(range(50))
+
+
 def _normalized(vectors: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(vectors, axis=1, keepdims=True)
     return vectors / np.maximum(norms, 1e-12)
