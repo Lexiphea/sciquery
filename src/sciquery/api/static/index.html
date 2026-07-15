@@ -154,6 +154,42 @@
       gap: 14px 18px;
       margin-top: 14px;
     }
+    .ingest-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .drop-zone {
+      min-height: 52px;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 9px 14px;
+      color: var(--ink-2);
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius);
+      cursor: pointer;
+      transition: border-color .12s ease, background .12s ease, color .12s ease;
+    }
+    .drop-zone:hover, .drop-zone.dragging {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .drop-zone.uploading { cursor: wait; opacity: .7; }
+    .drop-zone .upload-icon { font-size: 20px; line-height: 1; }
+    .drop-zone strong { color: var(--ink); font-weight: 600; }
+    .drop-zone-status {
+      min-width: 220px;
+      color: var(--ink-3);
+      font-size: 12.5px;
+    }
+    .drop-zone-status.success { color: var(--direct); }
+    .drop-zone-status.error { color: var(--unsupported); }
     .field {
       display: flex;
       flex-direction: column;
@@ -629,6 +665,8 @@
       .search-actions .btn { flex: 1; }
       .filters { gap: 12px 14px; }
       select { min-width: 150px; }
+      .ingest-row { align-items: stretch; flex-direction: column; }
+      .drop-zone-status { min-width: 0; }
     }
   </style>
 </head>
@@ -692,6 +730,14 @@
         </div>
       </div>
     </form>
+    <div class="ingest-row">
+      <label class="drop-zone" id="pdf-drop-zone" for="pdf-file" role="button" tabindex="0">
+        <span class="upload-icon" aria-hidden="true">&#8679;</span>
+        <span><strong>Drop a PDF here</strong> or click to browse <small>(max 50 MB)</small></span>
+        <input class="visually-hidden" id="pdf-file" type="file" accept="application/pdf,.pdf">
+      </label>
+      <div class="drop-zone-status" id="upload-status" role="status" aria-live="polite">Add a paper to the searchable corpus.</div>
+    </div>
   </div>
 
   <main>
@@ -743,9 +789,13 @@
     var detailMeta = $("detail-meta");
     var searchBtn = $("search-btn");
     var synthBtn = $("synth-btn");
+    var pdfInput = $("pdf-file");
+    var pdfDropZone = $("pdf-drop-zone");
+    var uploadStatus = $("upload-status");
 
     var metaCache = {};        // paper_id -> PaperOut (or false when unavailable)
     var activePaperId = null;
+    var uploadDragDepth = 0;
 
     /* ---------- utilities ---------- */
     function esc(v) {
@@ -805,6 +855,49 @@
         yearMax: num($("year-max").value),
         format: $("output-format").value
       };
+    }
+
+    /* ---------- PDF upload ---------- */
+    function setUploadStatus(message, kind) {
+      uploadStatus.textContent = message;
+      uploadStatus.className = "drop-zone-status" + (kind ? " " + kind : "");
+    }
+
+    async function uploadPdf(file) {
+      if (!file) return;
+      var isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+      if (!isPdf) {
+        setUploadStatus("Choose a PDF file.", "error");
+        return;
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        setUploadStatus("That PDF is larger than 50 MB.", "error");
+        return;
+      }
+
+      pdfDropZone.classList.add("uploading");
+      pdfDropZone.setAttribute("aria-busy", "true");
+      pdfDropZone.setAttribute("aria-disabled", "true");
+      pdfInput.disabled = true;
+      setUploadStatus("Ingesting " + file.name + "…", "");
+      var body = new FormData();
+      body.append("file", file, file.name);
+      try {
+        var res = await fetch("/ingest/upload", { method: "POST", body: body });
+        var data = null;
+        try { data = await res.json(); } catch (e) { /* non-JSON */ }
+        if (!res.ok) throw new Error((data && data.detail) || (res.status + " " + res.statusText));
+        setUploadStatus("Ingested " + file.name + " · " + data.chunks + " searchable chunks", "success");
+        openDetail(data.paper_id, null);
+      } catch (e) {
+        setUploadStatus("Upload failed: " + e.message, "error");
+      } finally {
+        pdfDropZone.classList.remove("uploading", "dragging");
+        pdfDropZone.removeAttribute("aria-busy");
+        pdfDropZone.removeAttribute("aria-disabled");
+        pdfInput.disabled = false;
+        pdfInput.value = "";
+      }
     }
 
     function metaLine(m) {
@@ -1222,6 +1315,30 @@
     /* ---------- wire up ---------- */
     form.addEventListener("submit", runSearch);
     synthBtn.addEventListener("click", runSynthesize);
+    pdfInput.addEventListener("change", function () { uploadPdf(pdfInput.files[0]); });
+    pdfDropZone.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && !pdfInput.disabled) {
+        e.preventDefault();
+        pdfInput.click();
+      }
+    });
+    pdfDropZone.addEventListener("dragenter", function (e) {
+      e.preventDefault();
+      uploadDragDepth += 1;
+      if (!pdfDropZone.classList.contains("uploading")) pdfDropZone.classList.add("dragging");
+    });
+    pdfDropZone.addEventListener("dragover", function (e) { e.preventDefault(); });
+    pdfDropZone.addEventListener("dragleave", function (e) {
+      e.preventDefault();
+      uploadDragDepth = Math.max(0, uploadDragDepth - 1);
+      if (uploadDragDepth === 0) pdfDropZone.classList.remove("dragging");
+    });
+    pdfDropZone.addEventListener("drop", function (e) {
+      e.preventDefault();
+      uploadDragDepth = 0;
+      pdfDropZone.classList.remove("dragging");
+      if (!pdfDropZone.classList.contains("uploading") && e.dataTransfer) uploadPdf(e.dataTransfer.files[0]);
+    });
   })();
   </script>
 </body>

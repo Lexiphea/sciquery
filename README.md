@@ -89,21 +89,31 @@ The image runs `uvicorn sciquery.api.app:app` on `0.0.0.0:8000`. See
 | GET | `/papers/{paper_id}/citations` | Outgoing references (paper cites) |
 | GET | `/papers/{paper_id}/cited-by` | Incoming citations (paper is cited by) |
 | GET | `/papers/{paper_id}/neighbors` | Graph neighbors (`depth`, `edge_types`) |
+| GET | `/graph/co-citing` | Papers with directed `CITES` edges to every id in `papers=id1,id2` |
 | POST | `/search` | Ranked retrieval results with mode selection and filters |
 | POST | `/retrieve` | Ranked `RetrievedItem` list for a query |
 | POST | `/synthesize` | Grounded, cited answer with claims and sources |
-| POST | `/graph/rebuild` | Rebuild the citation graph from the database; returns node/edge counts |
-| POST | `/ingest/upload` | Upload a PDF, parse it, store chunks/citations, and index |
-| POST | `/ingest/source` | Start a background ingestion job against a source adapter |
+| POST | `/graph/rebuild` | Rebuild citation and semantic-similarity graph edges from indexed papers |
+| POST | `/ingest/upload` | Upload a PDF, parse it, store chunks/citations, and index paper/chunk/context vectors |
+| POST | `/ingest/source` | Start a background ingestion job; downloaded PDFs are parsed and metadata-only papers are indexed |
 | GET | `/jobs/{job_id}` | Ingestion job status |
 | POST | `/evaluate/retrieval` | Run a retrieval benchmark (`beir` or `citation_pairs`) and persist the run |
 | POST | `/evaluate/citations` | Citation-extraction quality metrics for predicted vs gold records |
 | POST | `/evaluate/synthesis` | Synthesis-fidelity metrics for a set of `SynthesisResult` objects |
+| POST | `/evaluate/context-relevance` | Citation-context relevance against cited abstracts |
+| POST | `/evaluate/self-consistency` | Query-from-abstract retrieval self-consistency metrics |
 
 Retrieval modes accepted by `/search`, `/retrieve`, `/synthesize`, and
 `/evaluate/retrieval` (see `retrieval/base.py`): `semantic_only`,
 `citation_only`, `graph_expanded`, `hybrid` (default), `baseline_bm25`,
-`ablation_no_graph`, `ablation_no_reranker`.
+`baseline_tfidf`, `baseline_dense_general`, `ablation_no_graph`,
+`ablation_no_reranker`.
+
+`/search`, `/retrieve`, and `/synthesize` default `expand_citations` to `true`.
+Set `expand_citations=false` to run the default `hybrid` mode without citation
+graph expansion (`ablation_no_graph`). Explicit non-default retrieval modes such
+as `semantic_only`, `graph_expanded`, and `citation_only` are honored as
+requested.
 
 Source adapters for `/ingest/source`: `arxiv`, `semantic_scholar`, `crossref`,
 `openalex`, and `local` / `local_pdf`. A `beir` adapter is used by the
@@ -122,17 +132,35 @@ from the process environment or a `.env` file. Defaults come from
 | `SCIQUERY_INDEX_DIR` | `data/index` | Directory for vector index, BM25, and `graph.json` |
 | `SCIQUERY_PAPER_EMBEDDING_MODEL` | `sentence-transformers/allenai-specter` | Embedding model for papers/chunks |
 | `SCIQUERY_GENERAL_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | General-purpose embedding model |
+| `SCIQUERY_ENABLE_GENERAL_BASELINE_INDEX` | `false` | Build the optional `general_papers` dense baseline namespace |
 | `SCIQUERY_CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for reranking |
-| `SCIQUERY_LLM_PROVIDER` | `anthropic` | Synthesis provider: `anthropic` or `mock` |
+| `SCIQUERY_EMBEDDING_TARGET_DIM` | (unset) | Optional Matryoshka truncation dimension for embeddings; truncated vectors are re-normalized |
+| `SCIQUERY_LLM_PROVIDER` | `anthropic` | Synthesis provider: `anthropic`, `openai`, `openai_compatible`, or `mock` |
 | `SCIQUERY_ANTHROPIC_MODEL` | `claude-sonnet-5` | Anthropic model for synthesis |
 | `SCIQUERY_ANTHROPIC_API_KEY` | (unset) | Anthropic API key; required when provider is `anthropic` |
+| `SCIQUERY_OPENAI_MODEL` | `gpt-4o-mini` | OpenAI or OpenAI-compatible chat completion model |
+| `SCIQUERY_OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for OpenAI-compatible `/chat/completions` API |
+| `SCIQUERY_OPENAI_API_KEY` | (unset) | OpenAI API key; required when provider is `openai`, optional for `openai_compatible` |
+| `SCIQUERY_OPENAI_TIMEOUT_SECONDS` | `60.0` | HTTP timeout for OpenAI-compatible synthesis calls |
+| `SCIQUERY_SEMANTIC_SCHOLAR_API_KEY` | (unset) | Optional Semantic Scholar Graph API key |
 | `SCIQUERY_HNSW_M` | `16` | HNSW graph degree |
 | `SCIQUERY_HNSW_EF_CONSTRUCTION` | `200` | HNSW build-time search width |
 | `SCIQUERY_HNSW_EF_SEARCH` | `100` | HNSW query-time search width |
 | `SCIQUERY_CHUNK_SIZE_TOKENS` | `450` | Target chunk size in tokens |
 | `SCIQUERY_CHUNK_OVERLAP_TOKENS` | `50` | Overlap between adjacent chunks |
-| `SCIQUERY_SEMANTIC_EDGE_THRESHOLD` | `0.8` | Minimum similarity to add a semantic graph edge |
+| `SCIQUERY_SEMANTIC_EDGE_THRESHOLD` | `0.85` | Minimum paper-vector similarity to add a semantic graph edge |
+| `SCIQUERY_SEMANTIC_EDGE_TOP_K` | `5` | Number of HNSW paper neighbors considered per paper when rebuilding semantic edges |
 | `SCIQUERY_CITATION_CONFIDENCE_THRESHOLD` | `0.7` | Minimum confidence to add a citation graph edge |
+| `SCIQUERY_ENABLE_REFERENCE_RESOLUTION` | `true` | Resolve parsed references through Crossref/OpenAlex during ingestion, degrading to unresolved references on failure |
+| `SCIQUERY_RESOLVE_REFERENCES_ON_UPLOAD` | `false` | Also resolve references during synchronous PDF uploads; requires `SCIQUERY_ENABLE_REFERENCE_RESOLUTION=true` |
+| `SCIQUERY_INGESTION_SCHEDULER_ENABLED` | `false` | Enable the in-process scheduled ingestion loop |
+| `SCIQUERY_INGESTION_SCHEDULER_INTERVAL_SECONDS` | `60` | Scheduler polling interval |
+| `SCIQUERY_TASK_QUEUE` | `background` | Ingestion execution mode: `background` or `rq` |
+| `SCIQUERY_REDIS_URL` | `redis://localhost:6379/0` | Redis URL for RQ ingestion workers |
+| `SCIQUERY_ALERT_WEBHOOK_URL` | (unset) | Optional webhook for ingestion failure alerts |
+| `SCIQUERY_ALERT_FAILURE_RATE_THRESHOLD` | `0.5` | Completed-job failure-rate threshold for alerts |
+| `SCIQUERY_INGESTION_REQUESTS_PER_SECOND` | `3.0` | Per-runner source request rate limit |
+| `SCIQUERY_INGESTION_MAX_ATTEMPTS` | `4` | HTTP retry attempts for source discovery/download |
 
 ## Development
 
@@ -161,10 +189,15 @@ reports/      evaluation outputs (e.g. feature_gap_matrix.csv)
 ## System behavior notes
 
 - **LLM provider.** With `SCIQUERY_LLM_PROVIDER=anthropic` (the default),
-  synthesis calls the Anthropic API and requires `SCIQUERY_ANTHROPIC_API_KEY`;
-  if the key is missing, synthesis endpoints return HTTP 503. Set
-  `SCIQUERY_LLM_PROVIDER=mock` to use a scripted provider that needs no API key
-  and no network (used by tests and local development).
+  synthesis calls the Anthropic API and requires `SCIQUERY_ANTHROPIC_API_KEY`.
+  With `SCIQUERY_LLM_PROVIDER=openai`, synthesis calls the OpenAI-compatible
+  `/chat/completions` API and requires `SCIQUERY_OPENAI_API_KEY`. With
+  `SCIQUERY_LLM_PROVIDER=openai_compatible`, the same API shape is used against
+  `SCIQUERY_OPENAI_BASE_URL`, but the API key is optional so local compatible
+  servers can run without authentication. If a required key is missing,
+  synthesis endpoints return HTTP 503. Set `SCIQUERY_LLM_PROVIDER=mock` to use
+  a scripted provider that needs no API key and no network (used by tests and
+  local development).
 - **Embedding models download on first real use.** The
   SentenceTransformer/cross-encoder backends are lazy: the model is loaded from
   HuggingFace the first time text is actually embedded or reranked. The test
@@ -175,9 +208,20 @@ reports/      evaluation outputs (e.g. feature_gap_matrix.csv)
   signals still run. If the graph is empty or absent, `graph_expanded` falls
   back to semantic results and `citation_only` returns nothing rather than
   failing. If no reranker is configured, ranking uses fused scores directly.
+- **Ingestion indexing.** Upload and source ingestion populate paper, chunk, and
+  citation-context HNSW namespaces. Paper embeddings use duplicated title text
+  plus abstract/key section content; citation contexts feed graph ranking when
+  graph expansion is enabled.
+- **Graph rebuilds.** Rebuilds persist citation edges and semantic-similarity
+  edges. Semantic edges are generated with top-k HNSW paper-neighbor searches,
+  not all-pairs comparison.
+- **Schema additions.** Citation venue and paper keywords are nullable/additive
+  fields. `init_db` applies these additive SQLite migrations automatically for
+  existing databases.
 - **Persistence locations.** The metadata database is the SQLite file at
   `SCIQUERY_DB_URL` (default `data/sciquery.db`). The vector index and its id
   maps live under `SCIQUERY_INDEX_DIR` (default `data/index`), namespaced by
-  `papers`, `chunks`, and `citation_contexts`, alongside the BM25 index
-  (`bm25/`) and the knowledge graph (`graph.json`, node-link JSON). Uploaded and
-  fetched PDFs are stored under `SCIQUERY_DATA_DIR` (`uploads/`, `pdfs/`).
+  `papers`, `chunks`, `citation_contexts`, and optional `general_papers`,
+  alongside the BM25/TF-IDF indexes (`bm25/`, `tfidf/`) and the knowledge graph
+  (`graph.json`, node-link JSON). Uploaded and fetched PDFs are stored under
+  `SCIQUERY_DATA_DIR` (`uploads/`, `pdfs/`).

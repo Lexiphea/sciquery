@@ -17,6 +17,7 @@ from sciquery.graph import (
 )
 from sciquery.graph.queries import (
     citation_contexts_for,
+    co_citing_papers,
     find_bridges,
     influential_papers,
     similar_but_uncited,
@@ -42,6 +43,7 @@ def graph() -> NetworkXKnowledgeGraph:
     kg.add_citation_edge("p1", "p2", context_sentence="p1 cites p2.", intent="background")
     kg.add_citation_edge("p2", "p3", context_sentence="p2 uses p3.", intent="method")
     kg.add_citation_edge("p4", "p3")
+    kg.add_citation_edge("p4", "p2")
     kg.add_citation_edge("p5", "p2")
     kg.add_semantic_edge("p1", "p6", 0.91)
     kg.add_semantic_edge("p1", "p2", 0.88)
@@ -51,7 +53,7 @@ def graph() -> NetworkXKnowledgeGraph:
 
 def test_cites_and_cited_by(graph: NetworkXKnowledgeGraph) -> None:
     assert graph.cites("p2") == ["p3"]
-    assert graph.cited_by("p2") == ["p1", "p5"]
+    assert graph.cited_by("p2") == ["p1", "p4", "p5"]
     assert citation_contexts_for(graph, "p1", "p2") == ["p1 cites p2."]
 
 
@@ -61,12 +63,17 @@ def test_neighbors_depth_and_edge_type_restriction(graph: NetworkXKnowledgeGraph
         "p2",
         "p6",
     ]
-    assert graph.neighbors("p1", edge_types=[CITES], depth=2) == ["p2", "p3", "p5"]
+    assert graph.neighbors("p1", edge_types=[CITES], depth=2) == ["p2", "p3", "p4", "p5"]
 
 
 def test_bridge_detection(graph: NetworkXKnowledgeGraph) -> None:
     assert graph.bridge_papers(["p1", "p3"]) == ["p2"]
     assert find_bridges(graph, ["p1", "p3"]) == ["p2"]
+
+
+def test_directed_co_citing_query(graph: NetworkXKnowledgeGraph) -> None:
+    assert graph.co_citing_papers(["p2", "p3"]) == ["p4"]
+    assert co_citing_papers(graph, ["p2", "p3"]) == ["p4"]
 
 
 def test_citation_path_directed_undirected_and_empty(graph: NetworkXKnowledgeGraph) -> None:
@@ -96,7 +103,15 @@ def test_builder_threshold_semantic_edges_and_persistence() -> None:
     with Session(engine) as session:
         session.add_all(
             [
-                Paper(paper_id="a", title="A", authors=["Ann"], venue="V", year=2024),
+                Paper(
+                    paper_id="a",
+                    title="A",
+                    authors=["Ann"],
+                    venue="V",
+                    year=2024,
+                    doi="10.1/a",
+                    keywords=["rag"],
+                ),
                 Paper(paper_id="b", title="B", authors=["Bo"], venue="V", year=2020),
                 Paper(paper_id="c", title="C", authors=["Cy"], venue="W", year=2019),
             ]
@@ -126,6 +141,8 @@ def test_builder_threshold_semantic_edges_and_persistence() -> None:
         assert kg.cited_by("b") == ["a"]
         assert kg.graph.nodes["b"]["citation_count"] == 2
         assert kg.graph.nodes["a"]["authors"] == ["Ann"]
+        assert kg.graph.nodes["a"]["doi"] == "10.1/a"
+        assert kg.graph.nodes["a"]["keywords"] == ["rag"]
         assert citation_contexts_for(kg, "a", "b") == ["A cites B."]
 
         add_semantic_edges(kg, [("a", "b", 0.79), ("b", "c", 0.81)], threshold=0.8)

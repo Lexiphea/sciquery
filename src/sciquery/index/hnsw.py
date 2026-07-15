@@ -89,6 +89,19 @@ class HnswVectorIndex(BaseVectorIndex):
             for label, distance in zip(labels[0], distances[0], strict=True)
         ]
 
+    def get_vectors(self, ids: list[int]) -> dict[int, np.ndarray]:
+        if not ids or self._count == 0:
+            return {}
+        existing_ids = [item_id for item_id in ids if item_id in self._ids]
+        if not existing_ids:
+            return {}
+        vectors = self._require_index().get_items(np.asarray(existing_ids, dtype=np.int64))
+        vectors = _as_2d_float32(vectors)
+        return {
+            item_id: vector
+            for item_id, vector in zip(existing_ids, vectors, strict=True)
+        }
+
     def save(self, path: Path) -> None:
         index_path, metadata_path = _index_paths(path)
         index_path.parent.mkdir(parents=True, exist_ok=True)

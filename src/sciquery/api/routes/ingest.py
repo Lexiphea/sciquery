@@ -12,16 +12,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from sciquery.api.container import AppState
+from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.routes.deps import get_state
 from sciquery.embedding import EmbeddingRegistry
-from sciquery.embedding.chunker import chunk_sections
-from sciquery.index import Bm25Index
+from sciquery.embedding.chunker import build_paper_text, chunk_sections
+from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
-from sciquery.ingestion.dedup import normalize_title
-from sciquery.models import Chunk, Citation, IngestionJob, Paper
-from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference
+from sciquery.ingestion.dedup import normalize_doi, normalize_title
+from sciquery.ingestion.pipeline import paper_index_text, run_existing_source_job
+from sciquery.models import Chunk, Citation, IngestionJob, Paper, ScheduledQuery
+from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.schemas import JobStatus, PaperMetadata
 
 router = APIRouter(tags=["ingest"])
@@ -35,6 +36,25 @@ class SourceIngestRequest(BaseModel):
     source: str
     query: str = ""
     max_results: int = Field(default=20, ge=1, le=200)
+
+
+class ScheduledQueryRequest(BaseModel):
+    source: str
+    query: str
+    max_results: int = Field(default=20, ge=1, le=200)
+    interval_hours: int = Field(default=24, ge=1)
+    enabled: bool = True
+
+
+class ScheduledQueryOut(BaseModel):
+    id: str
+    source: str
+    query: str
+    max_results: int
+    interval_hours: int
+    last_run_at: datetime | None = None
+    enabled: bool
+    created_at: datetime
 
 
 @router.post("/ingest/upload")
@@ -66,57 +86,114 @@ def upload_pdf(
     pdf_path = upload_dir / filename
     pdf_path.write_bytes(content)
 
-    parsed = state.parser(pdf_path)
-    metadata = _metadata_from_upload(
-        parsed,
-        filename=file.filename or filename,
-        title=title,
-        abstract=abstract,
-        authors=authors,
-        venue=venue,
-        year=year,
-        doi=doi,
-        arxiv_id=arxiv_id,
-        source=source,
+    parsed = _parse_pdf(
+        state,
+        pdf_path,
+        resolve_references=state.settings.resolve_references_on_upload,
     )
+    result = process_ingested_paper(
+        state,
+        _metadata_from_upload(
+            parsed,
+            filename=file.filename or filename,
+            title=title,
+            abstract=abstract,
+            authors=authors,
+            venue=venue,
+            year=year,
+            doi=doi,
+            arxiv_id=arxiv_id,
+            source=source,
+        ),
+        pdf_path=pdf_path,
+        pdf_hash=hashlib.sha256(content).hexdigest(),
+        parsed=parsed,
+    )
+    state.rebuild_graph()
+    return {
+        "paper_id": result["paper_id"],
+        "chunks": result["chunks"],
+        "citations": result["citations"],
+        "indexed": result["indexing"]["indexed"],
+        "indexing": result["indexing"],
+    }
+
+
+def process_ingested_paper(
+    state: AppState,
+    metadata: PaperMetadata,
+    *,
+    pdf_path: Path | None = None,
+    pdf_hash: str | None = None,
+    parsed: ParsedPaper | None = None,
+    refresh_indexes: bool = True,
+) -> dict[str, object]:
+    parsed_paper = parsed or (_parse_pdf(state, pdf_path) if pdf_path is not None else None)
+    if parsed_paper is None:
+        parsed_paper = _metadata_only_parsed(metadata)
 
     with state.session_factory() as session:
         paper = upsert_paper(
             session,
             metadata,
             pdf_path=pdf_path,
-            pdf_hash=hashlib.sha256(content).hexdigest(),
+            pdf_hash=pdf_hash,
         )
-        paper.language = parsed.language
-        paper.metadata_confidence = parsed.parse_confidence or paper.metadata_confidence
+        paper.language = parsed_paper.language
+        paper.metadata_confidence = parsed_paper.parse_confidence or paper.metadata_confidence
         session.flush()
         session.execute(delete(Chunk).where(Chunk.paper_id == paper.paper_id))
         session.execute(delete(Citation).where(Citation.citing_paper_id == paper.paper_id))
-        chunk_rows = [
-            Chunk(**chunk)
-            for chunk in chunk_sections(
-                parsed.sections,
-                paper.paper_id,
-                state.settings.chunk_size_tokens,
-                state.settings.chunk_overlap_tokens,
-            )
-        ]
+        chunk_rows = _chunk_rows(parsed_paper, paper.paper_id, state)
         session.add_all(chunk_rows)
         session.flush()
-        _store_citations(session, paper.paper_id, parsed)
+        _store_citations(session, paper.paper_id, parsed_paper)
         session.commit()
-        paper_id = paper.paper_id
-        chunk_payload = [(chunk.chunk_id, chunk.text) for chunk in chunk_rows]
+        result = {
+            "paper_id": paper.paper_id,
+            "chunks": len(chunk_rows),
+            "citations": len(parsed_paper.references),
+        }
 
-    indexing = _index_uploaded_chunks(state, chunk_payload)
-    state.rebuild_graph()
-    return {
-        "paper_id": paper_id,
-        "chunks": len(chunk_payload),
-        "citations": len(parsed.references),
-        "indexed": indexing["indexed"],
-        "indexing": indexing,
-    }
+    indexing = _index_uploaded_chunks(state) if refresh_indexes else {"indexed": False}
+    return {**result, "indexing": indexing}
+
+
+def _parse_pdf(
+    state: AppState,
+    pdf_path: Path,
+    *,
+    resolve_references: bool = True,
+) -> ParsedPaper:
+    return state.parse_pdf(pdf_path, resolve_references=resolve_references)
+
+
+def _metadata_only_parsed(metadata: PaperMetadata) -> ParsedPaper:
+    text = build_paper_text(metadata.title, metadata.abstract, [])
+    return ParsedPaper(sections=[Section(name="Metadata", text=text)])
+
+
+def _chunk_rows(parsed: ParsedPaper, paper_id: str, state: AppState) -> list[Chunk]:
+    if len(parsed.sections) == 1 and parsed.sections[0].name == "Metadata":
+        text = parsed.sections[0].text
+        return [
+            Chunk(
+                paper_id=paper_id,
+                section_name="Metadata",
+                chunk_index=0,
+                text=text,
+                token_count=len(text.split()),
+            )
+        ]
+    return [
+        Chunk(**chunk)
+        for chunk in chunk_sections(
+            parsed.sections,
+            paper_id,
+            state.settings.chunk_size_tokens,
+            state.settings.chunk_overlap_tokens,
+        )
+    ]
 
 
 @router.post("/ingest/source")
@@ -130,23 +207,59 @@ def ingest_source(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    with state.session_factory() as session:
-        job = IngestionJob(
-            source=adapter.source_name,
-            status="pending",
-            params={"query": request.query, "max_results": request.max_results},
-            error_log=[],
-            papers_discovered=0,
-            papers_downloaded=0,
-            papers_processed=0,
-            papers_failed=0,
-        )
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
+    job_id = _create_ingestion_job(state, adapter.source_name, request.query, request.max_results)
 
-    background_tasks.add_task(_run_source_job, state, adapter, job_id)
+    if state.settings.task_queue == "background":
+        background_tasks.add_task(_run_source_job, state, adapter, job_id)
+    elif state.settings.task_queue == "rq":
+        from sciquery.worker import run_ingestion_job
+
+        state.task_queue_client.enqueue(run_ingestion_job, request.source, job_id)
+    else:
+        raise ComponentUnavailable(
+            "Unsupported SCIQUERY_TASK_QUEUE value. Use 'background' or 'rq'."
+        )
     return {"job_id": job_id}
+
+
+@router.post("/ingest/schedules", response_model=ScheduledQueryOut)
+def create_schedule(request: ScheduledQueryRequest, state: StateDep) -> ScheduledQueryOut:
+    try:
+        state.adapter_for(request.source)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    with state.session_factory() as session:
+        schedule = ScheduledQuery(
+            source=request.source,
+            query=request.query,
+            max_results=request.max_results,
+            interval_hours=request.interval_hours,
+            enabled=request.enabled,
+        )
+        session.add(schedule)
+        session.commit()
+        return _schedule_out(schedule)
+
+
+@router.get("/ingest/schedules", response_model=list[ScheduledQueryOut])
+def list_schedules(state: StateDep) -> list[ScheduledQueryOut]:
+    with state.session_factory() as session:
+        schedules = session.scalars(
+            select(ScheduledQuery).order_by(ScheduledQuery.created_at)
+        ).all()
+        return [_schedule_out(schedule) for schedule in schedules]
+
+
+@router.delete("/ingest/schedules/{schedule_id}")
+def delete_schedule(schedule_id: str, state: StateDep) -> dict[str, str]:
+    with state.session_factory() as session:
+        schedule = session.get(ScheduledQuery, schedule_id)
+        if schedule is None:
+            raise HTTPException(status_code=404, detail="Schedule not found")
+        session.delete(schedule)
+        session.commit()
+    return {"deleted": schedule_id}
 
 
 @router.get("/jobs/{job_id}", response_model=JobStatus)
@@ -158,16 +271,31 @@ def get_job(job_id: str, state: StateDep) -> JobStatus:
         return _job_status(job)
 
 
+def _create_ingestion_job(
+    state: AppState,
+    source: str,
+    query: str,
+    max_results: int,
+) -> str:
+    with state.session_factory() as session:
+        job = IngestionJob(
+            source=source,
+            status="pending",
+            params={"query": query, "max_results": max_results},
+            error_log=[],
+            papers_discovered=0,
+            papers_downloaded=0,
+            papers_processed=0,
+            papers_failed=0,
+        )
+        session.add(job)
+        session.commit()
+        return job.job_id
+
+
 def _run_source_job(state: AppState, adapter: object, job_id: str) -> None:
     try:
-        state.job_runner.reprocess_failed(
-            job_id,
-            adapter,
-            state.session_factory,
-            Path(state.settings.data_dir) / "pdfs",
-        )
-        _rebuild_bm25(state)
-        state.rebuild_graph()
+        run_existing_source_job(state, adapter, job_id)
     except Exception as exc:
         with state.session_factory() as session:
             job = session.get(IngestionJob, job_id)
@@ -219,6 +347,7 @@ def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> No
                 normalized_authors=reference.authors,
                 year=reference.year,
                 doi=reference.doi,
+                venue=reference.venue,
                 citation_marker=reference.marker,
                 context_sentence=_context_field(context, "sentence"),
                 context_paragraph=_context_field(context, "paragraph"),
@@ -230,29 +359,53 @@ def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> No
         )
 
 
-def _index_uploaded_chunks(state: AppState, chunks: list[tuple[str, str]]) -> dict[str, object]:
-    if not chunks:
+def _index_uploaded_chunks(state: AppState) -> dict[str, object]:
+    with state.session_factory() as session:
+        chunk_count = session.query(Chunk).count()
+    if not chunk_count:
         _rebuild_bm25(state)
+        _rebuild_tfidf(state)
+        _rebuild_general_baseline_index(state)
         return {"indexed": False, "reason": "no chunks"}
     try:
-        _rebuild_chunk_index(state)
+        _rebuild_vector_indexes(state)
         _rebuild_bm25(state)
+        _rebuild_tfidf(state)
+        _rebuild_general_baseline_index(state)
     except Exception as exc:
         return {"indexed": False, "reason": str(exc)}
-    return {"indexed": True, "chunks": len(chunks)}
+    return {"indexed": True, "chunks": chunk_count}
 
 
-def _rebuild_chunk_index(state: AppState) -> None:
+def _rebuild_vector_indexes(state: AppState) -> None:
     with state.session_factory() as session:
         chunk_rows = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
-        chunk_ids = [chunk.chunk_id for chunk in chunk_rows]
-        texts = [chunk.text for chunk in chunk_rows]
-        if not chunk_ids:
-            state.index_manager.rebuild("chunks")
-            state.index_manager.save_all(Path(state.settings.index_dir))
-            return
-        vectors = state.embedder.embed_texts(texts)
-        state.index_manager.rebuild("chunks", chunk_ids, vectors)
+        papers = session.scalars(select(Paper).order_by(Paper.paper_id)).all()
+        citations = session.scalars(
+            select(Citation)
+            .where(Citation.context_sentence.is_not(None))
+            .order_by(Citation.citation_id)
+        ).all()
+
+        chunk_vectors = _rebuild_namespace(
+            state,
+            "chunks",
+            [chunk.chunk_id for chunk in chunk_rows],
+            [chunk.text for chunk in chunk_rows],
+        )
+        paper_vectors = _rebuild_namespace(
+            state,
+            "papers",
+            [paper.paper_id for paper in papers],
+            [paper_index_text(paper, chunk_rows) for paper in papers],
+        )
+        context_vectors = _rebuild_namespace(
+            state,
+            "citation_contexts",
+            [citation.citation_id for citation in citations],
+            [citation.context_sentence or "" for citation in citations],
+        )
+
         for embedding_id, chunk in enumerate(chunk_rows):
             chunk.embedding_id = embedding_id
             chunk.embedding_model = getattr(
@@ -262,13 +415,42 @@ def _rebuild_chunk_index(state: AppState) -> None:
             )
         session.commit()
         state.index_manager.save_all(Path(state.settings.index_dir))
-        EmbeddingRegistry(state.settings.index_dir).set_entry(
-            "chunks",
-            getattr(state.embedder, "model_name", state.settings.paper_embedding_model),
-            int(vectors.shape[1]),
-            count=len(chunk_ids),
-        )
+        registry = EmbeddingRegistry(state.settings.index_dir)
+        _set_registry_entry(state, registry, "chunks", chunk_vectors, len(chunk_rows))
+        _set_registry_entry(state, registry, "papers", paper_vectors, len(papers))
+        _set_registry_entry(state, registry, "citation_contexts", context_vectors, len(citations))
         state.refresh_retrieval()
+
+
+def _rebuild_namespace(
+    state: AppState,
+    namespace: str,
+    ids: list[str],
+    texts: list[str],
+) -> object | None:
+    if not ids:
+        state.index_manager.rebuild(namespace)
+        return None
+    vectors = state.embedder.embed_texts(texts)
+    state.index_manager.rebuild(namespace, ids, vectors)
+    return vectors
+
+
+def _set_registry_entry(
+    state: AppState,
+    registry: EmbeddingRegistry,
+    namespace: str,
+    vectors: object | None,
+    count: int,
+) -> None:
+    if vectors is None:
+        return
+    registry.set_entry(
+        namespace,
+        getattr(state.embedder, "model_name", state.settings.paper_embedding_model),
+        int(vectors.shape[1]),
+        count=count,
+    )
 
 
 def _rebuild_bm25(state: AppState) -> None:
@@ -278,6 +460,39 @@ def _rebuild_bm25(state: AppState) -> None:
         bm25.build([chunk.chunk_id for chunk in chunks], [chunk.text for chunk in chunks])
         bm25.save(Path(state.settings.index_dir) / "bm25")
         state.set_bm25(bm25)
+
+
+def _rebuild_tfidf(state: AppState) -> None:
+    with state.session_factory() as session:
+        chunks = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
+        tfidf = TfidfKeywordIndex()
+        tfidf.build([chunk.chunk_id for chunk in chunks], [chunk.text for chunk in chunks])
+        tfidf.save(Path(state.settings.index_dir) / "tfidf")
+        state.set_tfidf(tfidf)
+
+
+def _rebuild_general_baseline_index(state: AppState) -> None:
+    if not state.settings.enable_general_baseline_index:
+        return
+    with state.session_factory() as session:
+        papers = session.scalars(select(Paper).order_by(Paper.paper_id)).all()
+        paper_ids = [paper.paper_id for paper in papers]
+        texts = [f"{paper.title or ''} {paper.abstract or ''}".strip() for paper in papers]
+        if not paper_ids:
+            state.index_manager.rebuild("general_papers")
+            state.index_manager.save_all(Path(state.settings.index_dir))
+            state.refresh_retrieval()
+            return
+        vectors = state.general_embedder.embed_texts(texts)
+        state.index_manager.rebuild("general_papers", paper_ids, vectors)
+        state.index_manager.save_all(Path(state.settings.index_dir))
+        EmbeddingRegistry(state.settings.index_dir).set_entry(
+            "general_papers",
+            getattr(state.general_embedder, "model_name", state.settings.general_embedding_model),
+            int(vectors.shape[1]),
+            count=len(paper_ids),
+        )
+        state.refresh_retrieval()
 
 
 def _citation_contexts(
@@ -316,10 +531,10 @@ def _resolve_reference(
         paper for paper in session.scalars(select(Paper)).all() if paper.paper_id != citing_paper_id
     ]
     if reference.doi:
-        needle = _normalize_doi(reference.doi)
+        needle = normalize_doi(reference.doi)
         for paper in papers:
             dois = [paper.doi, *(paper.external_ids or {}).values()]
-            if any(_normalize_doi(str(doi)) == needle for doi in dois if doi):
+            if any(normalize_doi(str(doi)) == needle for doi in dois if doi):
                 return paper.paper_id, 0.95
     if reference.arxiv_id:
         needle = reference.arxiv_id.strip().lower()
@@ -344,10 +559,6 @@ def _resolve_reference(
     return None, None
 
 
-def _normalize_doi(doi: str) -> str:
-    return doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/").lower()
-
-
 def _job_status(job: IngestionJob) -> JobStatus:
     return JobStatus(
         job_id=job.job_id,
@@ -360,6 +571,19 @@ def _job_status(job: IngestionJob) -> JobStatus:
         started_at=job.started_at,
         completed_at=job.completed_at,
         error_log=job.error_log or [],
+    )
+
+
+def _schedule_out(schedule: ScheduledQuery) -> ScheduledQueryOut:
+    return ScheduledQueryOut(
+        id=schedule.id,
+        source=schedule.source,
+        query=schedule.query,
+        max_results=schedule.max_results,
+        interval_hours=schedule.interval_hours,
+        last_run_at=schedule.last_run_at,
+        enabled=schedule.enabled,
+        created_at=schedule.created_at,
     )
 
 

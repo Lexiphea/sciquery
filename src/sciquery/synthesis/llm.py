@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import anthropic
+import httpx
 from anthropic import Anthropic
 
 from sciquery.config import get_settings
@@ -62,17 +63,73 @@ class MockLLMProvider(BaseLLMProvider):
         return self.responses.popleft()
 
 
+class OpenAICompatibleProvider(BaseLLMProvider):
+    def __init__(
+        self,
+        *,
+        model: str,
+        api_key: str | None = None,
+        base_url: str = "https://api.openai.com/v1",
+        timeout_seconds: float = 60.0,
+        client: httpx.Client | None = None,
+    ) -> None:
+        self.model = model
+        self.api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.timeout_seconds = timeout_seconds
+        self._client = client
+
+    @property
+    def client(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(timeout=self.timeout_seconds)
+        return self._client
+
+    def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        response = self.client.post(
+            f"{self.base_url}/chat/completions",
+            headers=headers,
+            json={
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            msg = "OpenAI-compatible response did not include choices[0].message.content"
+            raise RuntimeError(msg) from exc
+        return _content_to_text(content)
+
+
 def get_provider(
     settings: object | None = None,
     *,
     llm_provider: str | None = None,
     anthropic_model: str | None = None,
     anthropic_api_key: str | None = None,
+    openai_model: str | None = None,
+    openai_base_url: str | None = None,
+    openai_api_key: str | None = None,
+    openai_timeout_seconds: float | None = None,
     mock_responses: Iterable[str] | None = None,
 ) -> BaseLLMProvider:
     settings = settings or get_settings()
     settings_any: Any = settings
-    provider_name = llm_provider or str(getattr(settings_any, "llm_provider", "anthropic"))
+    provider_name = _normalize_provider_name(
+        llm_provider or str(getattr(settings_any, "llm_provider", "anthropic"))
+    )
     if provider_name == "mock":
         return MockLLMProvider(mock_responses)
     if provider_name == "anthropic":
@@ -83,5 +140,44 @@ def get_provider(
             else getattr(settings_any, "anthropic_api_key", None)
         )
         return AnthropicProvider(model=model, api_key=api_key)
+    if provider_name in {"openai", "openai_compatible"}:
+        model = openai_model or str(getattr(settings_any, "openai_model", "gpt-4o-mini"))
+        base_url = openai_base_url or str(
+            getattr(settings_any, "openai_base_url", "https://api.openai.com/v1")
+        )
+        api_key = (
+            openai_api_key
+            if openai_api_key is not None
+            else getattr(settings_any, "openai_api_key", None)
+        )
+        timeout = (
+            openai_timeout_seconds
+            if openai_timeout_seconds is not None
+            else float(getattr(settings_any, "openai_timeout_seconds", 60.0))
+        )
+        return OpenAICompatibleProvider(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            timeout_seconds=timeout,
+        )
     msg = f"Unsupported LLM provider: {provider_name}"
     raise ValueError(msg)
+
+
+def _normalize_provider_name(provider_name: str) -> str:
+    return provider_name.strip().lower().replace("-", "_")
+
+
+def _content_to_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+        return "".join(parts)
+    return str(content)

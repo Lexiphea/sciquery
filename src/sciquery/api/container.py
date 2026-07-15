@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import threading
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -10,8 +13,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from sciquery.config import Settings, get_settings
 from sciquery.db import get_engine
 from sciquery.embedding import EmbeddingRegistry, SentenceTransformerEmbedder
-from sciquery.graph import NetworkXKnowledgeGraph, build_graph, persist_edges
-from sciquery.index import Bm25Index, IndexManager
+from sciquery.errors import ComponentUnavailable
+from sciquery.graph import NetworkXKnowledgeGraph, add_semantic_edges, build_graph, persist_edges
+from sciquery.index import Bm25Index, IndexManager, TfidfKeywordIndex
 from sciquery.ingestion import (
     ArxivAdapter,
     CrossrefAdapter,
@@ -21,9 +25,11 @@ from sciquery.ingestion import (
     SemanticScholarAdapter,
 )
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.models import Chunk, Paper
+from sciquery.ingestion.pipeline import paper_index_text
+from sciquery.models import Chunk, Citation, Paper
 from sciquery.parsing import parse_and_extract
 from sciquery.parsing.base import ParsedPaper
+from sciquery.parsing.resolve import ReferenceResolver
 from sciquery.retrieval import CrossEncoderReranker, Retriever
 from sciquery.synthesis import BaseLLMProvider, Synthesizer, get_provider
 
@@ -31,10 +37,6 @@ SessionFactory = Callable[[], Session]
 ParserFn = Callable[[Path], ParsedPaper]
 AdapterFactory = Callable[[], BaseSourceAdapter]
 _UNSET = object()
-
-
-class ComponentUnavailable(RuntimeError):
-    pass
 
 
 class AppState:
@@ -45,14 +47,17 @@ class AppState:
         engine: Engine | object = _UNSET,
         session_factory: SessionFactory | object = _UNSET,
         embedder: Any = _UNSET,
+        general_embedder: Any = _UNSET,
         index_manager: IndexManager | object = _UNSET,
         bm25: Bm25Index | None | object = _UNSET,
+        tfidf: TfidfKeywordIndex | None | object = _UNSET,
         graph: NetworkXKnowledgeGraph | None | object = _UNSET,
         reranker: Any = _UNSET,
         retriever: Any = _UNSET,
         llm_provider: BaseLLMProvider | object = _UNSET,
         synthesizer: Any = _UNSET,
         job_runner: IngestionJobRunner | object = _UNSET,
+        task_queue_client: Any = _UNSET,
         parser: ParserFn | None = None,
         source_adapters: Mapping[str, BaseSourceAdapter | AdapterFactory] | None = None,
     ) -> None:
@@ -60,15 +65,22 @@ class AppState:
         self._engine = engine
         self._session_factory = session_factory
         self._embedder = embedder
+        self._general_embedder = general_embedder
         self._index_manager = index_manager
         self._bm25 = bm25
+        self._tfidf = tfidf
         self._graph = graph
         self._reranker = reranker
         self._retriever = retriever
         self._llm_provider = llm_provider
         self._synthesizer = synthesizer
         self._job_runner = job_runner
-        self.parser = parser or parse_and_extract
+        self._task_queue_client = task_queue_client
+        self._index_generation: str | None = None
+        self._reload_lock = threading.Lock()
+        self._parser_override = parser is not None
+        self.parser = parser or self._default_parser()
+        self._default_parser_instance = self.parser
         self.source_adapters = dict(source_adapters or {})
 
     @property
@@ -90,57 +102,98 @@ class AppState:
     @property
     def embedder(self) -> Any:
         if self._embedder is _UNSET:
-            self._embedder = SentenceTransformerEmbedder(self.settings.paper_embedding_model)
+            self._embedder = SentenceTransformerEmbedder(
+                self.settings.paper_embedding_model,
+                target_dim=self.settings.embedding_target_dim,
+            )
         return self._embedder
+
+    @property
+    def general_embedder(self) -> Any:
+        if self._general_embedder is _UNSET:
+            self._general_embedder = SentenceTransformerEmbedder(
+                self.settings.general_embedding_model
+            )
+        return self._general_embedder
 
     @property
     def index_manager(self) -> IndexManager:
         if self._index_manager is _UNSET:
-            manager = IndexManager(
-                metadata_lookup=self.metadata_lookup,
-                m=self.settings.hnsw_m,
-                ef_construction=self.settings.hnsw_ef_construction,
-                ef_search=self.settings.hnsw_ef_search,
-            )
-            index_dir = Path(self.settings.index_dir)
-            if index_dir.exists():
-                self._validate_embedding_registry(index_dir)
-                try:
-                    manager.load_all(index_dir)
-                    self._validate_loaded_index_registry(manager, index_dir)
-                except (FileNotFoundError, ValueError):
-                    pass
-            self._index_manager = manager
+            self._index_manager = self._build_index_manager()
         return self._index_manager  # type: ignore[return-value]
+
+    def _build_index_manager(self) -> IndexManager:
+        manager = IndexManager(
+            metadata_lookup=self.metadata_lookup,
+            m=self.settings.hnsw_m,
+            ef_construction=self.settings.hnsw_ef_construction,
+            ef_search=self.settings.hnsw_ef_search,
+        )
+        index_dir = Path(self.settings.index_dir)
+        if index_dir.exists():
+            self._validate_embedding_registry(index_dir)
+            try:
+                manager.load_all(index_dir)
+                self._validate_loaded_index_registry(manager, index_dir)
+            except (FileNotFoundError, ValueError):
+                pass
+        return manager
 
     @property
     def bm25(self) -> Bm25Index | None:
         if self._bm25 is _UNSET:
-            index = Bm25Index()
-            for path in (Path(self.settings.index_dir) / "bm25", Path(self.settings.index_dir)):
-                try:
-                    index.load(path)
-                except FileNotFoundError:
-                    continue
-                self._bm25 = index
-                break
+            loaded = self._load_bm25()
+            if loaded is not None:
+                self._bm25 = loaded
         return self._bm25 if self._bm25 is not _UNSET else None
+
+    def _load_bm25(self) -> Bm25Index | None:
+        index = Bm25Index()
+        for path in (Path(self.settings.index_dir) / "bm25", Path(self.settings.index_dir)):
+            try:
+                index.load(path)
+            except FileNotFoundError:
+                continue
+            return index
+        return None
+
+    @property
+    def tfidf(self) -> TfidfKeywordIndex | None:
+        if self._tfidf is _UNSET:
+            loaded = self._load_tfidf()
+            if loaded is not None:
+                self._tfidf = loaded
+        return self._tfidf if self._tfidf is not _UNSET else None
+
+    def _load_tfidf(self) -> TfidfKeywordIndex | None:
+        index = TfidfKeywordIndex()
+        for path in (Path(self.settings.index_dir) / "tfidf", Path(self.settings.index_dir)):
+            try:
+                index.load(path)
+            except FileNotFoundError:
+                continue
+            return index
+        return None
 
     @property
     def graph(self) -> NetworkXKnowledgeGraph:
+        self._maybe_reload_indexes()
         if self._graph is _UNSET:
-            graph = NetworkXKnowledgeGraph()
-            for path in (
-                Path(self.settings.index_dir) / "graph.json",
-                Path(self.settings.index_dir) / "knowledge_graph.json",
-            ):
-                if path.exists():
-                    graph.load(path)
-                    break
-            self._graph = graph
+            self._graph = self._load_graph()
         if self._graph is None:
             return NetworkXKnowledgeGraph()
         return self._graph
+
+    def _load_graph(self) -> NetworkXKnowledgeGraph:
+        graph = NetworkXKnowledgeGraph()
+        for path in (
+            Path(self.settings.index_dir) / "graph.json",
+            Path(self.settings.index_dir) / "knowledge_graph.json",
+        ):
+            if path.exists():
+                graph.load(path)
+                break
+        return graph
 
     @property
     def active_graph(self) -> NetworkXKnowledgeGraph | None:
@@ -155,25 +208,44 @@ class AppState:
 
     @property
     def retriever(self) -> Any:
+        self._maybe_reload_indexes()
         if self._retriever is _UNSET:
-            self._retriever = Retriever(
-                embedder=self.embedder,
-                index_manager=self.index_manager,
-                bm25=self.bm25,
-                graph=self.active_graph,
-                metadata_lookup=self.metadata_lookup,
-                chunk_lookup=self.chunk_lookup,
-                reranker=self.reranker,
-            )
+            self._retriever = self._build_retriever()
         return self._retriever
+
+    def _build_retriever(self) -> Retriever:
+        return Retriever(
+            embedder=self.embedder,
+            index_manager=self.index_manager,
+            bm25=self.bm25,
+            tfidf=self.tfidf,
+            general_embedder=(
+                self.general_embedder
+                if self.settings.enable_general_baseline_index
+                or self.index_manager.namespaces["general_papers"].index.count > 0
+                else None
+            ),
+            graph=self.active_graph,
+            metadata_lookup=self.metadata_lookup,
+            chunk_lookup=self.chunk_lookup,
+            citation_context_lookup=self.citation_context_lookup,
+            reranker=self.reranker,
+        )
 
     @property
     def llm_provider(self) -> BaseLLMProvider:
         if self._llm_provider is _UNSET:
-            if self.settings.llm_provider == "anthropic" and not self.settings.anthropic_api_key:
+            provider_name = self.settings.llm_provider.strip().lower().replace("-", "_")
+            if provider_name == "anthropic" and not self.settings.anthropic_api_key:
                 raise ComponentUnavailable(
                     "Anthropic API key is not configured; set SCIQUERY_ANTHROPIC_API_KEY "
                     "or use SCIQUERY_LLM_PROVIDER=mock."
+                )
+            if provider_name == "openai" and not self.settings.openai_api_key:
+                raise ComponentUnavailable(
+                    "OpenAI API key is not configured; set SCIQUERY_OPENAI_API_KEY "
+                    "or use SCIQUERY_LLM_PROVIDER=openai_compatible with a compatible server "
+                    "that does not require a key."
                 )
             self._llm_provider = get_provider(self.settings)
         return self._llm_provider  # type: ignore[return-value]
@@ -187,8 +259,33 @@ class AppState:
     @property
     def job_runner(self) -> IngestionJobRunner:
         if self._job_runner is _UNSET:
-            self._job_runner = IngestionJobRunner()
+            self._job_runner = IngestionJobRunner(
+                requests_per_second=self.settings.ingestion_requests_per_second,
+                max_attempts=self.settings.ingestion_max_attempts,
+                alert_webhook_url=self.settings.alert_webhook_url,
+                alert_failure_rate_threshold=self.settings.alert_failure_rate_threshold,
+            )
         return self._job_runner  # type: ignore[return-value]
+
+    @property
+    def task_queue_client(self) -> Any:
+        if self._task_queue_client is _UNSET:
+            if self.settings.task_queue != "rq":
+                self._task_queue_client = None
+            else:
+                try:
+                    from redis import Redis
+                    from rq import Queue
+                except ImportError as exc:
+                    raise ComponentUnavailable(
+                        "RQ task queue is configured but dependencies are not installed. "
+                        "Install sciquery[queue] or use SCIQUERY_TASK_QUEUE=background."
+                    ) from exc
+                self._task_queue_client = Queue(
+                    "ingestion",
+                    connection=Redis.from_url(self.settings.redis_url),
+                )
+        return self._task_queue_client
 
     def metadata_lookup(self, paper_id: str) -> dict[str, Any] | None:
         with self.session_factory() as session:
@@ -205,8 +302,24 @@ class AppState:
                 "doi": paper.doi,
                 "arxiv_id": paper.arxiv_id,
                 "external_ids": paper.external_ids or {},
+                "keywords": paper.keywords or [],
                 "source": paper.source,
                 "field_of_study": paper.field_of_study,
+            }
+
+    def citation_context_lookup(self, citation_id: str) -> dict[str, Any] | None:
+        with self.session_factory() as session:
+            citation = session.get(Citation, citation_id)
+            if citation is None:
+                return None
+            return {
+                "citation_id": citation.citation_id,
+                "citing_paper_id": citation.citing_paper_id,
+                "cited_paper_id": citation.cited_paper_id,
+                "context_sentence": citation.context_sentence,
+                "context_paragraph": citation.context_paragraph,
+                "section_name": citation.section_name,
+                "intent": citation.intent,
             }
 
     def chunk_lookup(self, chunk_id: str) -> dict[str, Any] | None:
@@ -263,8 +376,67 @@ class AppState:
     def refresh_retrieval(self) -> None:
         self._retriever = _UNSET
 
+    @property
+    def _generation_path(self) -> Path:
+        return Path(self.settings.index_dir) / "generation.json"
+
+    def _read_index_token(self) -> str | None:
+        try:
+            data = json.loads(self._generation_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError, OSError):
+            return None
+        token = data.get("token")
+        return str(token) if token is not None else None
+
+    def bump_index_generation(self) -> str:
+        """Persist a new generation token after indexes are rebuilt on disk.
+
+        A worker process calls this once its rebuilt indexes are persisted; API
+        processes compare the token on each read and reload from disk when it
+        changes. The writing process marks itself current so it never reloads
+        indexes it just rebuilt in memory.
+        """
+        token = uuid.uuid4().hex
+        path = self._generation_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"token": token}), encoding="utf-8")
+        self._index_generation = token
+        return token
+
+    def _maybe_reload_indexes(self) -> None:
+        token = self._read_index_token() or ""
+        if self._index_generation is None:
+            # First materialization: cached indexes will load current disk state.
+            self._index_generation = token
+            return
+        if token == self._index_generation:
+            return
+        with self._reload_lock:
+            token = self._read_index_token() or ""
+            if token == self._index_generation:
+                return
+            self._reload_indexes_from_disk(token)
+
+    def _reload_indexes_from_disk(self, token: str) -> None:
+        new_manager = self._build_index_manager()
+        new_bm25 = self._load_bm25()
+        new_tfidf = self._load_tfidf()
+        new_graph = self._load_graph()
+        self._index_manager = new_manager
+        self._bm25 = new_bm25 if new_bm25 is not None else _UNSET
+        self._tfidf = new_tfidf if new_tfidf is not None else _UNSET
+        self._graph = new_graph
+        self._index_generation = token
+        # Rebuild the retriever only if it was already materialized, so a reload
+        # never forces construction of heavy components (e.g. the reranker).
+        self._retriever = self._build_retriever() if self._retriever is not _UNSET else _UNSET
+
     def set_bm25(self, bm25: Bm25Index | None) -> None:
         self._bm25 = bm25
+        self.refresh_retrieval()
+
+    def set_tfidf(self, tfidf: TfidfKeywordIndex | None) -> None:
+        self._tfidf = tfidf
         self.refresh_retrieval()
 
     def set_graph(self, graph: NetworkXKnowledgeGraph | None) -> None:
@@ -277,17 +449,29 @@ class AppState:
                 session,
                 confidence_threshold=self.settings.citation_confidence_threshold,
             )
+            add_semantic_edges(
+                graph,
+                self._semantic_similarity_pairs(session),
+                threshold=self.settings.semantic_edge_threshold,
+            )
             persist_edges(session, graph)
             session.commit()
         path = Path(self.settings.index_dir) / "graph.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
         graph.save(path)
         self.set_graph(graph)
         return graph
 
     def _validate_embedding_registry(self, index_dir: Path) -> None:
         registry = EmbeddingRegistry(index_dir)
-        expected_model = getattr(self.embedder, "model_name", self.settings.paper_embedding_model)
-        for namespace in ("papers", "chunks", "citation_contexts"):
+        expected_models = {
+            "papers": getattr(self.embedder, "model_name", self.settings.paper_embedding_model),
+            "chunks": getattr(self.embedder, "model_name", self.settings.paper_embedding_model),
+            "citation_contexts": getattr(
+                self.embedder, "model_name", self.settings.paper_embedding_model
+            ),
+        }
+        for namespace, expected_model in expected_models.items():
             entry = registry.entries.get(namespace)
             namespace_dir = index_dir / namespace
             if entry is None or not namespace_dir.exists():
@@ -296,6 +480,25 @@ class AppState:
                 raise ComponentUnavailable(
                     f"Persisted {namespace} embeddings use model {entry['model_name']!r}; "
                     f"configured model is {expected_model!r}. Rebuild the index before search."
+                )
+            expected_dim = getattr(self.embedder, "target_dim", None)
+            if expected_dim is not None and entry["dim"] != expected_dim:
+                raise ComponentUnavailable(
+                    f"Persisted {namespace} embeddings use dim {entry['dim']}; "
+                    f"configured effective dim is {expected_dim}. Rebuild the index before search."
+                )
+        general_entry = registry.entries.get("general_papers")
+        if general_entry is not None and (index_dir / "general_papers").exists():
+            expected_model = getattr(
+                self.general_embedder,
+                "model_name",
+                self.settings.general_embedding_model,
+            )
+            if general_entry["model_name"] != expected_model:
+                raise ComponentUnavailable(
+                    f"Persisted general_papers embeddings use model "
+                    f"{general_entry['model_name']!r}; configured model is "
+                    f"{expected_model!r}. Rebuild the index before search."
                 )
 
     def _validate_loaded_index_registry(self, manager: IndexManager, index_dir: Path) -> None:
@@ -309,6 +512,61 @@ class AppState:
                     f"Persisted {namespace} registry dim {entry['dim']} does not match "
                     f"index dim {state.index.dim}. Rebuild the index before search."
                 )
+
+    def _default_parser(self) -> ParserFn:
+        if not self.settings.enable_reference_resolution:
+            return parse_and_extract
+
+        def parser(pdf_path: Path) -> ParsedPaper:
+            return parse_and_extract(pdf_path, resolver=ReferenceResolver())
+
+        return parser
+
+    def parse_pdf(self, pdf_path: Path, *, resolve_references: bool = True) -> ParsedPaper:
+        if self._parser_override or self.parser is not self._default_parser_instance:
+            return self.parser(pdf_path)
+        if resolve_references and self.settings.enable_reference_resolution:
+            return parse_and_extract(pdf_path, resolver=ReferenceResolver())
+        return parse_and_extract(pdf_path)
+
+    def _semantic_similarity_pairs(self, session: Session) -> list[tuple[str, str, float]]:
+        state = self.index_manager.namespaces["papers"]
+        if state.index.count == 0:
+            return []
+        papers = session.scalars(select(Paper).order_by(Paper.paper_id)).all()
+        if not papers:
+            return []
+        vectors_by_paper_id = self.index_manager.get_vectors(
+            "papers",
+            [paper.paper_id for paper in papers],
+        )
+        missing_papers = [
+            paper for paper in papers if paper.paper_id not in vectors_by_paper_id
+        ]
+        if missing_papers:
+            chunks = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
+            texts = [paper_index_text(paper, chunks) for paper in missing_papers]
+            missing_vectors = self.embedder.embed_texts(texts)
+            vectors_by_paper_id.update(
+                {
+                    paper.paper_id: vector
+                    for paper, vector in zip(missing_papers, missing_vectors, strict=True)
+                }
+            )
+        pairs: dict[tuple[str, str], float] = {}
+        for paper in papers:
+            vector = vectors_by_paper_id.get(paper.paper_id)
+            if vector is None:
+                continue
+            for neighbor_id, score in self.index_manager.search_papers(
+                vector,
+                self.settings.semantic_edge_top_k + 1,
+            ):
+                if neighbor_id == paper.paper_id:
+                    continue
+                key = tuple(sorted((paper.paper_id, neighbor_id)))
+                pairs[key] = max(pairs.get(key, float("-inf")), score)
+        return [(left, right, score) for (left, right), score in pairs.items()]
 
 
 def _int_or_none(value: str) -> int | None:

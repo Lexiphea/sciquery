@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sciquery.evaluation.base import BaseBenchmark
-from sciquery.evaluation.metrics import paired_t_test
+from sciquery.evaluation.citation_quality import bootstrap_ci
+from sciquery.evaluation.metrics import mean_aggregate, paired_t_test, retrieval_metrics_at_k
+from sciquery.evaluation.synthesis_eval import evaluate_synthesis
 from sciquery.retrieval.base import BaseRetriever, RetrievalMode
+from sciquery.synthesis.base import BaseSynthesizer, SynthesisResult
+
+RETRIEVAL_METRICS = ("precision_at_k", "recall_at_k", "ndcg_at_k", "mrr")
 
 
 def _mode_key(mode: RetrievalMode) -> str:
@@ -10,7 +17,11 @@ def _mode_key(mode: RetrievalMode) -> str:
 
 
 def run_ablation(
-    retriever: BaseRetriever, benchmark: BaseBenchmark, modes: list[RetrievalMode], k: int
+    retriever: BaseRetriever,
+    benchmark: BaseBenchmark,
+    modes: list[RetrievalMode],
+    k: int,
+    seed: int = 13,
 ) -> dict:
     results = {_mode_key(mode): benchmark.run(retriever, mode=mode, k=k) for mode in modes}
     baseline_key = _mode_key(RetrievalMode.hybrid)
@@ -20,22 +31,88 @@ def run_ablation(
     comparison: dict[str, dict] = {}
 
     if baseline is not None:
-        baseline_ndcg = [float(row.get("ndcg_at_k", 0.0)) for row in baseline.per_query.values()]
         for key, result in results.items():
             deltas = {
                 metric: value - baseline.metrics.get(metric, 0.0)
                 for metric, value in result.metrics.items()
                 if isinstance(value, int | float)
             }
-            ndcg_values = [float(row.get("ndcg_at_k", 0.0)) for row in result.per_query.values()]
-            p_value = 1.0
-            t_stat = 0.0
-            if len(ndcg_values) == len(baseline_ndcg) and ndcg_values:
-                t_stat, p_value = paired_t_test(ndcg_values, baseline_ndcg)
+            tests: dict[str, dict[str, float]] = {}
+            ci95: dict[str, tuple[float, float]] = {}
+            for metric in RETRIEVAL_METRICS:
+                left = [float(row.get(metric, 0.0)) for row in result.per_query.values()]
+                right = [float(row.get(metric, 0.0)) for row in baseline.per_query.values()]
+                t_stat = 0.0
+                p_value = 1.0
+                if len(left) == len(right) and left:
+                    t_stat, p_value = paired_t_test(left, right)
+                tests[metric] = {"t_stat": t_stat, "p_value": p_value}
+                ci95[metric] = bootstrap_ci(left, seed=seed)
             comparison[key] = {
                 "deltas_vs_hybrid": deltas,
-                "ndcg_t_stat": t_stat,
-                "ndcg_p_value": p_value,
+                "ndcg_t_stat": tests["ndcg_at_k"]["t_stat"],
+                "ndcg_p_value": tests["ndcg_at_k"]["p_value"],
+                "paired_t_tests": tests,
+                "ci95": ci95,
             }
 
     return {"results": results, "comparison": comparison}
+
+
+def run_no_synthesis_ablation(
+    retriever: BaseRetriever,
+    synthesizer: BaseSynthesizer,
+    queries: Sequence[dict],
+    *,
+    mode: RetrievalMode = RetrievalMode.hybrid,
+    k: int = 10,
+    output_format: str = "markdown",
+) -> dict:
+    full_rows: dict[str, dict[str, float]] = {}
+    retrieval_rows: dict[str, dict[str, float]] = {}
+    full_synthesis: list[SynthesisResult] = []
+    full_per_query: dict[str, dict] = {}
+    retrieval_per_query: dict[str, dict] = {}
+
+    for index, record in enumerate(queries):
+        query_id = str(record.get("query_id") or record.get("id") or index)
+        query = str(record["query"])
+        relevant_ids = [str(paper_id) for paper_id in record.get("relevant_paper_ids", [])]
+        qrels = {paper_id: 1 for paper_id in relevant_ids}
+        items = retriever.retrieve(query, mode=mode, top_k=k)
+        ranked_doc_ids = [item.paper_id for item in items]
+        scores = retrieval_metrics_at_k(ranked_doc_ids, qrels, k)
+        synthesis = synthesizer.synthesize(query, items, output_format)
+
+        retrieval_rows[query_id] = scores
+        full_rows[query_id] = scores
+        full_synthesis.append(synthesis)
+        shared = {
+            **scores,
+            "query": query,
+            "ranked_doc_ids": ranked_doc_ids,
+            "relevant_paper_ids": relevant_ids,
+        }
+        retrieval_per_query[query_id] = shared
+        full_per_query[query_id] = {**shared, "answer": synthesis.answer}
+
+    retrieval_metrics = mean_aggregate(retrieval_rows)
+    synthesis_metrics = evaluate_synthesis(full_synthesis)
+    return {
+        "full_rag": {
+            "retrieval_mode": str(mode),
+            "metrics": {**retrieval_metrics, **synthesis_metrics},
+            "per_query": full_per_query,
+        },
+        "retrieval_only": {
+            "retrieval_mode": str(mode),
+            "metrics": retrieval_metrics,
+            "per_query": retrieval_per_query,
+        },
+        "comparison": {
+            "synthesis_delta": {
+                "citation_validity_rate": synthesis_metrics["citation_validity_rate"],
+                "hallucination_rate": synthesis_metrics["hallucination_rate"],
+            }
+        },
+    }

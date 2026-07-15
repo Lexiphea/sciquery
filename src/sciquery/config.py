@@ -19,11 +19,18 @@ class Settings(BaseSettings):
 
     paper_embedding_model: str = "sentence-transformers/allenai-specter"
     general_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    enable_general_baseline_index: bool = False
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
     llm_provider: str = "anthropic"
     anthropic_model: str = "claude-sonnet-5"
     anthropic_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: str | None = None
+    openai_timeout_seconds: float = 60.0
+
+    semantic_scholar_api_key: str | None = None
 
     hnsw_m: int = 16
     hnsw_ef_construction: int = 200
@@ -31,9 +38,22 @@ class Settings(BaseSettings):
 
     chunk_size_tokens: int = 450
     chunk_overlap_tokens: int = 50
+    embedding_target_dim: int | None = None
 
-    semantic_edge_threshold: float = 0.8
+    semantic_edge_threshold: float = 0.85
+    semantic_edge_top_k: int = 5
     citation_confidence_threshold: float = 0.7
+    enable_reference_resolution: bool = True
+    resolve_references_on_upload: bool = False
+
+    ingestion_scheduler_enabled: bool = False
+    ingestion_scheduler_interval_seconds: int = 60
+    task_queue: str = "background"
+    redis_url: str = "redis://localhost:6379/0"
+    alert_webhook_url: str | None = None
+    alert_failure_rate_threshold: float = 0.5
+    ingestion_requests_per_second: float = 3.0
+    ingestion_max_attempts: int = 4
 
 
 @lru_cache

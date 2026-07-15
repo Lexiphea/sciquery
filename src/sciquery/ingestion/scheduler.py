@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sciquery.ingestion.base import BaseSourceAdapter
+from sciquery.ingestion.jobs import IngestionJobRunner, PaperProcessor
+from sciquery.models import IngestionJob, ScheduledQuery
+
+SessionFactory = Callable[[], Session]
+AdapterResolver = Callable[[str], BaseSourceAdapter]
+DatetimeClock = Callable[[], datetime]
+AsyncSleep = Callable[[float], Awaitable[None]]
+
+logger = logging.getLogger(__name__)
+
+
+def run_due_schedules(
+    *,
+    session_factory: SessionFactory,
+    job_runner: IngestionJobRunner,
+    adapter_resolver: AdapterResolver,
+    pdf_dir: Path | str,
+    clock: DatetimeClock | None = None,
+    process_paper: PaperProcessor | None = None,
+    after_job: Callable[[], None] | None = None,
+) -> list[IngestionJob]:
+    now = (clock or _now)()
+    due = _due_schedules(session_factory, now)
+    jobs: list[IngestionJob] = []
+    for schedule in due:
+        try:
+            adapter = adapter_resolver(schedule.source)
+            job = job_runner.run_job(
+                adapter,
+                schedule.query,
+                schedule.max_results,
+                session_factory,
+                pdf_dir,
+                process_paper=process_paper,
+            )
+            _mark_schedule_run(session_factory, schedule.id, now)
+            jobs.append(job)
+            if after_job is not None:
+                try:
+                    after_job()
+                except Exception:
+                    logger.exception(
+                        "scheduled_after_job_failed", extra={"schedule_id": schedule.id}
+                    )
+        except Exception:
+            logger.exception("scheduled_ingestion_failed", extra={"schedule_id": schedule.id})
+    return jobs
+
+
+class IngestionScheduler:
+    def __init__(
+        self,
+        *,
+        session_factory: SessionFactory,
+        job_runner: IngestionJobRunner,
+        adapter_resolver: AdapterResolver,
+        pdf_dir: Path | str,
+        interval_seconds: int = 60,
+        clock: DatetimeClock | None = None,
+        sleep: AsyncSleep = asyncio.sleep,
+        process_paper: PaperProcessor | None = None,
+        after_job: Callable[[], None] | None = None,
+    ) -> None:
+        self.session_factory = session_factory
+        self.job_runner = job_runner
+        self.adapter_resolver = adapter_resolver
+        self.pdf_dir = Path(pdf_dir)
+        self.interval_seconds = interval_seconds
+        self.clock = clock or _now
+        self.sleep = sleep
+        self.process_paper = process_paper
+        self.after_job = after_job
+
+    async def run_forever(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(
+                    run_due_schedules,
+                    session_factory=self.session_factory,
+                    job_runner=self.job_runner,
+                    adapter_resolver=self.adapter_resolver,
+                    pdf_dir=self.pdf_dir,
+                    clock=self.clock,
+                    process_paper=self.process_paper,
+                    after_job=self.after_job,
+                )
+            except Exception:
+                logger.exception("scheduler_tick_failed")
+            await self.sleep(self.interval_seconds)
+
+
+def _due_schedules(session_factory: SessionFactory, now: datetime) -> list[ScheduledQuery]:
+    with session_factory() as session:
+        schedules = session.scalars(
+            select(ScheduledQuery)
+            .where(ScheduledQuery.enabled.is_(True))
+            .order_by(ScheduledQuery.created_at, ScheduledQuery.id)
+        ).all()
+        return [
+            _copy_schedule(schedule)
+            for schedule in schedules
+            if schedule.last_run_at is None
+            or _as_utc(schedule.last_run_at) <= now - timedelta(hours=schedule.interval_hours)
+        ]
+
+
+def _copy_schedule(schedule: ScheduledQuery) -> ScheduledQuery:
+    return ScheduledQuery(
+        id=schedule.id,
+        source=schedule.source,
+        query=schedule.query,
+        max_results=schedule.max_results,
+        interval_hours=schedule.interval_hours,
+        last_run_at=schedule.last_run_at,
+        enabled=schedule.enabled,
+        created_at=schedule.created_at,
+    )
+
+
+def _mark_schedule_run(
+    session_factory: SessionFactory,
+    schedule_id: str,
+    last_run_at: datetime,
+) -> None:
+    with session_factory() as session:
+        schedule = session.get(ScheduledQuery, schedule_id)
+        if schedule is None:
+            return
+        schedule.last_run_at = last_run_at
+        session.commit()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)

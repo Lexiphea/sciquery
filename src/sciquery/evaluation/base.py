@@ -12,7 +12,7 @@ from sciquery.retrieval.base import BaseRetriever, RetrievalMode
 class EvalResult(BaseModel):
     benchmark_name: str
     retrieval_mode: str
-    metrics: dict[str, float] = Field(default_factory=dict)
+    metrics: dict[str, float | tuple[float, float]] = Field(default_factory=dict)
     per_query: dict = Field(default_factory=dict)
 
 

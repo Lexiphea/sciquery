@@ -3,11 +3,13 @@ from __future__ import annotations
 import importlib
 
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.orm import Session
 
 import sciquery.db as db_module
 from sciquery.api.app import create_app
 from sciquery.config import Settings, get_settings
+from sciquery.models import Citation, Paper
 
 EXPECTED_TABLES = {
     "papers",
@@ -34,13 +36,91 @@ def test_settings_load() -> None:
     settings = get_settings()
     assert settings.chunk_size_tokens == 450
     assert settings.hnsw_m == 16
-    assert settings.llm_provider in {"anthropic", "mock"}
+    assert settings.llm_provider in {"anthropic", "mock", "openai", "openai_compatible"}
 
 
 def test_init_db_creates_tables(fresh_db: Settings) -> None:
     engine = db_module.init_db(fresh_db)
     tables = set(inspect(engine).get_table_names())
     assert EXPECTED_TABLES.issubset(tables)
+
+
+def test_init_db_adds_missing_nullable_columns_to_existing_sqlite_db(
+    tmp_path,
+) -> None:
+    db_path = tmp_path / "old.db"
+    old_engine = create_engine(f"sqlite:///{db_path}")
+    with old_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE papers (
+                    paper_id VARCHAR PRIMARY KEY,
+                    title TEXT,
+                    abstract TEXT,
+                    authors JSON,
+                    venue VARCHAR,
+                    year INTEGER,
+                    doi VARCHAR,
+                    arxiv_id VARCHAR,
+                    source VARCHAR,
+                    source_url VARCHAR,
+                    pdf_url VARCHAR,
+                    external_ids JSON,
+                    pdf_path VARCHAR,
+                    pdf_hash VARCHAR,
+                    language VARCHAR,
+                    field_of_study VARCHAR,
+                    version VARCHAR,
+                    metadata_confidence FLOAT,
+                    content_hash VARCHAR,
+                    created_at DATETIME,
+                    updated_at DATETIME
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE citations (
+                    citation_id VARCHAR PRIMARY KEY,
+                    citing_paper_id VARCHAR,
+                    cited_paper_id VARCHAR,
+                    raw_reference TEXT,
+                    normalized_title TEXT,
+                    normalized_authors JSON,
+                    year INTEGER,
+                    doi VARCHAR,
+                    citation_marker VARCHAR,
+                    context_sentence TEXT,
+                    context_paragraph TEXT,
+                    section_name VARCHAR,
+                    intent VARCHAR,
+                    extraction_confidence FLOAT,
+                    resolution_confidence FLOAT,
+                    created_at DATETIME
+                )
+                """
+            )
+        )
+
+    settings = Settings(db_url=f"sqlite:///{db_path}", data_dir=str(tmp_path))
+    engine = db_module.init_db(settings)
+
+    with engine.connect() as conn:
+        paper_columns = {
+            row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
+        }
+        citation_columns = {
+            row[1] for row in conn.execute(text("PRAGMA table_info(citations)")).all()
+        }
+    assert "keywords" in paper_columns
+    assert "venue" in citation_columns
+
+    with Session(engine) as session:
+        assert session.scalars(select(Paper)).all() == []
+        assert session.scalars(select(Citation)).all() == []
 
 
 def test_health_endpoint() -> None:

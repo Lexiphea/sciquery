@@ -10,5 +10,33 @@ services:
       SCIQUERY_DB_URL: sqlite:///data/sciquery.db
       SCIQUERY_DATA_DIR: data
       SCIQUERY_INDEX_DIR: data/index
+      # Set SCIQUERY_TASK_QUEUE=rq (e.g. in .env) with `--profile queue` to route
+      # ingestion through the worker; the redis URL then targets the compose service.
+      SCIQUERY_TASK_QUEUE: ${SCIQUERY_TASK_QUEUE:-background}
+      SCIQUERY_REDIS_URL: ${SCIQUERY_REDIS_URL:-redis://redis:6379/0}
     volumes:
       - ./data:/app/data
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["queue"]
+    ports:
+      - "6379:6379"
+
+  worker:
+    build: .
+    profiles: ["queue"]
+    command: ["uv", "run", "--no-dev", "sciquery-worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SCIQUERY_DB_URL: sqlite:///data/sciquery.db
+      SCIQUERY_DATA_DIR: data
+      SCIQUERY_INDEX_DIR: data/index
+      SCIQUERY_TASK_QUEUE: rq
+      SCIQUERY_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - redis

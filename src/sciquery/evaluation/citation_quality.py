@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import random
 import re
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import Path
 
 FIELDS = ("author", "title", "venue", "year", "doi")
+GOLD_REFERENCE_KEYS = set(FIELDS)
 
 
 def _norm(value: object) -> str:
@@ -40,13 +43,95 @@ def _records_by_edge(records: Sequence[dict]) -> dict[tuple[str, str], dict]:
 def _match_records(predicted: Sequence[dict], gold: Sequence[dict]) -> list[tuple[dict, dict]]:
     predicted_by_edge = _records_by_edge(predicted)
     matches: list[tuple[dict, dict]] = []
-    for index, gold_record in enumerate(gold):
+    for gold_record in gold:
         pred_record = predicted_by_edge.get(_edge(gold_record))
-        if pred_record is None and index < len(predicted):
-            pred_record = predicted[index]
         if pred_record is not None:
             matches.append((pred_record, gold_record))
     return matches
+
+
+def load_citation_gold(path: str | Path) -> list[dict]:
+    with Path(path).open("r", encoding="utf-8") as file:
+        data = json.load(file)
+    records = data["papers"] if isinstance(data, dict) and "papers" in data else data
+    if not isinstance(records, list):
+        msg = "citation gold set must be a list or an object with a 'papers' list"
+        raise ValueError(msg)
+
+    validated: list[dict] = []
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            msg = f"gold paper at index {index} must be an object"
+            raise ValueError(msg)
+        if not (record.get("paper_id") or record.get("pdf_path")):
+            msg = f"gold paper at index {index} must include paper_id or pdf_path"
+            raise ValueError(msg)
+        references = record.get("references")
+        if not isinstance(references, list):
+            msg = f"gold paper at index {index} must include a references list"
+            raise ValueError(msg)
+        for ref_index, reference in enumerate(references):
+            if not isinstance(reference, dict):
+                msg = f"reference {ref_index} for gold paper {index} must be an object"
+                raise ValueError(msg)
+            missing = GOLD_REFERENCE_KEYS - set(reference)
+            if missing:
+                missing_keys = ", ".join(sorted(missing))
+                msg = f"reference {ref_index} for gold paper {index} missing keys: {missing_keys}"
+                raise ValueError(msg)
+        validated.append(record)
+    return validated
+
+
+def _field_precision_recall_f1(predicted: Sequence[dict], gold: Sequence[dict]) -> dict[str, dict]:
+    predicted_by_edge = _records_by_edge(predicted)
+    matched_predicted_indexes: set[int] = set()
+    counts = {field: Counter() for field in FIELDS}
+
+    for gold_record in gold:
+        pred_record = predicted_by_edge.get(_edge(gold_record))
+        if pred_record is not None:
+            matched_predicted_indexes.add(id(pred_record))
+        for field in FIELDS:
+            gold_value = _normalized_field(gold_record, field)
+            pred_value = _normalized_field(pred_record, field) if pred_record is not None else ""
+            if pred_value and gold_value and pred_value == gold_value:
+                counts[field]["tp"] += 1
+            elif pred_value and gold_value:
+                counts[field]["fp"] += 1
+                counts[field]["fn"] += 1
+            elif pred_value and not gold_value:
+                counts[field]["fp"] += 1
+            elif gold_value and not pred_value:
+                counts[field]["fn"] += 1
+
+    for pred_record in predicted:
+        if id(pred_record) in matched_predicted_indexes:
+            continue
+        for field in FIELDS:
+            if _normalized_field(pred_record, field):
+                counts[field]["fp"] += 1
+
+    result: dict[str, dict] = {}
+    for field, field_counts in counts.items():
+        tp = field_counts["tp"]
+        fp = field_counts["fp"]
+        fn = field_counts["fn"]
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        result[field] = {
+            "precision": precision,
+            "recall": recall,
+            "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
+        }
+    return result
+
+
+def _normalized_field(record: dict | None, field: str) -> str:
+    if record is None:
+        return ""
+    value = _field(record, field)
+    return _norm_doi(value) if field == "doi" else _norm(value)
 
 
 def evaluate_citation_extraction(predicted: list[dict], gold: list[dict]) -> dict:
@@ -98,6 +183,7 @@ def evaluate_citation_extraction(predicted: list[dict], gold: list[dict]) -> dic
 
     return {
         "field_accuracy": field_accuracy,
+        "field_precision_recall_f1": _field_precision_recall_f1(predicted, gold),
         "edge_precision": precision,
         "edge_recall": recall,
         "edge_f1": f1,

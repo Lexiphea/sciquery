@@ -20,6 +20,7 @@ class PaperMetadata(BaseModel):
     source_url: str | None = None
     pdf_url: str | None = None
     external_ids: dict[str, str] = Field(default_factory=dict)
+    keywords: list[str] = Field(default_factory=list)
 
 
 class SearchRequest(BaseModel):
@@ -69,6 +70,9 @@ class PaperOut(BaseModel):
     source: str | None = None
     field_of_study: str | None = None
     external_ids: dict[str, str] = Field(default_factory=dict)
+    keywords: list[str] = Field(default_factory=list)
+    version: str | None = None
+    content_hash: str | None = None
 
 
 class ChunkOut(BaseModel):
@@ -90,6 +94,7 @@ class CitationOut(BaseModel):
     normalized_title: str | None = None
     year: int | None = None
     doi: str | None = None
+    venue: str | None = None
     citation_marker: str | None = None
     context_sentence: str | None = None
     section_name: str | None = None

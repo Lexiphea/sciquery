@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.ingestion.dedup import find_duplicate
-from sciquery.models import Paper
+from sciquery.models import Paper, PaperVersion
 from sciquery.schemas import PaperMetadata
+
+VERSIONED_FIELDS = ("title", "abstract", "year", "venue", "authors", "doi")
 
 
 def upsert_paper(
@@ -29,9 +33,13 @@ def upsert_paper(
             "year": meta.year,
         },
     )
+    content_hash = resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(meta)
     if paper is None:
         paper = Paper()
         session.add(paper)
+        _initialize_version(paper, content_hash)
+    else:
+        _record_version_if_changed(session, paper, meta, content_hash)
 
     _apply_metadata(paper, meta)
     if path:
@@ -55,6 +63,8 @@ def upsert_paper(
         )
         if paper is None:
             raise
+        content_hash = resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(meta)
+        _record_version_if_changed(session, paper, meta, content_hash)
         _apply_metadata(paper, meta)
         if path:
             paper.pdf_path = str(path)
@@ -97,6 +107,102 @@ def _apply_metadata(paper: Paper, meta: PaperMetadata) -> None:
         paper.authors = meta.authors
     if meta.external_ids:
         paper.external_ids = {**(paper.external_ids or {}), **meta.external_ids}
+    if meta.keywords:
+        paper.keywords = meta.keywords
+
+
+def _initialize_version(paper: Paper, content_hash: str) -> None:
+    paper.version = "1"
+    paper.content_hash = content_hash
+
+
+def _record_version_if_changed(
+    session: Session,
+    paper: Paper,
+    meta: PaperMetadata,
+    content_hash: str,
+) -> None:
+    if not paper.version:
+        _initialize_version(paper, content_hash)
+        return
+
+    changed_fields = _changed_fields(paper, meta)
+    if paper.content_hash != content_hash and _should_version_content_hash_change(paper, meta):
+        changed_fields.append("content_hash")
+    if not changed_fields:
+        paper.content_hash = content_hash
+        return
+
+    version = str(_next_version(paper.version))
+    paper.version = version
+    paper.content_hash = content_hash
+    session.add(
+        PaperVersion(
+            paper_id=paper.paper_id,
+            version=version,
+            changed_fields=changed_fields,
+        )
+    )
+
+
+def _changed_fields(paper: Paper, meta: PaperMetadata) -> list[str]:
+    changed: list[str] = []
+    for field in VERSIONED_FIELDS:
+        value = getattr(meta, field)
+        if field == "authors" and not value:
+            continue
+        if value is None:
+            continue
+        if getattr(paper, field) != value:
+            changed.append(field)
+    return changed
+
+
+def _should_version_content_hash_change(paper: Paper, meta: PaperMetadata) -> bool:
+    if paper.pdf_hash or paper.pdf_path:
+        return True
+    return _changed_fields(paper, meta) != []
+
+
+def _next_version(version: str) -> int:
+    try:
+        return int(version) + 1
+    except ValueError:
+        return 1
+
+
+def _metadata_hash(meta: PaperMetadata) -> str:
+    payload: dict[str, Any] = {
+        "title": _normalize_scalar(meta.title),
+        "abstract": _normalize_scalar(meta.abstract),
+        "year": meta.year,
+        "venue": _normalize_scalar(meta.venue),
+        "authors": [_normalize_scalar(author) for author in meta.authors],
+        "doi": _normalize_scalar(meta.doi),
+        "arxiv_id": _normalize_scalar(meta.arxiv_id),
+        "source": _normalize_scalar(meta.source),
+        "external_ids": {
+            str(key).lower(): _normalize_scalar(value)
+            for key, value in sorted(meta.external_ids.items())
+        },
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _normalize_scalar(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip().lower()
+    return value
+
+
+def _existing_pdf_content_hash(paper: Paper | None) -> str | None:
+    if paper is None or not paper.pdf_path:
+        return None
+    path = Path(paper.pdf_path)
+    if not path.exists():
+        return None
+    return _sha256(path)
 
 
 def _sha256(path: Path) -> str:

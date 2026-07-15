@@ -11,11 +11,10 @@ ENV UV_LINK_MODE=copy \
 
 # Install dependencies first for better layer caching
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-install-project --no-dev
+RUN uv sync --frozen --no-install-project --no-dev --extra queue
 
-# Copy source and install the project
 COPY src ./src
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --extra queue
 
 EXPOSE 8000
 

@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+import pytest
+
 from sciquery.embedding.chunker import build_paper_text, chunk_sections
 from sciquery.embedding.registry import EmbeddingRegistry
+from sciquery.embedding.sentence_transformer import SentenceTransformerEmbedder
 from sciquery.parsing.base import Section
 from test_embedding_helpers import FakeEmbedder
 
@@ -112,3 +116,17 @@ def test_embedding_registry_version_bump_logic(tmp_path: Path) -> None:
     reloaded = EmbeddingRegistry(tmp_path)
     assert reloaded.entries["papers"]["version"] == 2
     assert reloaded.entries["papers"]["count"] == 10
+
+
+def test_sentence_transformer_embedder_truncates_and_renormalizes() -> None:
+    class Model:
+        def encode(self, texts: list[str], **_: object) -> np.ndarray:
+            return np.asarray([[3.0, 4.0, 12.0, 0.0] for _text in texts], dtype=np.float32)
+
+    embedder = SentenceTransformerEmbedder("fake-model", target_dim=2)
+    embedder._model = Model()
+
+    vectors = embedder.embed_texts(["paper text"])
+
+    assert vectors.shape == (1, 2)
+    assert vectors[0].tolist() == pytest.approx([0.6, 0.8])

@@ -19,7 +19,7 @@ class SearchApiRequest(SearchRequest):
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
     top_k: int | None = Field(default=None, ge=1, le=100)
     filters: dict[str, Any] | None = None
-    expand_citations: bool = False
+    expand_citations: bool = True
     year_min: int | None = None
     year_max: int | None = None
     max_hops: int = Field(default=2, ge=0, le=5)
@@ -29,7 +29,7 @@ class RetrieveRequest(BaseModel):
     query: str
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
     top_k: int = Field(default=10, ge=1, le=100)
-    expand_citations: bool = False
+    expand_citations: bool = True
     max_hops: int = Field(default=2, ge=0, le=5)
     year_min: int | None = None
     year_max: int | None = None
@@ -108,8 +108,8 @@ def _retrieve_items(
 
 
 def _mode(mode: RetrievalMode, expand_citations: bool) -> RetrievalMode:
-    if expand_citations and mode == RetrievalMode.semantic_only:
-        return RetrievalMode.graph_expanded
+    if not expand_citations and mode == RetrievalMode.hybrid:
+        return RetrievalMode.ablation_no_graph
     return mode
 
 

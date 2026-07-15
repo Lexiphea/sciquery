@@ -63,6 +63,11 @@ class OpenAlexAdapter(BaseSourceAdapter):
             source_url=openalex_id,
             pdf_url=open_access.get("oa_url"),
             external_ids=external_ids,
+            keywords=[
+                concept.get("display_name")
+                for concept in item.get("concepts", [])
+                if concept.get("display_name")
+            ],
         )
 
 

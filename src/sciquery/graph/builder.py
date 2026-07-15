@@ -31,6 +31,8 @@ def build_graph(
             title=paper.title,
             year=paper.year,
             venue=paper.venue,
+            doi=paper.doi,
+            keywords=paper.keywords or [],
             authors=paper.authors,
             citation_count=citation_counts.get(paper.paper_id, 0),
         )
