@@ -136,7 +136,7 @@ def get_provider(
         from sciquery.synthesis.pi import PiSynthesisProvider
 
         return PiSynthesisProvider(
-            model=str(getattr(settings_any, "pi_model", "gpt-5.6-sol")),
+            model=str(getattr(settings_any, "pi_model", "gpt-5.6-luna")),
             provider=str(getattr(settings_any, "pi_provider", "openai-codex")),
             timeout_seconds=float(getattr(settings_any, "pi_timeout_seconds", 120.0)),
             pi_path=str(getattr(settings_any, "pi_path", "pi")),
