@@ -188,6 +188,48 @@ def test_rq_worker_processes_papers_and_rebuilds_vectors(
     assert state.index_manager.namespaces["papers"].index.count == 1
 
 
+def test_index_rebuild_failure_updates_job_and_delivers_alert(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = session_factory()
+    state = _state(factory, tmp_path)
+    alerts: list[dict[str, Any]] = []
+    state.job_runner.alert_webhook_url = "https://alerts.test"
+    state.job_runner.alert_post = lambda url, **kwargs: alerts.append(kwargs["json"])
+    with factory() as session:
+        job = IngestionJob(
+            source="arxiv",
+            status="pending",
+            params={"query": "rag", "max_results": 1},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    import sciquery.ingestion.pipeline as pipeline
+
+    monkeypatch.setattr(
+        pipeline,
+        "rebuild_ingestion_indexes",
+        lambda state: (_ for _ in ()).throw(RuntimeError("index unavailable")),
+    )
+
+    with pytest.raises(RuntimeError, match="index unavailable"):
+        pipeline.run_existing_source_job(state, state.adapter_for("arxiv"), job_id)
+
+    with factory() as session:
+        failed = session.get(IngestionJob, job_id)
+        assert failed is not None
+        assert failed.status == "failed"
+        assert failed.failure_code == "index_rebuild_failed"
+        assert failed.retry_eligible is True
+        assert failed.error_log[-1] == "index rebuild failed: index unavailable"
+    assert alerts[-1]["job_id"] == job_id
+    assert alerts[-1]["failure_code"] == "index_rebuild_failed"
+
+
 def test_api_state_reloads_indexes_after_worker_rebuild(tmp_path: Path) -> None:
     factory = session_factory()
     index_dir = str(tmp_path / "index")

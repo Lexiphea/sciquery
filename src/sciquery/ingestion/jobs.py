@@ -409,7 +409,7 @@ class IngestionJobRunner:
                 job.retry_eligible = False
             job.completed_at = _now()
             session.commit()
-            self._alert(job)
+            self.alert(job)
             return job
 
     def _fail_job(
@@ -432,7 +432,7 @@ class IngestionJobRunner:
             job.completed_at = _now()
             self._append_error(job, message)
             session.commit()
-            self._alert(job)
+            self.alert(job)
             return job
 
     def _store_metadata(
@@ -522,7 +522,8 @@ class IngestionJobRunner:
                 return None
             return path, paper.pdf_hash
 
-    def _alert(self, job: IngestionJob) -> None:
+    def alert(self, job: IngestionJob) -> None:
+        """Emit the configured operational alert for a terminal job."""
         emit_ingestion_alert(
             job,
             webhook_url=self.alert_webhook_url,

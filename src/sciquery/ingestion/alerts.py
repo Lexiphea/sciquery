@@ -32,7 +32,10 @@ def emit_ingestion_alert(
     logger.warning("ingestion_job_alert", extra={"ingestion_alert": payload})
     if webhook_url:
         try:
-            post(webhook_url, json=payload, timeout=5)
+            response = post(webhook_url, json=payload, timeout=5)
+            raise_for_status = getattr(response, "raise_for_status", None)
+            if callable(raise_for_status):
+                raise_for_status()
         except Exception:
             logger.exception("ingestion_alert_delivery_failed")
     return True
@@ -43,6 +46,11 @@ def _payload(job: IngestionJob, failure_rate: float) -> dict[str, Any]:
     return {
         "job_id": job.job_id,
         "source": job.source,
+        "status": job.status,
+        "stage": job.stage,
+        "failure_code": job.failure_code,
+        "retry_eligible": bool(job.retry_eligible),
+        "quarantined": bool(job.quarantined),
         "query": params.get("query"),
         "papers_discovered": job.papers_discovered,
         "papers_downloaded": job.papers_downloaded,

@@ -3,7 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlalchemy.orm.attributes import flag_modified
+
 from sciquery.embedding.chunker import build_paper_text
+from sciquery.models import IngestionJob
 from sciquery.schemas import PaperMetadata
 
 if TYPE_CHECKING:
@@ -64,11 +67,32 @@ def paper_index_text(paper: Paper, chunks: list[Chunk]) -> str:
 
 
 def run_existing_source_job(state: AppState, adapter: BaseSourceAdapter, job_id: str) -> None:
-    state.job_runner.reprocess_failed(
+    job = state.job_runner.reprocess_failed(
         job_id,
         adapter,
         state.session_factory,
-        Path(state.settings.data_dir) / "pdfs",
+        Path(state.settings.data_dir),
         process_paper=process_paper_callback(state),
     )
-    rebuild_ingestion_indexes(state)
+    # A terminal acquisition failure changed no searchable content. Avoid an
+    # expensive model load/full rebuild, especially for failure-alert probes.
+    if job.status != "completed":
+        return
+    try:
+        rebuild_ingestion_indexes(state)
+    except Exception as exc:
+        # RQ records callable failures in Redis, but operators primarily inspect
+        # SciQuery's durable job endpoint. Keep that record and its alert in sync
+        # when post-ingestion indexing fails after the runner marked it complete.
+        with state.session_factory() as session:
+            job = session.get(IngestionJob, job_id)
+            if job is not None:
+                job.status = "failed"
+                job.stage = "failed"
+                job.failure_code = "index_rebuild_failed"
+                job.retry_eligible = True
+                job.error_log = [*(job.error_log or []), f"index rebuild failed: {exc}"]
+                flag_modified(job, "error_log")
+                session.commit()
+                state.job_runner.alert(job)
+        raise
