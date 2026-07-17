@@ -154,8 +154,6 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             return await self._dispatch_memory(request, call_next, key, fingerprint)
         return await self._dispatch_db(request, call_next, session_factory, key, fingerprint)
 
-    # -- durable DB-backed path ------------------------------------------------
-
     async def _dispatch_db(
         self,
         request: Request,
@@ -294,8 +292,6 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             status_code=record.status_code,
             media_type=record.content_type,
         )
-
-    # -- in-memory fallback (no DB configured) ---------------------------------
 
     async def _dispatch_memory(
         self, request: Request, call_next: Handler, key: str, fingerprint: str

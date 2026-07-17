@@ -202,14 +202,14 @@ def test_expansion_ingests_and_resolves_dangling_citations(tmp_path: Path) -> No
     job = runner.run_job(adapter, "", 1, factory, tmp_path)
     assert job.status == "completed"
     assert job.papers_processed == 1
-    assert limiter.calls >= 1  # throttle path exercised
+    assert limiter.calls >= 1
 
     with factory() as session:
         target = session.scalar(select(Paper).where(Paper.arxiv_id == "2301.00001"))
         assert target is not None
         target_id = target.paper_id
         citation = session.scalar(select(Citation).where(Citation.citing_paper_id == citing_id))
-        assert citation.cited_paper_id is None  # not yet linked
+        assert citation.cited_paper_id is None
 
     # 2) Re-resolve the older paper's dangling citation against the new corpus.
     resolved = reresolve_unresolved_citations(factory)

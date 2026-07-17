@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
@@ -739,12 +740,12 @@ def _set_incremental_registry_entry(
     registry: EmbeddingRegistry,
     namespace: str,
     model: str,
-    vectors: object,
+    vectors: np.ndarray,
 ) -> None:
     registry.set_entry(
         namespace,
         model,
-        int(vectors.shape[1]),  # type: ignore[union-attr]
+        int(vectors.shape[1]),
         count=state.index_manager.namespaces[namespace].index.count,
     )
 
@@ -799,7 +800,7 @@ def _rebuild_namespace(
     namespace: str,
     ids: list[str],
     texts: list[str],
-) -> object | None:
+) -> np.ndarray | None:
     if not ids:
         state.index_manager.rebuild(namespace)
         return None
@@ -812,7 +813,7 @@ def _set_registry_entry(
     state: AppState,
     registry: EmbeddingRegistry,
     namespace: str,
-    vectors: object | None,
+    vectors: np.ndarray | None,
     count: int,
 ) -> None:
     if vectors is None:

@@ -427,7 +427,7 @@ class IngestionJobRunner:
         meta: PaperMetadata,
     ) -> None:
         with session_factory() as session:
-            upsert_paper(session, meta)  # type: ignore[arg-type]
+            upsert_paper(session, meta)
             session.commit()
 
     def _store_pdf(
@@ -437,7 +437,7 @@ class IngestionJobRunner:
         pdf_path: Path,
     ) -> None:
         with session_factory() as session:
-            upsert_paper(session, meta, pdf_path=pdf_path)  # type: ignore[arg-type]
+            upsert_paper(session, meta, pdf_path=pdf_path)
             session.commit()
 
     def _mark_running(

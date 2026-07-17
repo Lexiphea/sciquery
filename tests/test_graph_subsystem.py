@@ -378,7 +378,6 @@ def test_explore_overview_ranks_by_degree(graph: NetworkXKnowledgeGraph) -> None
 
     both = {CITES, SEMANTICALLY_SIMILAR_TO}
     node_ids, truncated = _overview_nodes(graph, both, 0.0, 100)
-    # p2 is the busiest node; the isolated p7 never appears.
     assert node_ids[0] == "p2"
     assert "p7" not in node_ids
     assert truncated is False
@@ -404,7 +403,6 @@ def test_explore_ego_nodes_bounded(graph: NetworkXKnowledgeGraph) -> None:
     depth2, _ = _ego_nodes(graph, "p1", both, 2, 0.0, 100)
     assert {"p3", "p4", "p5"} <= set(depth2)
 
-    # Node cap forces truncation and keeps only the seed.
     capped, capped_trunc = _ego_nodes(graph, "p1", both, 1, 0.0, 1)
     assert capped == ["p1"]
     assert capped_trunc is True
