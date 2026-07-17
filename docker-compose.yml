@@ -1,8 +1,13 @@
+x-sciquery-image: &sciquery-image
+  image: sciquery:local
+  build: .
+
 services:
   api:
-    build: .
+    <<: *sciquery-image
+    restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "0.0.0.0:8000:8000"
     env_file:
       - path: .env
         required: false
@@ -15,18 +20,44 @@ services:
       SCIQUERY_TASK_QUEUE: ${SCIQUERY_TASK_QUEUE:-background}
       SCIQUERY_REDIS_URL: ${SCIQUERY_REDIS_URL:-redis://redis:6379/0}
       SCIQUERY_ALERT_WEBHOOK_URL: ${SCIQUERY_ALERT_WEBHOOK_URL:-}
+      SCIQUERY_LLM_PROVIDER: pi
+      SCIQUERY_PI_PATH: /usr/local/bin/pi
+      SCIQUERY_PI_PROVIDER: openai-codex
+      SCIQUERY_PI_MODEL: gpt-5.6-luna
+      # Keep the VPN trial lightweight; citation/source validation still runs
+      # without downloading the optional local cross-encoder model.
+      SCIQUERY_SYNTHESIS_NLI_ENABLED: "false"
+    healthcheck:
+      test:
+        - CMD
+        - uv
+        - run
+        - --no-dev
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     volumes:
-      - ./data:/app/data
+      - ${SCIQUERY_DATA_MOUNT:-./data}:/app/data
+      - ${HOME}/.pi/agent/auth.json:/root/.pi/agent/auth.json:ro
 
   redis:
     image: redis:7-alpine
     profiles: ["queue"]
-    ports:
-      - "6379:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   worker:
-    build: .
+    <<: *sciquery-image
     profiles: ["queue"]
+    restart: unless-stopped
     command: ["uv", "run", "--no-dev", "sciquery-worker"]
     env_file:
       - path: .env
@@ -39,9 +70,10 @@ services:
       SCIQUERY_REDIS_URL: redis://redis:6379/0
       SCIQUERY_ALERT_WEBHOOK_URL: ${SCIQUERY_ALERT_WEBHOOK_URL:-}
     volumes:
-      - ./data:/app/data
+      - ${SCIQUERY_DATA_MOUNT:-./data}:/app/data
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
 
   alert-receiver:
     <<: *sciquery-image

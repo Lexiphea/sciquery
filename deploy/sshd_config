@@ -1,0 +1,31 @@
+AddressFamily any
+ListenAddress 0.0.0.0
+Port 2222
+
+HostKey /Users/landonl/.local/share/sciquery-ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /Users/landonl/.ssh/authorized_keys
+AllowUsers landonl
+
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+UsePAM no
+StrictModes yes
+
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:8000 localhost:8000
+GatewayPorts no
+DisableForwarding no
+X11Forwarding no
+
+PermitTTY yes
+PrintMotd no
+TCPKeepAlive yes
+ClientAliveInterval 60
+ClientAliveCountMax 3
+PidFile /tmp/sciquery-sshd.pid
+LogLevel VERBOSE
+
+Subsystem sftp internal-sftp

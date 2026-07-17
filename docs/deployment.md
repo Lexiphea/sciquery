@@ -57,6 +57,11 @@ The profile adds:
 | `redis` | Redis broker for RQ |
 | `worker` | Runs `sciquery-worker`, listens on the `ingestion` queue, and shares `./data` with the API |
 
+Redis is only exposed to services on the Compose network; it is not published
+on a host port. Its health check must pass before the worker starts. The API,
+worker, and Redis services use `restart: unless-stopped`, and the API exposes a
+container health check backed by `GET /health`.
+
 Relevant settings:
 
 | Variable | Purpose |
