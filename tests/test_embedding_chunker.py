@@ -130,3 +130,125 @@ def test_sentence_transformer_embedder_truncates_and_renormalizes() -> None:
 
     assert vectors.shape == (1, 2)
     assert vectors[0].tolist() == pytest.approx([0.6, 0.8])
+
+
+def test_sentence_transformer_embed_texts_empty_input_returns_empty_array() -> None:
+    embedder = SentenceTransformerEmbedder("fake-model", target_dim=4)
+
+    result = embedder.embed_texts([])
+
+    assert result.shape == (0, 4)
+
+
+def test_sentence_transformer_target_dim_must_be_positive() -> None:
+    class Model:
+        def encode(self, texts: list[str], **_: object) -> np.ndarray:
+            return np.asarray([[1.0, 2.0] for _text in texts], dtype=np.float32)
+
+    embedder = SentenceTransformerEmbedder("fake-model", target_dim=0)
+    embedder._model = Model()
+
+    with pytest.raises(ValueError, match="must be positive"):
+        embedder.embed_texts(["x"])
+
+
+def test_sentence_transformer_target_dim_cannot_exceed_model_dim() -> None:
+    class Model:
+        def encode(self, texts: list[str], **_: object) -> np.ndarray:
+            return np.asarray([[1.0, 2.0] for _text in texts], dtype=np.float32)
+
+    embedder = SentenceTransformerEmbedder("fake-model", target_dim=5)
+    embedder._model = Model()
+
+    with pytest.raises(ValueError, match="exceeds embedding dim"):
+        embedder.embed_texts(["x"])
+
+
+def test_sentence_transformer_embed_query_delegates_to_embed_texts() -> None:
+    class Model:
+        def encode(self, texts: list[str], **_: object) -> np.ndarray:
+            return np.asarray([[0.0, 3.0, 4.0] for _text in texts], dtype=np.float32)
+
+    embedder = SentenceTransformerEmbedder("fake-model")
+    embedder._model = Model()
+
+    vector = embedder.embed_query("hello")
+
+    assert vector.tolist() == pytest.approx([0.0, 0.6, 0.8])
+
+
+def test_embedding_registry_update_count_persists(tmp_path: Path) -> None:
+    registry = EmbeddingRegistry(tmp_path)
+    registry.set_entry("papers", "model-a", dim=3, count=1)
+
+    registry.update_count("papers", 42)
+
+    reloaded = EmbeddingRegistry(tmp_path)
+    assert reloaded.entries["papers"]["count"] == 42
+
+
+def test_chunk_sections_rejects_non_positive_chunk_size() -> None:
+    with pytest.raises(ValueError, match="must be positive"):
+        chunk_sections(
+            [Section(name="Intro", text="alpha beta")],
+            "paper-1",
+            chunk_size_tokens=0,
+            overlap_tokens=0,
+        )
+
+
+def test_chunk_sections_empty_section_text_produces_no_chunks() -> None:
+    sections = [
+        Section(name="Empty", text="   "),
+        Section(name="Real", text="alpha beta gamma"),
+    ]
+
+    chunks = chunk_sections(sections, "paper-1", chunk_size_tokens=10, overlap_tokens=2)
+
+    assert [chunk["section_name"] for chunk in chunks] == ["Real"]
+
+
+def test_chunk_sections_zero_overlap_produces_disjoint_chunks() -> None:
+    text = " ".join(f"token{i}" for i in range(12))
+
+    chunks = chunk_sections(
+        [Section(name="Body", text=text)],
+        "paper-1",
+        chunk_size_tokens=5,
+        overlap_tokens=0,
+    )
+
+    all_words = [word for chunk in chunks for word in chunk["text"].split()]
+    assert all_words == text.split()  # no word repeated across a chunk boundary
+
+
+def test_chunk_sections_long_single_sentence_fills_overlap_room_without_losing_words() -> None:
+    # No sentence punctuation mid-text forces the whole section into one
+    # segment, exercising the room-filling branch that tops up a short
+    # overlap-only carryover with the next words instead of flushing early.
+    text = " ".join(
+        [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+            "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+            "eighteen", "nineteen", "twenty.",
+        ]
+    )
+
+    chunks = chunk_sections(
+        [Section(name="Body", text=text)],
+        "paper-1",
+        chunk_size_tokens=5,
+        overlap_tokens=3,
+    )
+
+    assert all(chunk["token_count"] <= 5 for chunk in chunks)
+    seen_words: list[str] = []
+    for chunk in chunks:
+        seen_words.extend(chunk["text"].split())
+    assert set(seen_words) == set(text.split())  # every word survives the split
+
+
+def test_build_paper_text_accepts_plain_string_sections() -> None:
+    text = build_paper_text("Title", "Abstract text.", ["Plain section body."])
+
+    assert "Plain section body." in text

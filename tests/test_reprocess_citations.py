@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from scripts.reprocess_citations import main, reprocess_citations
+import pytest
+import scripts.reprocess_citations as reprocess_citations_module
+from scripts.reprocess_citations import build_settings, main, reprocess_citations
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from sciquery.config import Settings
 from sciquery.models import Base, Citation, Paper
 from sciquery.parsing.resolve import RESOLVER_ARXIV, RESOLVER_DOI, RESOLVER_HEURISTIC
 
@@ -241,3 +244,77 @@ def test_main_writes_and_reminds_about_graph_rebuild(tmp_path, capsys) -> None:
             select(Citation).where(Citation.cited_paper_id.is_not(None))
         ).all()
         assert len(resolved) == 3
+
+
+def test_build_settings_uses_explicit_db_url_override() -> None:
+    settings = build_settings("sqlite:///explicit.db")
+    assert settings.db_url == "sqlite:///explicit.db"
+
+
+def test_build_settings_falls_back_to_configured_defaults_when_no_override() -> None:
+    settings = build_settings(None)
+    assert isinstance(settings, Settings)
+
+
+def test_main_exits_nonzero_when_database_connection_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def _raise_init_db(settings: Settings) -> None:
+        del settings
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(reprocess_citations_module, "init_db", _raise_init_db)
+
+    exit_code = main(["--db-url", "sqlite:///:memory:"])
+
+    assert exit_code == 1
+    err = capsys.readouterr().err
+    assert "Failed to connect to database" in err
+    assert "connection refused" in err
+
+
+def test_main_exits_nonzero_when_reprocessing_raises(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    db_path = tmp_path / "citations.db"
+    db_url = f"sqlite:///{db_path}"
+    engine = create_engine(db_url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+
+    def _raise_reprocess(engine, **kwargs) -> dict:
+        del engine, kwargs
+        raise RuntimeError("resolver corpus build failed")
+
+    monkeypatch.setattr(reprocess_citations_module, "reprocess_citations", _raise_reprocess)
+
+    exit_code = main(["--db-url", db_url])
+
+    assert exit_code == 1
+    err = capsys.readouterr().err
+    assert "Citation reprocessing failed" in err
+    assert "resolver corpus build failed" in err
+
+
+def test_main_threads_batch_size_and_all_flag_through_to_reprocess(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    db_path = tmp_path / "citations.db"
+    db_url = f"sqlite:///{db_path}"
+    engine = create_engine(db_url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+
+    captured: dict[str, object] = {}
+
+    def _spy(engine, **kwargs) -> dict:
+        del engine
+        captured.update(kwargs)
+        return {"examined": 0, "resolved_by_method": {}, "unresolved": 0}
+
+    monkeypatch.setattr(reprocess_citations_module, "reprocess_citations", _spy)
+
+    exit_code = main(["--db-url", db_url, "--all", "--batch-size", "7"])
+
+    assert exit_code == 0
+    assert captured == {"resolve_all": True, "dry_run": False, "batch_size": 7}

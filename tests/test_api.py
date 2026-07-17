@@ -29,7 +29,7 @@ from sciquery.embedding.base import BaseEmbedder
 from sciquery.embedding.registry import EmbeddingRegistry
 from sciquery.errors import SciQueryError
 from sciquery.evaluation import generate_citation_pairs
-from sciquery.graph import SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
+from sciquery.graph import CITES, SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
 from sciquery.ingestion import IngestionJobRunner
 from sciquery.ingestion.base import BaseSourceAdapter
@@ -48,6 +48,7 @@ from sciquery.retrieval import Retriever
 from sciquery.retrieval.base import RetrievalMode
 from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider
+from sciquery.synthesis.base import SynthesisResult
 
 TERMS = ("neural", "retrieval", "citation", "graph", "bayesian", "statistics", "search")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -165,6 +166,38 @@ def test_app_lifespan_initializes_database(tmp_path: Path) -> None:
         pass
 
     assert "ingestion_jobs" in inspect(state.engine).get_table_names()
+
+
+def test_app_lifespan_starts_and_cancels_ingestion_scheduler(tmp_path: Path) -> None:
+    settings = Settings(
+        db_url=f"sqlite:///{tmp_path / 'scheduler.db'}",
+        data_dir=str(tmp_path),
+        index_dir=str(tmp_path / "index"),
+        llm_provider="mock",
+        ingestion_scheduler_enabled=True,
+        ingestion_scheduler_interval_seconds=3600,
+    )
+    state = AppState(settings=settings)
+
+    # The scheduler task starts on entry and must be cancelled cleanly on exit
+    # rather than leaking a background task or hanging the shutdown.
+    with TestClient(create_app(state)):
+        pass
+
+
+def test_validation_error_body_lists_field_errors(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/search", json={"query": "a valid query", "top_k": "not-a-number"}
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["status"] == 422
+    assert body["errors"]
+    error = body["errors"][0]
+    assert error["path"] == "body.top_k"
+    assert error["code"]
+    assert error["message"]
 
 
 def test_health_papers_and_404(api_world: ApiWorld) -> None:
@@ -551,6 +584,155 @@ def test_idempotency_db_concurrent_insert_race(monkeypatch, tmp_path: Path) -> N
     conflict = client.post("/echo", content=b'{"v":9}', headers=headers)
     assert conflict.status_code == 409
     assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def test_idempotency_db_lookup_skips_expired_rows_outside_cleanup_batch(
+    tmp_path: Path,
+) -> None:
+    """A row past its TTL is normally swept by the bounded opportunistic
+    cleanup before the lookup even runs. This seeds >_CLEANUP_LIMIT other
+    expired rows ahead of the target key so it survives that sweep and is
+    instead caught by `_db_lookup`'s own `_is_expired` check.
+    """
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    app, factory, calls = _idempotent_db_app(engine, ttl_seconds=60)
+    stale = datetime.now(UTC) - timedelta(seconds=120)
+    with factory() as session:
+        for index in range(IdempotencyMiddleware._CLEANUP_LIMIT + 5):
+            session.add(
+                IdempotencyRecord(
+                    key=f"filler-{index}",
+                    method="POST",
+                    path="/echo",
+                    body_sha256="0" * 64,
+                    status_code=200,
+                    response_body=b"{}",
+                    content_type="application/json",
+                    created_at=stale,
+                )
+            )
+        session.add(
+            IdempotencyRecord(
+                key="past-the-batch",
+                method="POST",
+                path="/echo",
+                body_sha256="deadbeef",
+                status_code=200,
+                response_body=b'{"stale": true}',
+                content_type="application/json",
+                created_at=stale,
+            )
+        )
+        session.commit()
+
+    response = TestClient(app).post(
+        "/echo", json={"fresh": 1}, headers={"Idempotency-Key": "past-the-batch"}
+    )
+    # Not swept by the batch cleanup, but still recognized as expired on
+    # direct lookup: the handler re-executes rather than replaying the stale
+    # cached body.
+    assert response.status_code == 200
+    assert response.json()["echo"] == {"fresh": 1}
+    assert len(calls) == 1
+
+
+def test_idempotency_db_store_race_where_winner_is_also_expired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The IntegrityError-recovery path treats an expired committed winner as
+    if it were absent, so the racing request's own response is returned
+    rather than replaying (or 409ing against) a stale row.
+    """
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    app, factory, calls = _idempotent_db_app(engine)
+    monkeypatch.setattr(IdempotencyMiddleware, "_db_lookup", lambda *a, **k: None)
+
+    with factory() as session:
+        session.add(
+            IdempotencyRecord(
+                key="race-expired-winner",
+                method="POST",
+                path="/echo",
+                body_sha256="0" * 64,
+                status_code=200,
+                response_body=b'{"winner": true}',
+                content_type="application/json",
+                created_at=datetime.now(UTC) - timedelta(seconds=600),
+            )
+        )
+        session.commit()
+
+    response = TestClient(app).post(
+        "/echo",
+        json={"v": 1},
+        headers={"Idempotency-Key": "race-expired-winner"},
+    )
+    assert response.status_code == 200
+    assert response.json()["echo"] == {"v": 1}
+    assert len(calls) == 1
+
+
+def test_idempotency_memory_replays_identical_request(tmp_path: Path) -> None:
+    app, calls = _idempotent_echo_app(ttl_seconds=300, max_entries=10)
+    client = TestClient(app)
+    headers = {"Idempotency-Key": "mem-replay"}
+
+    first = client.post("/echo", json={"v": 1}, headers=headers)
+    replay = client.post("/echo", json={"v": 1}, headers=headers)
+
+    assert first.json() == replay.json() == {"calls": 1}
+    assert len(calls) == 1
+
+
+def test_idempotency_memory_conflict_on_different_body_within_ttl(tmp_path: Path) -> None:
+    app, calls = _idempotent_echo_app(ttl_seconds=300, max_entries=10)
+    client = TestClient(app)
+    headers = {"Idempotency-Key": "mem-conflict"}
+
+    first = client.post("/echo", json={"v": 1}, headers=headers)
+    assert first.status_code == 200
+
+    conflict = client.post("/echo", json={"v": 2}, headers=headers)
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
+    assert len(calls) == 1
+
+
+def test_query_hash_ignores_unparsable_json_body(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/search",
+        content=b"{not valid json",
+        headers={"Content-Type": "application/json"},
+    )
+    # FastAPI's own body parsing rejects it as a validation error; the
+    # logging middleware's best-effort query hash must not raise first.
+    assert response.status_code == 422
+
+
+def test_find_query_recurses_through_nested_dicts_and_lists(
+    api_world: ApiWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.clear()
+    nested_in_dict = api_world.client.post(
+        "/evaluate/synthesis",
+        json={"results": [], "meta": {"filters": {"query": "nested-dict-secret"}}},
+    )
+    assert nested_in_dict.status_code == 200
+    assert "nested-dict-secret" not in caplog.text
+    assert any(getattr(r, "query_sha256", None) for r in caplog.records)
+
+    caplog.clear()
+    nested_in_list = api_world.client.post(
+        "/evaluate/synthesis",
+        json={"results": [], "meta": [{"other": 1}, {"query": "nested-list-secret"}]},
+    )
+    assert nested_in_list.status_code == 200
+    assert "nested-list-secret" not in caplog.text
+    assert any(getattr(r, "query_sha256", None) for r in caplog.records)
 
 
 def test_retry_after_header_is_emitted_for_retryable_problem(api_world: ApiWorld) -> None:
@@ -1046,6 +1228,103 @@ def test_co_citing_endpoint(api_world: ApiWorld) -> None:
     ]
 
 
+def test_co_citing_endpoint_returns_empty_when_graph_absent(api_world: ApiWorld) -> None:
+    empty_state = AppState(
+        settings=api_world.state.settings,
+        session_factory=api_world.session_factory,
+        graph=NetworkXKnowledgeGraph(),
+        retriever=api_world.state.retriever,
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+    client = TestClient(create_app(empty_state))
+    response = client.get("/graph/co-citing", params={"papers": "p1,p2"})
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_rebuild_graph_endpoint_returns_node_and_edge_counts(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/graph/rebuild")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["nodes"] == api_world.state.graph.graph.number_of_nodes()
+    assert body["edges"] == api_world.state.graph.graph.number_of_edges()
+
+
+def test_graph_explore_returns_empty_when_graph_has_no_nodes(api_world: ApiWorld) -> None:
+    empty_state = AppState(
+        settings=api_world.state.settings,
+        session_factory=api_world.session_factory,
+        graph=NetworkXKnowledgeGraph(),
+        retriever=api_world.state.retriever,
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+    client = TestClient(create_app(empty_state))
+
+    overview = client.get("/graph/explore").json()
+    assert overview == {"nodes": [], "edges": [], "truncated": False}
+
+    with_seed = client.get("/graph/explore", params={"seed": "p1"}).json()
+    assert with_seed["nodes"][0]["paper_id"] == "p1"
+    # Node metadata still comes from the DB even with an empty in-memory graph;
+    # only the graph-derived citation counts fall back to zero.
+    assert with_seed["nodes"][0]["title"] == "Neural Retrieval"
+    assert with_seed["nodes"][0]["in_citations"] == 0
+    assert with_seed["nodes"][0]["out_citations"] == 0
+    assert with_seed["edges"] == []
+
+
+def test_graph_explore_ego_seed_absent_from_graph_returns_seed_only(
+    api_world: ApiWorld,
+) -> None:
+    # A paper that exists in the DB but was never added to the in-memory graph
+    # node set at all (distinct from a graph node with zero edges).
+    with api_world.session_factory() as session:
+        session.add(Paper(paper_id="ungraphed", title="Ungraphed Paper", source="upload"))
+        session.commit()
+
+    data = api_world.client.get(
+        "/graph/explore", params={"seed": "ungraphed", "depth": 1}
+    ).json()
+    assert [node["paper_id"] for node in data["nodes"]] == ["ungraphed"]
+    assert data["edges"] == []
+    assert data["truncated"] is False
+
+
+def test_graph_explore_hydrates_graph_only_node_without_db_row(
+    api_world: ApiWorld,
+) -> None:
+    api_world.state.graph.add_paper_node("ghost-paper", title="Ghost", year=2020)
+    api_world.state.graph.add_citation_edge("p1", "ghost-paper")
+
+    data = api_world.client.get(
+        "/graph/explore", params={"seed": "p1", "depth": 1}
+    ).json()
+
+    ghost = next(node for node in data["nodes"] if node["paper_id"] == "ghost-paper")
+    # The node exists in the graph but has no `Paper` row, so every DB-sourced
+    # field is null rather than raising.
+    assert ghost["title"] is None
+    assert ghost["year"] is None
+    assert ghost["doi"] is None
+
+
+def test_graph_explore_edge_confidence_defaults_to_one_without_score_attrs(
+    api_world: ApiWorld,
+) -> None:
+    from sciquery.graph.knowledge_graph import CITES
+
+    # Bypass add_citation_edge (which always sets a confidence) to add a raw
+    # CITES edge with no confidence/weight/score attribute at all.
+    api_world.state.graph.graph.add_edge("p1", "p4", key=CITES, edge_type=CITES)
+    data = api_world.client.get(
+        "/graph/explore", params={"seed": "p1", "depth": 1, "edge_types": "citation"}
+    ).json()
+    unscored = next(
+        edge for edge in data["edges"] if edge["source"] == "p1" and edge["target"] == "p4"
+    )
+    assert unscored["confidence"] == 1.0
+
+
 def test_rebuild_graph_adds_semantic_edges_from_paper_index(api_world: ApiWorld) -> None:
     api_world.state.settings.semantic_edge_threshold = 0.75
 
@@ -1139,6 +1418,461 @@ def test_openai_provider_requires_key_but_compatible_provider_does_not(tmp_path:
     assert compatible_state.llm_provider.model == "gpt-4o-mini"
 
 
+def test_anthropic_provider_requires_key(tmp_path: Path) -> None:
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "index"),
+            llm_provider="anthropic",
+            anthropic_api_key=None,
+        )
+    )
+    with pytest.raises(ComponentUnavailable, match="SCIQUERY_ANTHROPIC_API_KEY"):
+        _ = state.llm_provider
+
+
+def test_index_registry_dim_mismatch_raises_clear_error(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    api_world.state.index_manager.save_all(tmp_path / "dim-mismatch-index")
+    (tmp_path / "dim-mismatch-index" / "embedding_registry.json").write_text(
+        json.dumps(
+            {
+                "chunks": {
+                    "model_name": "fake-api-embedder",
+                    "dim": len(TERMS) + 5,
+                    "version": 1,
+                    "count": 4,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    embedder = FakeEmbedder()
+    embedder.target_dim = len(TERMS)
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "dim-mismatch-index"),
+            llm_provider="mock",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=embedder,
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+
+    with pytest.raises(ComponentUnavailable, match="dim"):
+        _ = state.index_manager
+
+
+def test_general_papers_registry_model_mismatch_raises_clear_error(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    index_dir = tmp_path / "general-mismatch-index"
+    api_world.state.index_manager.save_all(index_dir)
+    # A general_papers namespace directory must exist for the general_papers
+    # branch of `_validate_embedding_registry` to run at all.
+    (index_dir / "general_papers").mkdir(parents=True, exist_ok=True)
+    (index_dir / "embedding_registry.json").write_text(
+        json.dumps(
+            {
+                "general_papers": {
+                    "model_name": "old-general-model",
+                    "dim": 4,
+                    "version": 1,
+                    "count": 1,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(index_dir),
+            llm_provider="mock",
+            general_embedding_model="new-general-model",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        general_embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+
+    with pytest.raises(ComponentUnavailable, match="general_papers"):
+        _ = state.index_manager
+
+
+def test_loaded_index_registry_dim_mismatch_raises_clear_error(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    index_dir = tmp_path / "loaded-dim-mismatch"
+    api_world.state.index_manager.save_all(index_dir)
+    (index_dir / "embedding_registry.json").write_text(
+        json.dumps(
+            {
+                "chunks": {
+                    "model_name": "fake-api-embedder",
+                    "dim": len(TERMS) + 1,
+                    "version": 1,
+                    "count": 4,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(index_dir),
+            llm_provider="mock",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+
+    with pytest.raises(ComponentUnavailable, match="registry dim"):
+        _ = state.index_manager
+
+
+def test_build_index_manager_recovers_from_corrupt_id_map(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    index_dir = tmp_path / "corrupt-index"
+    api_world.state.index_manager.save_all(index_dir)
+    (index_dir / "chunks" / "id_map.json").write_text("{not valid json", encoding="utf-8")
+
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(index_dir),
+            llm_provider="mock",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+
+    # Must not raise: the corrupt id_map is swallowed. The vector index for
+    # "chunks" loads before the id_map is read, so its raw vectors are already
+    # in place, but the id map itself never populated.
+    manager = state.index_manager
+    assert manager.namespaces["chunks"].entity_to_int == {}
+
+
+def test_bm25_and_tfidf_properties_load_from_disk(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    from sciquery.index import Bm25Index, TfidfKeywordIndex
+
+    index_dir = tmp_path / "keyword-index"
+    bm25 = Bm25Index()
+    bm25.build(["c1"], ["neural retrieval text"])
+    bm25.save(index_dir / "bm25")
+    tfidf = TfidfKeywordIndex()
+    tfidf.build(["c1"], ["neural retrieval text"])
+    tfidf.save(index_dir / "tfidf")
+
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(index_dir),
+            llm_provider="mock",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+
+    assert state.bm25 is not None
+    assert state.tfidf is not None
+
+
+def test_graph_property_returns_fresh_empty_graph_when_explicitly_none(
+    api_world: ApiWorld,
+) -> None:
+    api_world.state.set_graph(None)
+    graph = api_world.state.graph
+    assert graph.graph.number_of_nodes() == 0
+
+
+def test_metadata_lookup_and_citation_context_lookup_unknown_ids(
+    api_world: ApiWorld,
+) -> None:
+    assert api_world.state.metadata_lookup("does-not-exist") is None
+    assert api_world.state.citation_context_lookup("does-not-exist") is None
+
+    with api_world.session_factory() as session:
+        citation = session.scalar(select(Citation).limit(1))
+    context = api_world.state.citation_context_lookup(citation.citation_id)
+    assert context["citation_id"] == citation.citation_id
+    assert context["citing_paper_id"] == citation.citing_paper_id
+
+
+def test_chunk_lookup_falls_back_to_embedding_id(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Chunk(
+                chunk_id="c-embed-lookup",
+                paper_id="p1",
+                section_name="extra",
+                chunk_index=100,
+                text="lookup by embedding id",
+                embedding_id=999,
+            )
+        )
+        session.commit()
+
+    found = api_world.state.chunk_lookup("999")
+    assert found is not None
+    assert found["chunk_id"] == "c-embed-lookup"
+
+
+def test_adapter_for_builds_each_supported_source_without_override(
+    api_world: ApiWorld,
+) -> None:
+    from sciquery.ingestion import (
+        ArxivAdapter,
+        CrossrefAdapter,
+        LocalPdfAdapter,
+        OpenAlexAdapter,
+        SemanticScholarAdapter,
+    )
+
+    state = AppState(
+        settings=api_world.state.settings,
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+    assert isinstance(state.adapter_for("arxiv"), ArxivAdapter)
+    assert isinstance(state.adapter_for("semantic_scholar"), SemanticScholarAdapter)
+    assert isinstance(state.adapter_for("crossref"), CrossrefAdapter)
+    assert isinstance(state.adapter_for("openalex"), OpenAlexAdapter)
+    assert isinstance(state.adapter_for("local"), LocalPdfAdapter)
+    assert isinstance(state.adapter_for("local_pdf"), LocalPdfAdapter)
+
+
+def test_maybe_reload_indexes_second_check_short_circuits_on_race(
+    api_world: ApiWorld,
+) -> None:
+    real_read_token = api_world.state._read_index_token
+    calls = {"count": 0}
+
+    def _racing_read_token():
+        calls["count"] += 1
+        token = real_read_token() or "generation-a"
+        if calls["count"] == 2:
+            # Simulate another thread having already applied this exact token
+            # while we were waiting on the reload lock.
+            api_world.state._index_generation = token
+        return token
+
+    api_world.state._index_generation = "stale-generation"
+    api_world.state._read_index_token = _racing_read_token
+    reload_called = {"value": False}
+    original_reload = api_world.state._reload_indexes_from_disk
+
+    def _tracking_reload(token):
+        reload_called["value"] = True
+        return original_reload(token)
+
+    api_world.state._reload_indexes_from_disk = _tracking_reload
+
+    api_world.state._maybe_reload_indexes()
+
+    assert reload_called["value"] is False
+
+
+def test_task_queue_client_is_none_when_not_configured_for_rq(
+    api_world: ApiWorld,
+) -> None:
+    api_world.state.settings.task_queue = "background"
+    assert AppState(
+        settings=api_world.state.settings,
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    ).task_queue_client is None
+
+
+def test_task_queue_client_builds_rq_queue_when_configured(
+    api_world: ApiWorld,
+) -> None:
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(api_world.tmp_path),
+            index_dir=str(api_world.tmp_path / "rq-index"),
+            llm_provider="mock",
+            task_queue="rq",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+    # redis-py/rq connections are lazy, so constructing the client does not
+    # require a live Redis server.
+    client = state.task_queue_client
+    assert client is not None
+    assert client.name == "ingestion"
+
+
+def test_add_paper_to_graph_missing_paper_returns_graph_unchanged(
+    api_world: ApiWorld,
+) -> None:
+    before_nodes = set(api_world.state.graph.graph.nodes)
+    graph = api_world.state.add_paper_to_graph("does-not-exist")
+    assert set(graph.graph.nodes) == before_nodes
+
+
+def test_add_paper_to_graph_skips_low_confidence_citation_edge(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citing_paper_id="p1",
+                cited_paper_id="p4",
+                resolution_confidence=0.01,
+            )
+        )
+        session.commit()
+    api_world.state.settings.citation_confidence_threshold = 0.7
+
+    graph = api_world.state.add_paper_to_graph("p1")
+
+    assert not any(
+        target == "p4" and key == CITES
+        for _, target, key in graph.graph.edges(keys=True)
+        if _ == "p1"
+    )
+
+
+def test_default_parser_toggles_on_reference_resolution_setting(tmp_path: Path) -> None:
+    from sciquery.parsing import parse_and_extract
+
+    disabled = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "index-a"),
+            llm_provider="mock",
+            enable_reference_resolution=False,
+        )
+    )
+    assert disabled.parser is parse_and_extract
+
+    enabled = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "index-b"),
+            llm_provider="mock",
+            enable_reference_resolution=True,
+        )
+    )
+    assert enabled.parser is not parse_and_extract
+    pdf_path = tmp_path / "resolution-default.pdf"
+    _write_pdf(pdf_path, "Abstract\nDefault parser closure text.")
+    parsed = enabled.parser(pdf_path)
+    assert parsed.sections
+
+
+def test_semantic_similarity_pairs_empty_when_index_or_corpus_empty(
+    tmp_path: Path, fresh_db: Settings
+) -> None:
+    from sciquery.models import Base
+
+    state = AppState(settings=fresh_db, embedder=FakeEmbedder())
+    with state.session_factory() as session:
+        Base.metadata.create_all(session.get_bind())
+        # Empty index, empty corpus: both early-return branches apply.
+        assert state._semantic_similarity_pairs(session) == []
+
+
+def test_semantic_similarity_pairs_empty_when_corpus_has_no_papers(
+    fresh_db: Settings,
+) -> None:
+    from sciquery.models import Base
+
+    state = AppState(settings=fresh_db, embedder=FakeEmbedder())
+    with state.session_factory() as session:
+        Base.metadata.create_all(session.get_bind())
+
+    # A vector exists in the index (so the index-empty guard does not fire),
+    # but the DB has zero Paper rows.
+    state.index_manager.add_papers(["ghost"], np.zeros((1, 1), dtype=np.float32))
+    with state.session_factory() as session:
+        assert state._semantic_similarity_pairs(session) == []
+
+
+def test_add_semantic_edges_for_paper_noop_when_papers_index_empty(
+    fresh_db: Settings,
+) -> None:
+    from sciquery.models import Base, Paper
+
+    state = AppState(settings=fresh_db, embedder=FakeEmbedder())
+    with state.session_factory() as session:
+        Base.metadata.create_all(session.get_bind())
+        session.add(Paper(paper_id="lonely", title="Lonely Paper", source="upload"))
+        session.commit()
+
+    # The papers index is empty (no vectors added), so no semantic-edge kNN
+    # query is attempted; the graph gains only the node, no semantic edges.
+    graph = state.add_paper_to_graph("lonely")
+    assert graph.graph.number_of_edges() == 0
+
+
+def test_add_semantic_edges_for_paper_noop_when_this_paper_has_no_vector(
+    fresh_db: Settings,
+) -> None:
+    from sciquery.models import Base, Paper
+
+    state = AppState(settings=fresh_db, embedder=FakeEmbedder())
+    with state.session_factory() as session:
+        Base.metadata.create_all(session.get_bind())
+        session.add_all(
+            [
+                Paper(paper_id="indexed", title="Indexed Paper", source="upload"),
+                Paper(paper_id="unindexed", title="Unindexed Paper", source="upload"),
+            ]
+        )
+        session.commit()
+
+    # The papers index has an entry, but not for "unindexed" specifically.
+    state.index_manager.add_papers(["indexed"], np.zeros((1, 1), dtype=np.float32))
+    graph = state.add_paper_to_graph("unindexed")
+    assert graph.graph.number_of_edges() == 0
+
+
+def test_citation_confidence_fallback_chain() -> None:
+    from sciquery.api.container import _citation_confidence
+    from sciquery.parsing.resolve import UNKNOWN_CITATION_CONFIDENCE
+
+    extraction_only = Citation(
+        citing_paper_id="p1",
+        cited_paper_id="p2",
+        resolution_confidence=None,
+        extraction_confidence=0.42,
+    )
+    unknown = Citation(
+        citing_paper_id="p1",
+        cited_paper_id="p2",
+        resolution_confidence=None,
+        extraction_confidence=None,
+    )
+    assert _citation_confidence(extraction_only) == pytest.approx(0.42)
+    assert _citation_confidence(unknown) == UNKNOWN_CITATION_CONFIDENCE
+
+
 def test_evaluate_endpoints(api_world: ApiWorld, tmp_path: Path) -> None:
     _write_beir_fixture(tmp_path)
     result = api_world.client.post(
@@ -1226,6 +1960,102 @@ def test_evaluate_self_consistency_rejects_zero_usable_papers(api_world: ApiWorl
 
     assert response.status_code == 422
     assert "at least one paper with an abstract" in response.json()["detail"]
+
+
+def test_evaluate_retrieval_beir_requires_dataset_dir(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/retrieval",
+        json={"benchmark": "beir", "mode": "semantic_only", "k": 2},
+    )
+    assert response.status_code == 422
+    assert "dataset_dir is required for BEIR" in response.json()["detail"]
+
+
+def test_evaluate_retrieval_rejects_unsupported_benchmark(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/retrieval",
+        json={"benchmark": "not-a-real-benchmark", "mode": "semantic_only", "k": 2},
+    )
+    assert response.status_code == 422
+    assert "Unsupported retrieval benchmark" in response.json()["detail"]
+
+
+def test_evaluate_retrieval_citation_pairs_benchmark(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/retrieval",
+        json={"benchmark": "citation_pairs", "mode": "semantic_only", "k": 2},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert "num_queries" in body["metrics"]
+
+
+def test_evaluate_retrieval_404_for_unknown_corpus_snapshot(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/retrieval",
+        json={
+            "benchmark": "citation_pairs",
+            "mode": "semantic_only",
+            "k": 2,
+            "corpus_snapshot_id": "does-not-exist",
+        },
+    )
+    assert response.status_code == 404
+
+
+def test_corpus_snapshot_defaults_to_all_papers_when_ids_omitted(
+    api_world: ApiWorld,
+) -> None:
+    response = api_world.client.post("/evaluate/corpus-snapshots", json={"name": "full-corpus"})
+    assert response.status_code == 200
+    body = response.json()
+    with api_world.session_factory() as session:
+        all_ids = sorted(session.scalars(select(Paper.paper_id)).all())
+    assert body["member_count"] == len(all_ids)
+    assert body["sealed"] is False
+
+
+def test_corpus_snapshot_rejects_unknown_paper_ids(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/evaluate/corpus-snapshots",
+        json={"name": "partial", "paper_ids": ["p1", "does-not-exist"]},
+    )
+    assert response.status_code == 422
+    assert "does-not-exist" in response.json()["detail"]
+
+
+def test_corpus_snapshot_seal_and_reject_double_seal(api_world: ApiWorld) -> None:
+    created = api_world.client.post(
+        "/evaluate/corpus-snapshots", json={"name": "sealable", "paper_ids": ["p1"]}
+    ).json()
+
+    sealed = api_world.client.post(
+        f"/evaluate/corpus-snapshots/{created['snapshot_id']}/seal"
+    )
+    assert sealed.status_code == 200
+    assert sealed.json()["sealed"] is True
+    assert sealed.json()["sealed_at"] is not None
+
+    double = api_world.client.post(f"/evaluate/corpus-snapshots/{created['snapshot_id']}/seal")
+    assert double.status_code == 409
+
+
+def test_corpus_snapshot_seal_404_for_unknown_snapshot(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/evaluate/corpus-snapshots/does-not-exist/seal")
+    assert response.status_code == 404
+
+
+def test_corpus_snapshot_list_returns_newest_first(api_world: ApiWorld) -> None:
+    first = api_world.client.post(
+        "/evaluate/corpus-snapshots", json={"name": "first", "paper_ids": ["p1"]}
+    ).json()
+    second = api_world.client.post(
+        "/evaluate/corpus-snapshots", json={"name": "second", "paper_ids": ["p2"]}
+    ).json()
+
+    listed = api_world.client.get("/evaluate/corpus-snapshots").json()
+    ids = [row["snapshot_id"] for row in listed]
+    assert ids.index(second["snapshot_id"]) < ids.index(first["snapshot_id"])
 
 
 def _seed_db(factory: sessionmaker[Session]) -> None:
@@ -1516,6 +2346,335 @@ def test_synthesis_job_stale_running_observed_as_failed(api_world: ApiWorld) -> 
         assert row.query_text is None
 
     assert api_world.client.get("/synthesize/jobs/does-not-exist").status_code == 404
+
+
+def test_search_swallows_index_revision_lookup_failure(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `_read_index_token` is also called once per request from inside the
+    # `retriever` property's reload check; only the *later* call made directly
+    # by the search route's revision lookup should be made to fail here.
+    real_read_token = api_world.state._read_index_token
+    calls = {"count": 0}
+
+    def _flaky():
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return real_read_token()
+        raise RuntimeError("token read failed")
+
+    monkeypatch.setattr(api_world.state, "_read_index_token", _flaky)
+    response = api_world.client.post("/search", json={"query": "neural retrieval", "top_k": 1})
+    assert response.status_code == 200
+    assert response.json()["revisions"]["index_revision"] is None
+
+
+def test_search_swallows_search_run_persistence_failure(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FailingSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return False
+
+        def add(self, _obj):
+            pass
+
+        def commit(self):
+            raise RuntimeError("db unavailable")
+
+    # `_session_factory` is a plain instance attribute (the `session_factory`
+    # property only lazily builds it once and then returns it as-is), so it
+    # can be swapped directly without touching the read-only property.
+    monkeypatch.setattr(api_world.state, "_session_factory", lambda: _FailingSession())
+    response = api_world.client.post("/search", json={"query": "neural retrieval", "top_k": 1})
+    assert response.status_code == 200
+    assert response.json()["search_run_id"] is None
+
+
+def test_cancel_synthesis_job_404_for_unknown_job(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/synthesize/jobs/does-not-exist/cancel")
+    assert response.status_code == 404
+
+
+def test_cancel_synthesis_job_running_flags_cancel_requested_without_changing_status(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-running",
+                status="running",
+                query_hash=hashlib.sha256(b"q").hexdigest(),
+                query_text="in flight",
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+                started_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+    response = api_world.client.post("/synthesize/jobs/synth-running/cancel")
+    assert response.status_code == 200
+    assert response.json()["status"] == "running"
+
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, "synth-running")
+        assert row.cancel_requested is True
+        assert row.status == "running"
+
+
+def test_cancel_synthesis_job_terminal_status_is_unchanged(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-done",
+                status="completed",
+                query_hash=hashlib.sha256(b"q").hexdigest(),
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+                result={"answer": "done"},
+            )
+        )
+        session.commit()
+
+    response = api_world.client.post("/synthesize/jobs/synth-done/cancel")
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+
+
+def test_run_synthesis_job_skips_already_claimed_job(api_world: ApiWorld) -> None:
+    from sciquery.api.routes.search import _run_synthesis_job
+
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-already-cancelled",
+                status="cancelled",
+                query_hash=hashlib.sha256(b"q").hexdigest(),
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+                finished_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+    # Must be a no-op: a non-pending job is never (re)run.
+    _run_synthesis_job(api_world.state, "synth-already-cancelled")
+
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, "synth-already-cancelled")
+        assert row.status == "cancelled"
+
+
+def test_run_synthesis_job_cancels_mid_flight_before_provider_call(
+    api_world: ApiWorld,
+) -> None:
+    from sciquery.api.routes.search import _run_synthesis_job
+
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-race-cancel",
+                status="pending",
+                query_hash=hashlib.sha256(b"neural retrieval").hexdigest(),
+                query_text="neural retrieval",
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+                # Cancellation "arrived" before the runner even claimed the job.
+                cancel_requested=True,
+            )
+        )
+        session.commit()
+
+    _run_synthesis_job(api_world.state, "synth-race-cancel")
+
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, "synth-race-cancel")
+        assert row.status == "cancelled"
+        assert row.query_text is None
+        assert row.finished_at is not None
+
+
+def test_run_synthesis_job_cancelled_after_provider_call_persists_as_cancelled(
+    api_world: ApiWorld,
+) -> None:
+    from sciquery.api.routes.search import _run_synthesis_job
+
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-race-late-cancel",
+                status="pending",
+                query_hash=hashlib.sha256(b"neural retrieval").hexdigest(),
+                query_text="neural retrieval",
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+            )
+        )
+        session.commit()
+
+    class _CancellingDuringSynth:
+        def synthesize(self, query, items, output_format):  # noqa: ANN001, ARG002
+            with api_world.session_factory() as session:
+                row = session.get(SynthesisJob, "synth-race-late-cancel")
+                row.cancel_requested = True
+                session.commit()
+            return SynthesisResult(
+                answer="unused", claims=[], sources=[], retrieval_debug={}
+            )
+
+    api_world.state._synthesizer = _CancellingDuringSynth()
+    _run_synthesis_job(api_world.state, "synth-race-late-cancel")
+
+    with api_world.session_factory() as session:
+        row = session.get(SynthesisJob, "synth-race-late-cancel")
+        assert row.status == "cancelled"
+        assert row.result is None
+
+
+def test_run_synthesis_job_job_deleted_before_final_persist_is_a_noop(
+    api_world: ApiWorld,
+) -> None:
+    from sciquery.api.routes.search import _run_synthesis_job
+
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-deleted-mid-run",
+                status="pending",
+                query_hash=hashlib.sha256(b"neural retrieval").hexdigest(),
+                query_text="neural retrieval",
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+            )
+        )
+        session.commit()
+
+    class _DeletingDuringSynth:
+        def synthesize(self, query, items, output_format):  # noqa: ANN001, ARG002
+            with api_world.session_factory() as session:
+                session.delete(session.get(SynthesisJob, "synth-deleted-mid-run"))
+                session.commit()
+            return SynthesisResult(
+                answer="unused", claims=[], sources=[], retrieval_debug={}
+            )
+
+    api_world.state._synthesizer = _DeletingDuringSynth()
+    # Must not raise even though the job row vanished mid-run.
+    _run_synthesis_job(api_world.state, "synth-deleted-mid-run")
+
+    with api_world.session_factory() as session:
+        assert session.get(SynthesisJob, "synth-deleted-mid-run") is None
+
+
+def test_mark_failed_missing_job_is_a_noop(api_world: ApiWorld) -> None:
+    from sciquery.api.routes.search import _mark_failed
+
+    # Must not raise even though the job row does not exist.
+    _mark_failed(api_world.state, "does-not-exist", RuntimeError("boom"))
+
+
+def test_synthesis_job_failure_code_covers_sciquery_error_and_generic_exception(
+    api_world: ApiWorld,
+) -> None:
+    class _SciQueryRaisingSynth:
+        def synthesize(self, query, items, output_format):  # noqa: ANN001, ARG002
+            raise SciQueryError("JOB_NOT_RETRYABLE", detail="not retryable")
+
+    api_world.state._synthesizer = _SciQueryRaisingSynth()
+    created = api_world.client.post(
+        "/synthesize/jobs",
+        json={"query": "neural retrieval", "retrieval_mode": "hybrid", "top_k": 3},
+    )
+    job = api_world.client.get(f"/synthesize/jobs/{created.json()['job_id']}").json()
+    assert job["failure_code"] == "JOB_NOT_RETRYABLE"
+
+    class _GenericRaisingSynth:
+        def synthesize(self, query, items, output_format):  # noqa: ANN001, ARG002
+            raise ValueError("unexpected")
+
+    api_world.state._synthesizer = _GenericRaisingSynth()
+    created = api_world.client.post(
+        "/synthesize/jobs",
+        json={"query": "neural retrieval", "retrieval_mode": "hybrid", "top_k": 3},
+    )
+    job = api_world.client.get(f"/synthesize/jobs/{created.json()['job_id']}").json()
+    assert job["failure_code"] == "INTERNAL_ERROR"
+
+
+def test_synthesis_job_running_without_started_at_is_not_treated_as_stale(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            SynthesisJob(
+                job_id="synth-no-start-time",
+                status="running",
+                query_hash=hashlib.sha256(b"q").hexdigest(),
+                params={"retrieval_mode": "hybrid", "top_k": 3},
+                started_at=None,
+            )
+        )
+        session.commit()
+
+    job = api_world.client.get("/synthesize/jobs/synth-no-start-time").json()
+    assert job["status"] == "running"
+
+
+def test_retrieve_filters_apply_top_level_source_venue_categories_and_years(
+    api_world: ApiWorld,
+) -> None:
+    response = api_world.client.post(
+        "/retrieve",
+        json={
+            "query": "neural retrieval",
+            "retrieval_mode": "semantic_only",
+            "top_k": 5,
+            "source": "arxiv",
+            "venue": "NeurIPS",
+            "categories": ["cs.AI"],
+            "year_min": 2000,
+            "year_max": 2030,
+        },
+    )
+    # Filters that exclude every candidate (no paper is venue="NeurIPS" with
+    # category "cs.AI") legitimately return an empty result set -- the
+    # contract under test is that the request is accepted and every filter
+    # field is threaded through without error.
+    assert response.status_code == 200
+
+
+def test_search_accepts_structured_filters_block(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/search",
+        json={
+            "query": "neural retrieval",
+            "top_k": 5,
+            "filters": {"venue": "NeurIPS", "source": "arxiv"},
+        },
+    )
+    assert response.status_code == 200
+
+
+def test_search_query_field_validator_rejects_whitespace_only_content(
+    api_world: ApiWorld,
+) -> None:
+    # Raw length (6) clears the pydantic Field(min_length=3) constraint, but
+    # the stripped content ("ab") is below QUERY_MIN_LENGTH, so the custom
+    # validator -- not the Field constraint -- must be what rejects it.
+    response = api_world.client.post("/search", json={"query": "  ab  ", "top_k": 1})
+    assert response.status_code == 422
+    assert "query must be between" in str(response.json()["errors"])
+
+
+def test_index_revision_returns_none_without_a_token_reader() -> None:
+    from sciquery.api.routes.search import _index_revision
+
+    assert _index_revision(SimpleNamespace()) is None
+
+
+def test_mark_cancelled_missing_job_is_a_noop(api_world: ApiWorld) -> None:
+    from sciquery.api.routes.search import _mark_cancelled
+
+    # Must not raise even though the job row does not exist.
+    _mark_cancelled(api_world.state, "does-not-exist")
 
 
 def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:

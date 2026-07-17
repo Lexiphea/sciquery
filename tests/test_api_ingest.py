@@ -1,0 +1,808 @@
+# ruff: noqa: F811 -- every test function's `api_world` parameter shadows the
+# fixture re-exported via import below; that's the intended pytest pattern for
+# sharing a fixture defined in another test module, not an actual redefinition.
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pytest
+from tests.test_api import ApiWorld, _write_pdf, api_world  # noqa: F401, F811
+
+from sciquery.api.container import AppState
+from sciquery.api.routes.ingest import (
+    ARXIV_CATEGORY_ALLOWLIST,
+    SourceIngestRequest,
+    _build_resolver_corpus,
+    _chunk_rows,
+    _compose_source_query,
+    _context_for_reference,
+    _inferred_title,
+    _rebuild_general_baseline_index,
+    _rebuild_namespace,
+    _resolve_reference,
+    _run_expand_job,
+    _run_source_job,
+    process_ingested_paper,
+)
+from sciquery.config import Settings
+from sciquery.embedding.base import BaseEmbedder
+from sciquery.ingestion.expand import EXPANSION_SOURCE, ExpansionAdapter
+from sciquery.models import Base, Citation, IngestionJob, Paper
+from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
+from sciquery.schemas import PaperMetadata
+
+
+class _StubEmbedder(BaseEmbedder):
+    """Zero-vector embedder for tests that must not load a real model."""
+
+    model_name = "stub"
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        return np.zeros((len(texts), 4), dtype=np.float32)
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return np.zeros(4, dtype=np.float32)
+
+
+def test_upload_rejects_file_over_size_limit(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sciquery.api.routes.ingest as ingest_module
+
+    # Exercise the size guard without allocating a real 50MB+ payload: shrink the
+    # module's cap for this call only.
+    monkeypatch.setattr(ingest_module, "MAX_UPLOAD_BYTES", 4)
+    oversized = b"%PDF-1.4\n" + b"0" * 16
+    response = api_world.client.post(
+        "/ingest/upload",
+        files={"file": ("big.pdf", oversized, "application/pdf")},
+    )
+    assert response.status_code == 413
+
+
+def test_upload_rejects_pdf_without_header(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/ingest/upload",
+        files={"file": ("fake.pdf", b"not really a pdf body", "application/pdf")},
+    )
+    assert response.status_code == 422
+    assert "PDF header" in response.json()["detail"]
+
+
+def test_ingest_source_rejects_unsupported_source(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/ingest/source",
+        json={"source": "not-a-real-source", "query": "x", "max_results": 1},
+    )
+    assert response.status_code == 422
+    assert "Unsupported ingestion source" in response.json()["detail"]
+
+
+def test_compose_source_query_rejects_inverted_date_range() -> None:
+    request = SourceIngestRequest(
+        source="arxiv",
+        query="rag",
+        date_from=date(2024, 6, 1),
+        date_to=date(2024, 1, 1),
+    )
+    with pytest.raises(Exception) as excinfo:
+        _compose_source_query(request)
+    assert excinfo.value.status_code == 422
+    assert "date_from must be on or before date_to" in excinfo.value.detail
+
+
+def test_compose_source_query_rejects_category_outside_allowlist() -> None:
+    request = SourceIngestRequest(source="arxiv", query="rag", categories=["cs.ZZ"])
+    with pytest.raises(Exception) as excinfo:
+        _compose_source_query(request)
+    assert excinfo.value.status_code == 422
+    assert "outside the reviewed allowlist" in excinfo.value.detail
+
+
+def test_compose_source_query_folds_categories_and_date_range() -> None:
+    category = next(iter(ARXIV_CATEGORY_ALLOWLIST))
+    request = SourceIngestRequest(
+        source="arxiv",
+        query="graph rag",
+        categories=[category],
+        date_from=date(2024, 1, 1),
+        date_to=date(2024, 12, 31),
+    )
+    query = _compose_source_query(request)
+    assert f"cat:{category}" in query
+    assert "submittedDate:[202401010000 TO 202412312359]" in query
+    assert "(graph rag)" in query
+
+
+def test_compose_source_query_non_arxiv_source_passes_query_through() -> None:
+    request = SourceIngestRequest(source="crossref", query="anything at all")
+    assert _compose_source_query(request) == "anything at all"
+
+
+def test_ingest_expand_dry_run_reports_candidates_without_writing(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citing_paper_id="p1",
+                cited_paper_id=None,
+                raw_reference="Some Cited Work. arXiv:2101.00001",
+            )
+        )
+        session.commit()
+
+    response = api_world.client.post("/ingest/expand", json={"dry_run": True})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["dry_run"] is True
+    assert body["arxiv_candidate_count"] == 1
+    with api_world.session_factory() as session:
+        assert session.query(IngestionJob).count() == 0
+
+
+def test_ingest_expand_reports_no_candidates(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/ingest/expand", json={})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["job_id"] is None
+    assert body["arxiv_candidate_count"] == 0
+    assert "no arXiv-identified candidates" in body["detail"]
+
+
+def test_ingest_expand_requires_background_task_queue(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citing_paper_id="p1",
+                cited_paper_id=None,
+                raw_reference="Some Cited Work. arXiv:2101.00002",
+            )
+        )
+        session.commit()
+
+    api_world.state.settings.task_queue = "rq"
+    response = api_world.client.post("/ingest/expand", json={})
+    assert response.status_code == 422
+    assert "SCIQUERY_TASK_QUEUE=background" in response.json()["detail"]
+
+
+def test_ingest_expand_enqueues_job_when_candidates_and_background_queue(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citing_paper_id="p1",
+                cited_paper_id=None,
+                raw_reference="Some Cited Work. arXiv:2101.00003",
+            )
+        )
+        session.commit()
+
+    response = api_world.client.post("/ingest/expand", json={})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["job_id"]
+    assert body["arxiv_candidate_count"] == 1
+    with api_world.session_factory() as session:
+        job = session.get(IngestionJob, body["job_id"])
+        assert job is not None
+        assert job.source == EXPANSION_SOURCE
+
+
+def test_run_expand_job_records_failure_on_exception(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(source=EXPANSION_SOURCE, status="pending", params={}, error_log=[])
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    class _ExplodingAdapter(ExpansionAdapter):
+        def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
+            raise RuntimeError("boom")
+
+    adapter = _ExplodingAdapter([], api_world.state.adapter_for("arxiv"))
+    _run_expand_job(api_world.state, adapter, job_id)
+
+    with api_world.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        assert job.status == "failed"
+        assert job.completed_at is not None
+        assert "boom" in job.error_log[-1]
+
+
+def test_run_expand_job_marks_failed_when_post_processing_raises(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure in the re-resolution/rebuild step (after ingestion itself
+    succeeds) still fails the job -- distinct from an adapter-level failure,
+    which the job runner already handles internally.
+    """
+    import sciquery.ingestion.expand as expand_module
+
+    with api_world.session_factory() as session:
+        job = IngestionJob(source=EXPANSION_SOURCE, status="pending", params={}, error_log=[])
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    def _boom(_session_factory):  # noqa: ANN001
+        raise RuntimeError("re-resolution unavailable")
+
+    monkeypatch.setattr(expand_module, "reresolve_unresolved_citations", _boom)
+    adapter = ExpansionAdapter([], api_world.state.adapter_for("arxiv"))
+
+    _run_expand_job(api_world.state, adapter, job_id)
+
+    with api_world.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        assert job.status == "failed"
+        assert "re-resolution unavailable" in job.error_log[-1]
+
+
+def test_run_expand_job_missing_job_id_is_a_noop(api_world: ApiWorld) -> None:
+    adapter = ExpansionAdapter([], api_world.state.adapter_for("arxiv"))
+    # Must not raise even though the job row does not exist.
+    _run_expand_job(api_world.state, adapter, "does-not-exist")
+
+
+def test_run_source_job_records_failure_on_exception(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(source="arxiv", status="pending", params={}, error_log=[])
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    class _ExplodingAdapter:
+        source_name = "arxiv"
+
+        def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
+            raise RuntimeError("source unavailable")
+
+        def fetch_pdf(self, meta, dest_dir):  # noqa: ANN001
+            return None
+
+    _run_source_job(api_world.state, _ExplodingAdapter(), job_id)
+
+    with api_world.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        assert job.status == "failed"
+        assert "source unavailable" in job.error_log[-1]
+
+
+def test_run_source_job_marks_failed_when_post_processing_raises(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after per-paper ingestion succeeds (e.g. index rebuild) still
+    fails the job -- this exercises `_run_source_job`'s own except clause,
+    distinct from a per-paper adapter failure the job runner already handles.
+    """
+    import sciquery.ingestion.pipeline as pipeline_module
+
+    with api_world.session_factory() as session:
+        job = IngestionJob(source="arxiv", status="pending", params={}, error_log=[])
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    class _EmptyAdapter:
+        source_name = "arxiv"
+
+        def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
+            return []
+
+        def fetch_pdf(self, meta, dest_dir):  # noqa: ANN001
+            return None
+
+    def _boom(_state):  # noqa: ANN001
+        raise RuntimeError("index rebuild unavailable")
+
+    monkeypatch.setattr(pipeline_module, "rebuild_ingestion_indexes", _boom)
+
+    _run_source_job(api_world.state, _EmptyAdapter(), job_id)
+
+    with api_world.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        assert job.status == "failed"
+        assert "index rebuild unavailable" in job.error_log[-1]
+
+
+def test_retry_job_404_for_unknown_job(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/jobs/does-not-exist/retry")
+    assert response.status_code == 404
+
+
+def test_retry_job_rejects_non_retryable_status(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(source="arxiv", status="completed", params={}, error_log=[])
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 409
+    assert response.json()["code"] == "JOB_NOT_RETRYABLE"
+
+
+def test_retry_job_rejects_quarantined_job(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(
+            source="arxiv",
+            status="failed",
+            retry_eligible=True,
+            quarantined=True,
+            params={},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 409
+
+
+def test_retry_job_rejects_unsupported_source(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(
+            source="not-a-real-source",
+            status="failed",
+            retry_eligible=True,
+            params={},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 422
+    assert "Unsupported ingestion source" in response.json()["detail"]
+
+
+def test_retry_job_restores_status_when_enqueue_fails(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(
+            source="arxiv",
+            status="failed",
+            retry_eligible=True,
+            params={},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    api_world.state.settings.task_queue = "invalid"
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 503
+
+    with api_world.session_factory() as session:
+        job = session.get(IngestionJob, job_id)
+        # The failed enqueue restores the prior status rather than stranding
+        # the job in "pending".
+        assert job.status == "failed"
+
+
+def test_retry_job_succeeds_and_reports_updated_status(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        job = IngestionJob(
+            source="arxiv",
+            status="failed",
+            retry_eligible=True,
+            params={"query": "rag", "max_results": 1},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 200
+    # The response reflects the CAS'd status at enqueue time; the background
+    # task (run synchronously by TestClient after the response body is built)
+    # completes the job just after, observable on a follow-up poll.
+    assert response.json()["status"] == "pending"
+    status = api_world.client.get(f"/jobs/{job_id}").json()
+    assert status["status"] == "completed"
+
+
+def test_retry_job_409_when_status_changes_concurrently(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compare-and-swap status update loses if another retry beat it to
+    the same job -- simulated by flipping the row's status between the initial
+    read and the CAS, out from under the adapter resolution step.
+    """
+    with api_world.session_factory() as session:
+        job = IngestionJob(
+            source="arxiv",
+            status="failed",
+            retry_eligible=True,
+            params={},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    real_adapter_for = api_world.state.adapter_for
+
+    def _racing_adapter_for(source: str):  # noqa: ANN001
+        with api_world.session_factory() as session:
+            row = session.get(IngestionJob, job_id)
+            row.status = "completed"
+            session.commit()
+        return real_adapter_for(source)
+
+    monkeypatch.setattr(api_world.state, "adapter_for", _racing_adapter_for)
+
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 409
+    assert response.json()["code"] == "JOB_NOT_RETRYABLE"
+
+
+def test_retry_job_404_when_job_deleted_before_final_read(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sciquery.api.routes.ingest as ingest_module
+
+    with api_world.session_factory() as session:
+        job = IngestionJob(
+            source="arxiv",
+            status="failed",
+            retry_eligible=True,
+            params={},
+            error_log=[],
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.job_id
+
+    def _delete_then_enqueue(state, adapter, source, job_id_, background_tasks):  # noqa: ANN001
+        with state.session_factory() as session:
+            session.delete(session.get(IngestionJob, job_id_))
+            session.commit()
+
+    monkeypatch.setattr(ingest_module, "_enqueue_source_job", _delete_then_enqueue)
+
+    response = api_world.client.post(f"/jobs/{job_id}/retry")
+    assert response.status_code == 404
+
+
+def test_ingest_source_enqueues_via_rq_task_queue(api_world: ApiWorld) -> None:
+    calls: list[tuple[object, ...]] = []
+
+    class _FakeQueue:
+        def enqueue(self, *args: object) -> None:
+            calls.append(args)
+
+    api_world.state.settings.task_queue = "rq"
+    api_world.state._task_queue_client = _FakeQueue()
+
+    response = api_world.client.post(
+        "/ingest/source",
+        json={"source": "arxiv", "query": "rag", "max_results": 1},
+    )
+    assert response.status_code == 200
+    assert len(calls) == 1
+    _fn, source, job_id = calls[0]
+    assert source == "arxiv"
+    assert job_id == response.json()["job_id"]
+
+
+def test_delete_schedule_404_for_unknown_id(api_world: ApiWorld) -> None:
+    response = api_world.client.delete("/ingest/schedules/does-not-exist")
+    assert response.status_code == 404
+
+
+def test_create_schedule_rejects_unsupported_source(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/ingest/schedules",
+        json={"source": "not-a-real-source", "query": "x"},
+    )
+    assert response.status_code == 422
+
+
+def test_get_job_404_for_unknown_id(api_world: ApiWorld) -> None:
+    assert api_world.client.get("/jobs/does-not-exist").status_code == 404
+
+
+def test_process_ingested_paper_reports_no_chunks_when_paper_produces_none(
+    api_world: ApiWorld,
+) -> None:
+    empty = ParsedPaper(sections=[])
+    result = process_ingested_paper(
+        api_world.state,
+        PaperMetadata(title="Empty Paper", source="upload"),
+        parsed=empty,
+    )
+    assert result["chunks"] == 0
+    # Indexing still runs (the corpus already has other papers' chunks), but the
+    # newly-added paper contributed zero chunks of its own.
+    assert result["indexing"]["indexed"] is True
+
+
+def test_index_uploaded_chunks_reports_no_chunks_on_empty_corpus(
+    fresh_db: Settings,
+) -> None:
+    # A distinct on-disk DB per test (via the `fresh_db`/`settings` fixtures)
+    # avoids colliding with the process-wide ``sciquery.db`` engine singleton
+    # that a plain "sqlite:///:memory:" literal would share across tests.
+    state = AppState(settings=fresh_db, embedder=_StubEmbedder(), general_embedder=_StubEmbedder())
+
+    with state.session_factory() as session:
+        Base.metadata.create_all(session.get_bind())
+
+    result = process_ingested_paper(
+        state,
+        PaperMetadata(title="Blank Paper", source="upload"),
+        parsed=ParsedPaper(sections=[]),
+    )
+    assert result["chunks"] == 0
+    assert result["indexing"] == {"indexed": False, "reason": "no chunks"}
+
+
+def test_index_uploaded_chunks_reports_reason_on_exception(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(*_args, **_kwargs):  # noqa: ANN001, ANN002, ANN003
+        raise RuntimeError("embedding backend unavailable")
+
+    monkeypatch.setattr(api_world.state.embedder, "embed_texts", _boom)
+    pdf_path = api_world.tmp_path / "boom.pdf"
+    _write_pdf(pdf_path, "Boom paper text.")
+    api_world.state.parser = lambda _path: ParsedPaper(
+        sections=[Section(name="Abstract", text="Boom paper text.")]
+    )
+
+    with pdf_path.open("rb") as handle:
+        response = api_world.client.post(
+            "/ingest/upload",
+            data={"title": "Boom Paper"},
+            files={"file": ("boom.pdf", handle.read(), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["indexed"] is False
+    assert "embedding backend unavailable" in payload["indexing"]["reason"]
+
+
+def test_rebuild_general_baseline_index_handles_empty_corpus(fresh_db: Settings) -> None:
+    fresh_db.enable_general_baseline_index = True
+    state = AppState(settings=fresh_db, embedder=_StubEmbedder(), general_embedder=_StubEmbedder())
+    with state.session_factory() as session:
+        Base.metadata.create_all(session.get_bind())
+
+    # Must not raise even though there are zero papers to embed.
+    _rebuild_general_baseline_index(state)
+    assert state.index_manager.namespaces["general_papers"].index.count == 0
+
+
+def test_rebuild_namespace_empty_ids_clears_without_embedding(api_world: ApiWorld) -> None:
+    vectors = _rebuild_namespace(api_world.state, "citation_contexts", [], [])
+    assert vectors is None
+
+
+def test_context_for_reference_falls_back_to_title_search_in_sentence(
+    api_world: ApiWorld,
+) -> None:
+    contexts = {
+        "3": [
+            CitationContext(
+                marker="3",
+                sentence="This work builds on the Distinctive Neural Approach paper.",
+                section_name="Introduction",
+            )
+        ]
+    }
+    # marker "7" has no direct entry in `contexts`, so the marker lookup misses
+    # and the function must fall back to a title search across all contexts.
+    reference = RawReference(
+        raw_text="J. Doe, Distinctive Neural Approach, 2020.",
+        title="Distinctive Neural Approach",
+        marker="7",
+    )
+    context = _context_for_reference(contexts, reference)
+    assert context is not None
+    assert "Distinctive Neural Approach" in context.sentence
+
+
+def test_context_for_reference_returns_none_when_no_title_or_marker_match() -> None:
+    assert _context_for_reference({}, RawReference(raw_text="anonymous ref")) is None
+
+
+def test_inferred_title_skips_blank_and_overlong_first_lines() -> None:
+    parsed = ParsedPaper(
+        sections=[
+            Section(name="Blank", text="   \n   \n  "),
+            Section(name="TooLong", text="x" * 200),
+            Section(name="Good", text="A Reasonable Title\nMore text"),
+        ]
+    )
+    assert _inferred_title(parsed) == "A Reasonable Title"
+
+
+def test_inferred_title_returns_none_when_no_section_qualifies() -> None:
+    parsed = ParsedPaper(sections=[Section(name="TooLong", text="x" * 200)])
+    assert _inferred_title(parsed) is None
+
+
+def test_resolver_heuristic_rejects_low_title_similarity(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        cited_paper_id, confidence, method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", title="Completely Unrelated Subject Matter"),
+        )
+    assert cited_paper_id is None
+    assert confidence is None
+    assert method is None
+
+
+def test_resolver_heuristic_rejects_year_outside_tolerance(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        cited_paper_id, _confidence, _method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", title="Citation Graphs", year=1990),
+        )
+    assert cited_paper_id is None
+
+
+def test_resolver_heuristic_requires_author_overlap_unless_title_distinctive(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        # "On Citation Graphs" is similar enough to p2's "Citation Graphs" to
+        # pass TITLE_MATCH_MIN (~0.91) but not DISTINCTIVE_TITLE_MIN (0.97), and
+        # the reference names an unrelated author, so it must stay unresolved.
+        cited_paper_id, _confidence, _method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(
+                raw_text="ref",
+                title="On Citation Graphs",
+                authors=["Someone Else Entirely"],
+            ),
+        )
+    assert cited_paper_id is None
+
+
+def test_resolver_heuristic_resolves_on_title_and_author_match(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        cited_paper_id, confidence, method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(
+                raw_text="ref",
+                title="Citation Graphs",
+                authors=["Grace"],
+                year=2022,
+            ),
+        )
+    assert cited_paper_id == "p2"
+    assert method == "heuristic"
+    assert confidence is not None
+
+
+def test_build_resolver_corpus_excludes_citing_paper_itself(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        corpus = _build_resolver_corpus(session, "p1")
+    assert all(candidate.paper_id != "p1" for candidate in corpus.candidates)
+
+
+def test_resolver_heuristic_resolves_exact_arxiv_id(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, "p4")
+        paper.arxiv_id = "2101.00099"
+        session.commit()
+
+        cited_paper_id, confidence, method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", arxiv_id="2101.00099v2"),
+        )
+    assert cited_paper_id == "p4"
+    assert method == "arxiv"
+    assert confidence == pytest.approx(0.9)
+
+
+def test_resolver_heuristic_falls_back_to_all_candidates_when_title_has_no_tokens(
+    api_world: ApiWorld,
+) -> None:
+    # A title made entirely of stopwords yields no distinctive tokens, so the
+    # heuristic prefilter must fall back to scanning every candidate rather
+    # than returning zero matches.
+    with api_world.session_factory() as session:
+        cited_paper_id, _confidence, _method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", title="The Of And With"),
+        )
+    assert cited_paper_id is None
+
+
+def test_resolver_heuristic_skips_candidates_with_no_title(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add(Paper(paper_id="p-no-title", title=None, source="upload"))
+        session.commit()
+
+        # A stopword-only reference title has no distinctive tokens, so the
+        # heuristic prefilter falls back to scanning every candidate --
+        # including the untitled one, which must be skipped rather than crash.
+        cited_paper_id, _confidence, _method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", title="The Of And With"),
+        )
+    assert cited_paper_id is None
+
+
+def test_resolver_heuristic_rejects_low_similarity_despite_shared_token(
+    api_world: ApiWorld,
+) -> None:
+    # Shares the "citation" token with p2's "Citation Graphs" (so it survives
+    # the prefilter) but the overall title similarity is well under
+    # TITLE_MATCH_MIN, so it must still be rejected.
+    with api_world.session_factory() as session:
+        cited_paper_id, _confidence, _method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", title="Citation Something Else Entirely Unrelated"),
+        )
+    assert cited_paper_id is None
+
+
+def test_resolver_heuristic_ambiguous_tie_stays_unresolved(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add_all(
+            [
+                Paper(paper_id="near-a", title="Neural Retrieval Systems Alpha", source="upload"),
+                Paper(paper_id="near-b", title="Neural Retrieval Systems Beta", source="upload"),
+            ]
+        )
+        session.commit()
+
+        cited_paper_id, confidence, method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", title="Neural Retrieval Systems"),
+        )
+    assert cited_paper_id is None
+    assert confidence is None
+    assert method is None
+
+
+def test_add_paper_vectors_missing_paper_is_a_noop(api_world: ApiWorld) -> None:
+    from sciquery.api.routes.ingest import _add_paper_vectors
+
+    with api_world.session_factory() as session:
+        # Must not raise even though the paper row does not exist.
+        _add_paper_vectors(api_world.state, session, "does-not-exist")
+
+
+def test_set_registry_entry_skips_when_vectors_absent(api_world: ApiWorld) -> None:
+    from sciquery.api.routes.ingest import _set_registry_entry
+    from sciquery.embedding import EmbeddingRegistry
+
+    registry = EmbeddingRegistry(api_world.state.settings.index_dir)
+    before = dict(registry.entries)
+    _set_registry_entry(api_world.state, registry, "citation_contexts", None, 0)
+    assert registry.entries == before
+
+
+def test_rebuild_general_baseline_index_noop_when_disabled(api_world: ApiWorld) -> None:
+    api_world.state.settings.enable_general_baseline_index = False
+    # Must return immediately without touching the index manager or embedder.
+    _rebuild_general_baseline_index(api_world.state)
+
+
+def test_chunk_rows_metadata_only_paper_is_single_chunk(api_world: ApiWorld) -> None:
+    parsed = ParsedPaper(sections=[Section(name="Metadata", text="Title. Abstract text.")])
+    rows = _chunk_rows(parsed, "paper-x", api_world.state)
+    assert len(rows) == 1
+    assert rows[0].section_name == "Metadata"

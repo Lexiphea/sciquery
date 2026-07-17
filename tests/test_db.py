@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import sqlite3
+import sqlite3.dbapi2 as sqlite3_dbapi2
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+
+import sciquery.db as db_module
+from sciquery.config import Settings
+
+
+def test_get_engine_creates_and_reuses_singleton(fresh_db: Settings) -> None:
+    engine1 = db_module.get_engine(fresh_db)
+    engine2 = db_module.get_engine(fresh_db)
+    assert engine1 is engine2
+    assert str(engine1.url) == fresh_db.db_url
+
+
+def test_get_engine_swaps_when_settings_url_changes(fresh_db: Settings, tmp_path: Path) -> None:
+    first = db_module.get_engine(fresh_db)
+    other = Settings(
+        db_url=f"sqlite:///{tmp_path / 'other.db'}",
+        data_dir=str(tmp_path),
+        index_dir=str(tmp_path / "index"),
+    )
+    second = db_module.get_engine(other)
+    assert second is not first
+    assert str(second.url) == other.db_url
+
+
+def test_get_engine_defaults_when_no_settings_given(fresh_db: Settings) -> None:
+    engine = db_module.get_engine()
+    assert engine is not None
+    # A second call with no settings reuses the already-initialized engine.
+    assert db_module.get_engine() is engine
+
+
+def test_get_sessionmaker_lazily_initializes_engine(fresh_db: Settings) -> None:
+    assert db_module._SessionLocal is None
+    factory = db_module.get_sessionmaker()
+    assert factory is not None
+    assert db_module._SessionLocal is factory
+    # Calling again returns the same sessionmaker without re-initializing.
+    assert db_module.get_sessionmaker() is factory
+
+
+def test_session_scope_commits_on_success(fresh_db: Settings) -> None:
+    db_module.init_db(fresh_db)
+    with db_module.session_scope() as session:
+        session.execute(text("SELECT 1"))
+    # A fresh session sees a clean, usable connection afterwards.
+    with db_module.session_scope() as session:
+        assert session.execute(text("SELECT 1")).scalar() == 1
+
+
+def test_session_scope_rolls_back_and_reraises_on_exception(fresh_db: Settings) -> None:
+    db_module.init_db(fresh_db)
+
+    class _Boom(Exception):
+        pass
+
+    with pytest.raises(_Boom):
+        with db_module.session_scope() as session:
+            session.execute(text("SELECT 1"))
+            raise _Boom("boom")
+
+    # The session used by the failed block is closed; a new scope still works.
+    with db_module.session_scope() as session:
+        assert session.execute(text("SELECT 1")).scalar() == 1
+
+
+def test_add_missing_sqlite_columns_skips_non_sqlite_dialect() -> None:
+    class _FakeDialect:
+        name = "postgresql"
+
+    class _FakeEngine:
+        dialect = _FakeDialect()
+
+        def begin(self):  # pragma: no cover - must never be called
+            raise AssertionError("begin() should not be called for non-sqlite dialects")
+
+    # Must return without touching the engine at all.
+    db_module._add_missing_sqlite_columns(_FakeEngine())  # type: ignore[arg-type]
+
+
+def test_add_missing_sqlite_columns_adds_column_to_existing_table(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE papers (paper_id VARCHAR PRIMARY KEY)"))
+
+    db_module._add_missing_sqlite_columns(engine)
+
+    with engine.connect() as conn:
+        columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()}
+    assert "keywords" in columns
+    assert "license" in columns
+
+
+def test_init_db_is_idempotent_across_calls(fresh_db: Settings) -> None:
+    engine1 = db_module.init_db(fresh_db)
+    engine2 = db_module.init_db(fresh_db)
+    assert engine1 is engine2
+    with engine1.connect() as conn:
+        columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()}
+    assert "keywords" in columns
+
+
+def test_configure_sqlite_engine_skips_in_memory_databases() -> None:
+    engine = create_engine("sqlite:///:memory:", future=True)
+    configured = db_module._configure_sqlite_engine(engine)
+    assert configured is engine
+    # No pragma-setting listener was attached; a plain connection has no WAL flip.
+    with engine.connect() as conn:
+        mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar()
+    assert mode != "wal"
+
+
+def test_configure_sqlite_engine_enables_wal_for_file_backed_db(tmp_path: Path) -> None:
+    db_path = tmp_path / "wal.db"
+    engine = db_module._make_engine(f"sqlite:///{db_path}")
+    with engine.connect() as conn:
+        mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar()
+    assert mode == "wal"
+
+
+class _FakeCursor:
+    """Wraps a real sqlite3 cursor, letting a test override one statement's effect."""
+
+    def __init__(self, real_cursor: sqlite3.Cursor, intercept) -> None:  # type: ignore[no-untyped-def]
+        self._real = real_cursor
+        self._intercept = intercept
+
+    def execute(self, sql, *args, **kwargs):  # type: ignore[no-untyped-def]
+        override = self._intercept(sql)
+        if override is not None:
+            return override(self._real)
+        return self._real.execute(sql, *args, **kwargs)
+
+    def __getattr__(self, name: str):  # noqa: ANN001, ANN204
+        return getattr(self._real, name)
+
+
+class _FakeConnection:
+    def __init__(self, real_connection, intercept) -> None:  # type: ignore[no-untyped-def]
+        self._real = real_connection
+        self._intercept = intercept
+
+    def cursor(self):  # type: ignore[no-untyped-def]
+        return _FakeCursor(self._real.cursor(), self._intercept)
+
+    def __getattr__(self, name: str):  # noqa: ANN001, ANN204
+        return getattr(self._real, name)
+
+
+def _patch_sqlite_connect(monkeypatch: pytest.MonkeyPatch, intercept) -> None:  # type: ignore[no-untyped-def]
+    """Make every new sqlite3 connection route PRAGMA calls through ``intercept``.
+
+    SQLAlchemy's pysqlite dialect connects via ``sqlite3.dbapi2.connect``
+    specifically (not the ``sqlite3.connect`` re-export -- a distinct module
+    attribute even though both currently point at the same function), so that
+    is what must be patched for the fake connection to be used.
+    """
+    real_connect = sqlite3_dbapi2.connect
+
+    def fake_connect(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return _FakeConnection(real_connect(*args, **kwargs), intercept)
+
+    monkeypatch.setattr(sqlite3_dbapi2, "connect", fake_connect)
+
+
+def test_configure_sqlite_engine_logs_warning_when_wal_flip_reports_other_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A connection that cannot flip to WAL (e.g. a locked file) is logged, not fatal."""
+
+    def intercept(sql):  # type: ignore[no-untyped-def]
+        # Report the WAL flip as a no-op so the pragma-mismatch branch fires,
+        # simulating a connection that could not take on the journal mode
+        # (e.g. another process holds the file in a different mode).
+        if isinstance(sql, str) and sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+            return lambda cursor: cursor.execute("PRAGMA journal_mode")
+        return None
+
+    _patch_sqlite_connect(monkeypatch, intercept)
+    caplog.set_level("WARNING", logger="sciquery.db")
+
+    engine = db_module._make_engine(f"sqlite:///{tmp_path / 'deferred.db'}")
+    with engine.connect():
+        pass
+
+    assert any(record.message == "sqlite_wal_flip_deferred" for record in caplog.records)
+
+
+@pytest.mark.xfail(
+    reason=(
+        "BUG: _set_sqlite_pragmas catches `sqlalchemy.exc.OperationalError`, but the "
+        "PRAGMA calls run directly against the raw DBAPI cursor inside the 'connect' "
+        "event, so a locked-database failure raises the *raw* sqlite3.OperationalError "
+        "there -- the except clause never matches it. SQLAlchemy's own connect-time "
+        "exception translation then re-wraps it as sqlalchemy.exc.OperationalError and "
+        "lets it propagate, so the documented 'log and carry on' behavior does not "
+        "actually happen: a busy/locked sqlite file crashes the connection attempt "
+        "instead of deferring the WAL flip."
+    ),
+    strict=True,
+)
+def test_configure_sqlite_engine_survives_locked_database_on_pragma_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def intercept(sql):  # type: ignore[no-untyped-def]
+        if isinstance(sql, str) and sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+
+            def _raise(_cursor: sqlite3.Cursor) -> None:
+                raise sqlite3.OperationalError("database is locked")
+
+            return _raise
+        return None
+
+    _patch_sqlite_connect(monkeypatch, intercept)
+    caplog.set_level("WARNING", logger="sciquery.db")
+
+    engine = db_module._make_engine(f"sqlite:///{tmp_path / 'locked.db'}")
+    with engine.connect():
+        pass
+
+    assert any(record.message == "sqlite_pragma_failed" for record in caplog.records)

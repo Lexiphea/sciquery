@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
@@ -164,6 +165,70 @@ def test_file_backed_sqlite_uses_wal(tmp_path) -> None:
     finally:
         db_module._engine = None
         db_module._SessionLocal = None
+
+
+def test_search_filters_to_filter_dict_only_includes_set_fields() -> None:
+    from sciquery.schemas import SearchFilters
+
+    assert SearchFilters().to_filter_dict() == {}
+    assert SearchFilters(categories=[]).to_filter_dict() == {}  # falsy list excluded
+
+    full = SearchFilters(
+        year_min=2020, year_max=2024, venue="ACL", source="arxiv", categories=["cs.LG"]
+    )
+    assert full.to_filter_dict() == {
+        "year_min": 2020,
+        "year_max": 2024,
+        "venue": "ACL",
+        "source": "arxiv",
+        "categories": ["cs.LG"],
+    }
+
+
+def test_code_for_status_maps_known_and_unmapped_statuses() -> None:
+    from sciquery.errors import code_for_status
+
+    assert code_for_status(404) == "NOT_FOUND"  # explicitly mapped
+    assert code_for_status(418) == "VALIDATION_ERROR"  # unmapped, < 500
+    assert code_for_status(599) == "INTERNAL_ERROR"  # unmapped, >= 500
+
+
+def test_sciquery_error_carries_catalogue_spec_and_defaults_detail_to_title() -> None:
+    from sciquery.errors import SciQueryError
+
+    bare = SciQueryError("NOT_FOUND")
+    assert bare.code == "NOT_FOUND"
+    assert bare.detail is None
+    assert str(bare) == "Resource not found"  # falls back to spec.title
+    assert bare.spec.status == 404
+
+    detailed = SciQueryError("SOURCE_RATE_LIMITED", "slow down", retry_after_seconds=30)
+    assert str(detailed) == "slow down"
+    assert detailed.retry_after_seconds == 30
+
+
+def test_problem_dict_includes_detail_retry_after_and_errors_when_provided() -> None:
+    from sciquery.errors import problem_dict
+
+    body = problem_dict(
+        "VALIDATION_ERROR",
+        status=400,
+        correlation_id="corr-1",
+        detail="query too short",
+        retry_after_seconds=5,
+        errors=[{"field": "query", "message": "too short"}],
+    )
+
+    assert body["detail"] == "query too short"
+    assert body["retry_after_seconds"] == 5
+    assert body["errors"] == [{"field": "query", "message": "too short"}]
+
+
+def test_settings_rejects_invalid_field_type() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(hnsw_m="not-an-integer")
 
 
 def test_in_memory_sqlite_not_switched_to_wal() -> None:
