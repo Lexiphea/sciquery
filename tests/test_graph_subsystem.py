@@ -366,3 +366,71 @@ def test_ranking_signal_ranges_weights_and_breakdown(graph: NetworkXKnowledgeGra
         }
     )
     assert weighted["p2"] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# /graph/explore traversal helpers (pure graph functions)
+# ---------------------------------------------------------------------------
+
+
+def test_explore_overview_ranks_by_degree(graph: NetworkXKnowledgeGraph) -> None:
+    from sciquery.api.routes.graph import _overview_nodes
+
+    both = {CITES, SEMANTICALLY_SIMILAR_TO}
+    node_ids, truncated = _overview_nodes(graph, both, 0.0, 100)
+    # p2 is the busiest node; the isolated p7 never appears.
+    assert node_ids[0] == "p2"
+    assert "p7" not in node_ids
+    assert truncated is False
+
+    capped, capped_trunc = _overview_nodes(graph, both, 0.0, 3)
+    assert capped == ["p2", "p1", "p4"]
+    assert capped_trunc is True
+
+    citation_only, _ = _overview_nodes(graph, {CITES}, 0.0, 100)
+    assert citation_only[0] == "p2"
+    assert "p6" not in citation_only  # p6 is only semantically linked
+
+
+def test_explore_ego_nodes_bounded(graph: NetworkXKnowledgeGraph) -> None:
+    from sciquery.api.routes.graph import _ego_nodes
+
+    both = {CITES, SEMANTICALLY_SIMILAR_TO}
+    depth1, truncated = _ego_nodes(graph, "p1", both, 1, 0.0, 100)
+    assert set(depth1) == {"p1", "p2", "p6"}
+    assert depth1[0] == "p1"
+    assert truncated is False
+
+    depth2, _ = _ego_nodes(graph, "p1", both, 2, 0.0, 100)
+    assert {"p3", "p4", "p5"} <= set(depth2)
+
+    # Node cap forces truncation and keeps only the seed.
+    capped, capped_trunc = _ego_nodes(graph, "p1", both, 1, 0.0, 1)
+    assert capped == ["p1"]
+    assert capped_trunc is True
+
+
+def test_explore_ego_min_confidence_prunes_edges(graph: NetworkXKnowledgeGraph) -> None:
+    from sciquery.api.routes.graph import _ego_nodes
+
+    # Semantic edges: p1-p6 (0.91) survives a 0.9 floor; p1-p2 (0.88) does not.
+    node_ids, _ = _ego_nodes(graph, "p1", {SEMANTICALLY_SIMILAR_TO}, 1, 0.9, 100)
+    assert set(node_ids) == {"p1", "p6"}
+
+
+def test_explore_collect_edges_directionality(graph: NetworkXKnowledgeGraph) -> None:
+    from sciquery.api.routes.graph import _collect_edges
+
+    both = {CITES, SEMANTICALLY_SIMILAR_TO}
+    edges = _collect_edges(graph, ["p1", "p2", "p6"], both, 0.0)
+    by_type: dict[str, list[dict[str, object]]] = {"citation": [], "semantic": []}
+    for edge in edges:
+        by_type[str(edge["type"])].append(edge)
+
+    assert len(by_type["citation"]) == 1
+    cite = by_type["citation"][0]
+    assert cite["source"] == "p1" and cite["target"] == "p2"
+    assert cite["direction"] == "cites"
+
+    assert len(by_type["semantic"]) == 2
+    assert all("direction" not in edge for edge in by_type["semantic"])
