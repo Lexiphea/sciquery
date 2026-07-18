@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -51,9 +53,14 @@ def download_beir_dataset(name: str, root: Path | str = Path("data/benchmarks"))
     directory = target_dir(name, root)
     zip_path = directory.with_suffix(".zip")
     download_dataset_zip(name, zip_path)
-    extracted = extract_zip(zip_path, Path(root))
-    if extracted != directory and extracted.exists() and not directory.exists():
-        extracted.rename(directory)
+    scratch = Path(tempfile.mkdtemp(dir=Path(root)))
+    try:
+        extracted = extract_zip(zip_path, scratch)
+        if not directory.exists():
+            shutil.move(str(extracted), directory)
+    finally:
+        if scratch.exists():
+            shutil.rmtree(scratch)
     return directory
 
 

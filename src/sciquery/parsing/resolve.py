@@ -71,10 +71,11 @@ def _surnames(authors: list[str]) -> set[str]:
     surnames: set[str] = set()
     table = str.maketrans("", "", string.punctuation)
     for author in authors:
+        has_comma = "," in author
         cleaned = author.translate(table).strip().lower()
         if not cleaned:
             continue
-        token = cleaned.split(",")[0].strip() if "," in author else cleaned.split()[-1]
+        token = cleaned.split()[0] if has_comma else cleaned.split()[-1]
         if token:
             surnames.add(token)
     return surnames
