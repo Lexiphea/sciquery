@@ -34,6 +34,8 @@
     <string>openai-codex</string>
     <key>SCIQUERY_PI_MODEL</key>
     <string>gpt-5.6-luna</string>
+    <key>SCIQUERY_PI_THINKING_LEVEL</key>
+    <string>high</string>
     <key>SCIQUERY_TASK_QUEUE</key>
     <string>background</string>
   </dict>

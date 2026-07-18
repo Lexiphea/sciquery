@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -37,6 +38,7 @@ from sciquery.parsing.resolve import (
 from sciquery.retrieval import CrossEncoderReranker, Retriever
 from sciquery.storage import LocalBlobStore
 from sciquery.synthesis import BaseLLMProvider, Synthesizer, get_provider
+from sciquery.synthesis.chat_sources import ChatSourceRegistry
 from sciquery.synthesis.nli import NliScorer
 
 SessionFactory = Callable[[], Session]
@@ -61,6 +63,7 @@ class AppState:
         reranker: Any = _UNSET,
         retriever: Any = _UNSET,
         llm_provider: BaseLLMProvider | object = _UNSET,
+        pi_rpc_chat: Any = _UNSET,
         synthesizer: Any = _UNSET,
         job_runner: IngestionJobRunner | object = _UNSET,
         task_queue_client: Any = _UNSET,
@@ -79,6 +82,7 @@ class AppState:
         self._reranker = reranker
         self._retriever = retriever
         self._llm_provider = llm_provider
+        self._pi_rpc_chat = pi_rpc_chat
         self._synthesizer = synthesizer
         self._job_runner = job_runner
         self._task_queue_client = task_queue_client
@@ -88,6 +92,8 @@ class AppState:
         # save + keyword swap + graph extend) so two concurrent uploads never
         # interleave their index writes.
         self._index_write_lock = threading.Lock()
+        self.internal_token = secrets.token_urlsafe(32)
+        self.chat_source_registry = ChatSourceRegistry()
         self._parser_override = parser is not None
         self.parser = parser or self._default_parser()
         self._default_parser_instance = self.parser
@@ -260,6 +266,18 @@ class AppState:
                 )
             self._llm_provider = get_provider(self.settings)
         return self._llm_provider  # type: ignore[return-value]
+
+    @property
+    def pi_rpc_chat(self) -> Any:
+        if self._pi_rpc_chat is _UNSET:
+            from sciquery.synthesis.pi_rpc import PiRpcChat
+
+            self._pi_rpc_chat = PiRpcChat(self.settings, internal_token=self.internal_token)
+        return self._pi_rpc_chat
+
+    async def close_pi_rpc_chat(self) -> None:
+        if self._pi_rpc_chat is not _UNSET:
+            await self._pi_rpc_chat.close()
 
     @property
     def synthesizer(self) -> Any:

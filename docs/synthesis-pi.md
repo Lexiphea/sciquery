@@ -18,6 +18,7 @@ SCIQUERY_LLM_PROVIDER=pi
 SCIQUERY_PI_PATH=pi                # or an absolute path, e.g. /opt/homebrew/bin/pi
 SCIQUERY_PI_PROVIDER=openai-codex  # pi provider name
 SCIQUERY_PI_MODEL=gpt-5.6-luna     # any id from `pi --list-models`
+SCIQUERY_PI_THINKING_LEVEL=high    # pi reasoning level
 SCIQUERY_PI_TIMEOUT_SECONDS=120
 ```
 
@@ -32,6 +33,7 @@ set of isolation flags, asserted by tests:
 pi -p --mode json --no-tools --no-extensions --no-skills \
    --no-context-files --no-session \
    --provider <provider> --model <model> \
+   --thinking <thinking-level> \
    --system-prompt <system> <prompt>
 ```
 

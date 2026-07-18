@@ -68,12 +68,14 @@ class PiSynthesisProvider(BaseLLMProvider):
         *,
         model: str = "gpt-5.6-luna",
         provider: str = "openai-codex",
+        thinking_level: str = "high",
         timeout_seconds: float = 120.0,
         pi_path: str = "pi",
         transport: PiTransport | None = None,
     ) -> None:
         self.model = model
         self.provider = provider
+        self.thinking_level = thinking_level
         self.timeout_seconds = timeout_seconds
         self.pi_path = pi_path
         self._transport = transport or _default_transport
@@ -88,6 +90,8 @@ class PiSynthesisProvider(BaseLLMProvider):
             self.provider,
             "--model",
             self.model,
+            "--thinking",
+            self.thinking_level,
             "--system-prompt",
             system,
             prompt,

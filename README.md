@@ -164,6 +164,11 @@ from the process environment or a `.env` file. Defaults come from
 | `SCIQUERY_OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for OpenAI-compatible `/chat/completions` API |
 | `SCIQUERY_OPENAI_API_KEY` | (unset) | OpenAI API key; required when provider is `openai`, optional for `openai_compatible` |
 | `SCIQUERY_OPENAI_TIMEOUT_SECONDS` | `60.0` | HTTP timeout for OpenAI-compatible synthesis calls |
+| `SCIQUERY_PI_PATH` | `pi` | Path to the isolated Pi CLI synthesis backend |
+| `SCIQUERY_PI_PROVIDER` | `openai-codex` | Pi provider name |
+| `SCIQUERY_PI_MODEL` | `gpt-5.6-luna` | Pi synthesis model |
+| `SCIQUERY_PI_THINKING_LEVEL` | `high` | Pi reasoning level passed via `--thinking` |
+| `SCIQUERY_PI_TIMEOUT_SECONDS` | `120.0` | Pi subprocess timeout |
 | `SCIQUERY_SEMANTIC_SCHOLAR_API_KEY` | (unset) | Optional Semantic Scholar Graph API key |
 | `SCIQUERY_HNSW_M` | `16` | HNSW graph degree |
 | `SCIQUERY_HNSW_EF_CONSTRUCTION` | `200` | HNSW build-time search width |

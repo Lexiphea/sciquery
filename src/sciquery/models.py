@@ -73,6 +73,34 @@ class Paper(Base):
     )
 
 
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str | None] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    title: Mapped[str] = mapped_column(String(80), default="New conversation")
+    pi_session_id: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        default=_now, onupdate=_now, server_default=func.now(), index=True
+    )
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id"), index=True
+    )
+    role: Mapped[str] = mapped_column(String)
+    text: Mapped[str] = mapped_column(Text)
+    sources: Mapped[list | None] = mapped_column(JSON)
+    steps_summary: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
 class PaperVersion(Base):
     __tablename__ = "paper_versions"
 

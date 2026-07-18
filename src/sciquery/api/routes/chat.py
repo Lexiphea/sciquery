@@ -10,11 +10,30 @@ from starlette.types import Receive, Scope, Send
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
-from sciquery.models import Paper
-from sciquery.synthesis.chat import chat_events
+from sciquery.config import Settings
+from sciquery.models import Conversation, Paper
+from sciquery.synthesis.chat import chat_events, conversation_chat_events, pi_chat_events
+from sciquery.synthesis.llm import normalize_provider_name
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 StateDep = Annotated[AppState, Depends(get_state)]
+
+
+def _pi_chat_enabled(settings: Settings) -> bool:
+    return (
+        normalize_provider_name(settings.llm_provider) == "pi"
+        and settings.enable_pi_rpc_chat
+    )
+
+
+def _paper_dict(paper: Paper) -> dict[str, object]:
+    return {
+        "paper_id": paper.paper_id,
+        "title": paper.title,
+        "authors": paper.authors or [],
+        "year": paper.year,
+        "abstract": paper.abstract,
+    }
 
 
 class ChatMessage(BaseModel):
@@ -23,13 +42,21 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    paper_id: str
-    messages: list[ChatMessage] = Field(min_length=1)
+    conversation_id: str | None = None
+    message: str | None = Field(default=None, min_length=1)
+    paper_id: str | None = None
+    messages: list[ChatMessage] | None = Field(default=None, min_length=1)
     top_k: int = Field(default=8, ge=1, le=100)
 
     @model_validator(mode="after")
     def _last_message_is_user(self) -> ChatRequest:
-        if self.messages and self.messages[-1].role != "user":
+        if self.conversation_id is not None:
+            if self.message is None:
+                raise ValueError("message is required with conversation_id")
+            return self
+        if self.paper_id is None or not self.messages:
+            raise ValueError("paper_id and messages are required without conversation_id")
+        if self.messages[-1].role != "user":
             raise ValueError("last message must have role=user")
         return self
 
@@ -44,28 +71,67 @@ class ChatStreamingResponse(StreamingResponse):
 
 @router.post("/stream")
 def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
+    if request.conversation_id is not None:
+        return _stream_conversation(request, state)
+
+    assert request.paper_id is not None
+    assert request.messages is not None
     with state.session_factory() as session:
         paper = session.get(Paper, request.paper_id)
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
-        focused_paper: dict[str, object] = {
-            "paper_id": paper.paper_id,
-            "title": paper.title,
-            "authors": paper.authors or [],
-            "year": paper.year,
-            "abstract": paper.abstract,
-        }
+        focused_paper: dict[str, object] = _paper_dict(paper)
 
-    events = chat_events(
+    messages = [message.model_dump() for message in request.messages]
+    if _pi_chat_enabled(state.settings):
+        events = pi_chat_events(
+            paper=focused_paper,
+            messages=messages,
+            retriever=state.retriever,
+            pi_chat=state.pi_rpc_chat,
+            source_registry=state.chat_source_registry,
+        )
+        content = (_sse(event, payload) async for event, payload in events)
+    else:
+        fallback_events = chat_events(
+            paper=focused_paper,
+            messages=messages,
+            top_k=request.top_k,
+            retriever=state.retriever,
+            provider=state.llm_provider,
+            metadata_lookup=state.metadata_lookup,
+        )
+        content = (_sse(event, payload) for event, payload in fallback_events)
+    return ChatStreamingResponse(
+        content,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResponse:
+    assert request.conversation_id is not None
+    assert request.message is not None
+    with state.session_factory() as session:
+        conversation = session.get(Conversation, request.conversation_id)
+        if conversation is None or conversation.archived:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        paper = session.get(Paper, conversation.paper_id) if conversation.paper_id else None
+        focused_paper = _paper_dict(paper) if paper is not None else None
+    if not _pi_chat_enabled(state.settings):
+        raise HTTPException(status_code=400, detail="Persistent conversations require pi chat")
+
+    events = conversation_chat_events(
+        conversation_id=request.conversation_id,
         paper=focused_paper,
-        messages=[message.model_dump() for message in request.messages],
-        top_k=request.top_k,
+        message=request.message,
         retriever=state.retriever,
-        provider=state.llm_provider,
-        metadata_lookup=state.metadata_lookup,
+        pi_chat=state.pi_rpc_chat,
+        source_registry=state.chat_source_registry,
+        session_factory=state.session_factory,
     )
     return ChatStreamingResponse(
-        (_sse(event, payload) for event, payload in events),
+        (_sse(event, payload) async for event, payload in events),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

@@ -13,6 +13,7 @@ services:
         required: false
     environment:
       SCIQUERY_DB_URL: sqlite:///data/sciquery.db
+      SCIQUERY_SQLITE_JOURNAL_MODE: DELETE
       SCIQUERY_DATA_DIR: data
       SCIQUERY_INDEX_DIR: data/index
       # Set SCIQUERY_TASK_QUEUE=rq (e.g. in .env) with `--profile queue` to route
@@ -24,6 +25,7 @@ services:
       SCIQUERY_PI_PATH: /usr/local/bin/pi
       SCIQUERY_PI_PROVIDER: openai-codex
       SCIQUERY_PI_MODEL: gpt-5.6-luna
+      SCIQUERY_PI_THINKING_LEVEL: high
       # Keep the VPN trial lightweight; citation/source validation still runs
       # without downloading the optional local cross-encoder model.
       SCIQUERY_SYNTHESIS_NLI_ENABLED: "false"
@@ -64,6 +66,7 @@ services:
         required: false
     environment:
       SCIQUERY_DB_URL: sqlite:///data/sciquery.db
+      SCIQUERY_SQLITE_JOURNAL_MODE: DELETE
       SCIQUERY_DATA_DIR: data
       SCIQUERY_INDEX_DIR: data/index
       SCIQUERY_TASK_QUEUE: rq
