@@ -131,9 +131,7 @@ SCHEMA_JSON = json.dumps(
                                         "uniqueItems": True,
                                         "items": {"type": "string", "pattern": _SPAN_ID},
                                     },
-                                    "support": {
-                                        "enum": ["direct", "indirect", "conflicting"]
-                                    },
+                                    "support": {"enum": ["direct", "indirect", "conflicting"]},
                                 },
                             },
                         },

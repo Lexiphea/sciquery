@@ -469,9 +469,7 @@ def test_manager_filtered_search_full_recall_at_ann_layer() -> None:
 
 
 def test_manager_categories_filter_matches_field_of_study_or_keywords() -> None:
-    vectors = _normalized(
-        np.asarray([[1.0, 0.0], [0.9, 0.1], [0.8, 0.2]], dtype=np.float32)
-    )
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.9, 0.1], [0.8, 0.2]], dtype=np.float32))
     metadata = {
         "p1": {"year": 2024, "field_of_study": "Computer Science"},
         "p2": {"year": 2024, "keywords": ["cs.LG", "stat.ML"]},
@@ -783,18 +781,15 @@ def test_manager_filters_reject_on_year_max_venue_and_source() -> None:
         "p1": {"year": 2024, "venue": "SIGIR", "source": "arxiv"},
         "p2": {"year": 2024, "venue": "KDD", "source": "crossref"},
     }
-    manager = IndexManager(
-        dim=2, metadata_lookup=metadata.get, initial_capacity=2, ef_search=20
-    )
+    manager = IndexManager(dim=2, metadata_lookup=metadata.get, initial_capacity=2, ef_search=20)
     manager.add_papers(["p1", "p2"], vectors)
 
     assert manager.search_papers(vectors[0], k=2, filters={"year_max": 2023}) == []
+    assert [pid for pid, _ in manager.search_papers(vectors[0], k=2, filters={"venue": "KDD"})] == [
+        "p2"
+    ]
     assert [
-        pid for pid, _ in manager.search_papers(vectors[0], k=2, filters={"venue": "KDD"})
-    ] == ["p2"]
-    assert [
-        pid
-        for pid, _ in manager.search_papers(vectors[0], k=2, filters={"source": "crossref"})
+        pid for pid, _ in manager.search_papers(vectors[0], k=2, filters={"source": "crossref"})
     ] == ["p2"]
 
 

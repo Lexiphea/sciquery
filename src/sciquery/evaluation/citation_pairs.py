@@ -147,9 +147,7 @@ def extract_key_phrases(text: str, max_phrases: int = 5) -> list[str]:
         frequency.update(candidate)
         for word in candidate:
             degree[word] += len(candidate) - 1
-    word_score = {
-        word: (degree[word] + frequency[word]) / frequency[word] for word in frequency
-    }
+    word_score = {word: (degree[word] + frequency[word]) / frequency[word] for word in frequency}
     scored = [
         (" ".join(candidate), sum(word_score[word] for word in candidate), index)
         for index, candidate in enumerate(candidates)
@@ -167,9 +165,13 @@ def generate_citation_pairs(
     # Unbounded: mask-based rejection below happens after this query runs, so an
     # SQL-level limit here would silently shrink the accepted sample instead of
     # backfilling from later candidates.
-    query = select(Citation).where(Citation.cited_paper_id.is_not(None)).order_by(
-        Citation.created_at,
-        Citation.citation_id,
+    query = (
+        select(Citation)
+        .where(Citation.cited_paper_id.is_not(None))
+        .order_by(
+            Citation.created_at,
+            Citation.citation_id,
+        )
     )
     citations = session.scalars(query).all()
     if require_introduction:

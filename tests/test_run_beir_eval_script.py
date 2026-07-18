@@ -109,7 +109,7 @@ def test_run_beir_eval_threads_seed_into_beir_benchmark_ci_seed(
         run_beir_eval_module, "ingest_beir_corpus", lambda state, dataset_dir: {"p1": "b1"}
     )
     monkeypatch.setattr(
-        run_beir_eval_module, "beir_id_mapper", lambda session_factory: (lambda paper_id: paper_id)
+        run_beir_eval_module, "beir_id_mapper", lambda session_factory: lambda paper_id: paper_id
     )
     monkeypatch.setattr(run_beir_eval_module, "BeirBenchmark", RecordingBenchmark)
     monkeypatch.setattr(run_beir_eval_module, "save_run", lambda *args, **kwargs: None)

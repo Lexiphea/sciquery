@@ -39,9 +39,7 @@ class Bm25Index(BaseKeywordIndex):
         if not query_tokens:
             return []
         capped_k = min(k, len(self.doc_ids))
-        doc_indices, scores = self._index.retrieve(
-            [query_tokens], k=capped_k, show_progress=False
-        )
+        doc_indices, scores = self._index.retrieve([query_tokens], k=capped_k, show_progress=False)
         return [
             (self.doc_ids[int(doc_index)], float(score))
             for doc_index, score in zip(doc_indices[0], scores[0], strict=True)

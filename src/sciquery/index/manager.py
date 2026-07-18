@@ -113,9 +113,7 @@ class IndexManager:
     def get_vectors(self, namespace: str, ids: list[str]) -> dict[str, np.ndarray]:
         state = self._state(namespace)
         int_ids = [
-            state.entity_to_int[entity_id]
-            for entity_id in ids
-            if entity_id in state.entity_to_int
+            state.entity_to_int[entity_id] for entity_id in ids if entity_id in state.entity_to_int
         ]
         if not int_ids:
             return {}

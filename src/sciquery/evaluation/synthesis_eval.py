@@ -71,7 +71,8 @@ def evaluate_synthesis(results: list[SynthesisResult]) -> dict:
             sources_total += 1
             source_ids = {f"S{index}", source.paper_id}
             source_ids |= {
-                alias for alias, paper_id in result.source_map.items()
+                alias
+                for alias, paper_id in result.source_map.items()
                 if paper_id == source.paper_id
             }
             if source_ids & cited_ids:
