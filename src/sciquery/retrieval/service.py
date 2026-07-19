@@ -11,7 +11,7 @@ import numpy as np
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.errors import ComponentUnavailable
 from sciquery.graph.base import BaseKnowledgeGraph
-from sciquery.graph.knowledge_graph import CITES
+from sciquery.graph.knowledge_graph import CITES, SEMANTICALLY_SIMILAR_TO
 from sciquery.graph.queries import find_bridges
 from sciquery.graph.ranking import GraphRankingSignals
 from sciquery.index.base import BaseKeywordIndex
@@ -39,6 +39,7 @@ CitationContextLookup = Callable[[str], dict[str, Any] | None]
 # RRF channel weights (ADR-008): raw scores are uncalibrated, so weights bias
 # reciprocal ranks rather than raw scores. Default to 1.0-equivalent bias.
 DEFAULT_FUSION_WEIGHTS = {"semantic": 0.5, "bm25": 0.2, "graph": 0.3}
+SEMANTIC_EDGE_DISCOUNT = 0.7
 _FUSION_CHANNELS = ("semantic", "bm25", "graph")
 
 
@@ -300,9 +301,16 @@ class Retriever(BaseRetriever):
         semantic_scores = self._paper_semantic_scores(seeds)
         with report.stage("graph"):
             expanded = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
+            citation_reachable = self._citation_reachable(seed_ids, max_hops)
             expanded = self._filter_candidates(expanded, filters)
             candidates = list(dict.fromkeys([*seed_ids, *expanded]))
-            graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
+            graph_scores = self._graph_scores(
+                query,
+                candidates,
+                seed_ids,
+                semantic_scores,
+                citation_reachable=citation_reachable,
+            )
         report.candidate_counts["graph"] = len(expanded)
         graph_items = [
             self._paper_item(
@@ -356,9 +364,16 @@ class Retriever(BaseRetriever):
             semantic_scores = self._paper_semantic_scores(semantic)
             with report.stage("graph"):
                 candidates = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
+                citation_reachable = self._citation_reachable(seed_ids, max_hops)
                 candidates = self._filter_candidates(candidates, filters)
                 candidates = self._gate_graph_only(query, candidates, semantic_scores, policy)
-                graph_scores = self._graph_scores(query, candidates, seed_ids, semantic_scores)
+                graph_scores = self._graph_scores(
+                    query,
+                    candidates,
+                    seed_ids,
+                    semantic_scores,
+                    citation_reachable=citation_reachable,
+                )
             report.candidate_counts["graph"] = len(candidates)
             graph_items = [
                 self._paper_item(
@@ -672,6 +687,7 @@ class Retriever(BaseRetriever):
         *,
         max_hops: int,
         deadline: float | None = None,
+        edge_types: tuple[str, ...] = (CITES,),
     ) -> list[str]:
         if self.graph is None or max_hops <= 0:
             return []
@@ -694,7 +710,7 @@ class Retriever(BaseRetriever):
                     break
             found = self.graph.neighbors(
                 seed_id,
-                edge_types=[CITES],
+                edge_types=edge_types,
                 depth=max_hops,
                 fan_out=policy.graph_fan_out,
                 node_budget=remaining_nodes,
@@ -725,7 +741,12 @@ class Retriever(BaseRetriever):
             else None
         )
         candidates = self._citation_candidates(
-            seed_ids, policy, report, max_hops=max_hops, deadline=deadline
+            seed_ids,
+            policy,
+            report,
+            max_hops=max_hops,
+            deadline=deadline,
+            edge_types=(CITES, SEMANTICALLY_SIMILAR_TO),
         )
         if max_hops >= 2:
             if deadline is not None and time.monotonic() >= deadline:
@@ -734,12 +755,29 @@ class Retriever(BaseRetriever):
                 candidates.extend(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
         return [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
 
+    def _citation_reachable(
+        self, seed_ids: list[str], max_hops: int
+    ) -> frozenset[str]:
+        if self.graph is None:
+            return frozenset()
+        return frozenset(
+            paper_id
+            for seed_id in seed_ids
+            for paper_id in self.graph.neighbors(
+                seed_id,
+                edge_types=[CITES],
+                depth=max_hops,
+            )
+        )
+
     def _graph_scores(
         self,
         query: str,
         candidates: list[str],
         seed_ids: list[str],
         semantic_scores: Mapping[str, float],
+        *,
+        citation_reachable: frozenset[str] | None = None,
     ) -> dict[str, float]:
         if self.graph is None or not candidates:
             return {}
@@ -752,7 +790,14 @@ class Retriever(BaseRetriever):
             citation_context_scores=context_scores,
             current_year=self.current_year,
         )
-        return signals.combine()
+        scores = signals.combine()
+        if citation_reachable is None:
+            return scores
+        return {
+            paper_id: score
+            * (1.0 if paper_id in citation_reachable else SEMANTIC_EDGE_DISCOUNT)
+            for paper_id, score in scores.items()
+        }
 
     def _citation_context_scores(self, query: str, candidates: list[str]) -> dict[str, float]:
         candidate_set = set(candidates)
