@@ -14,6 +14,7 @@ services:
       # ingestion through the worker; the redis URL then targets the compose service.
       SCIQUERY_TASK_QUEUE: ${SCIQUERY_TASK_QUEUE:-background}
       SCIQUERY_REDIS_URL: ${SCIQUERY_REDIS_URL:-redis://redis:6379/0}
+      SCIQUERY_ALERT_WEBHOOK_URL: ${SCIQUERY_ALERT_WEBHOOK_URL:-}
     volumes:
       - ./data:/app/data
 
@@ -36,7 +37,24 @@ services:
       SCIQUERY_INDEX_DIR: data/index
       SCIQUERY_TASK_QUEUE: rq
       SCIQUERY_REDIS_URL: redis://redis:6379/0
+      SCIQUERY_ALERT_WEBHOOK_URL: ${SCIQUERY_ALERT_WEBHOOK_URL:-}
     volumes:
       - ./data:/app/data
     depends_on:
       - redis
+
+  alert-receiver:
+    <<: *sciquery-image
+    profiles: ["smoke"]
+    command:
+      - uv
+      - run
+      - --no-dev
+      - python
+      - scripts/smoke_ingestion_ops.py
+      - receive
+      - --output
+      - /app/smoke/alerts.jsonl
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ${SCIQUERY_SMOKE_MOUNT:-./data/smoke}:/app/smoke

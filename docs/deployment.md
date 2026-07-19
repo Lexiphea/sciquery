@@ -89,7 +89,56 @@ through the same ingestion runner path as manual source jobs.
 Ingestion alerts are logged as structured warnings when a job fails or when a
 completed job's failure rate exceeds `SCIQUERY_ALERT_FAILURE_RATE_THRESHOLD`.
 Set `SCIQUERY_ALERT_WEBHOOK_URL` to also send the alert summary as JSON to an
-HTTP webhook. Webhook delivery failures are logged and do not fail ingestion.
+HTTP webhook. The JSON includes the durable job status, stage, failure code,
+retry/quarantine state, counters, and the first five errors. Timeouts,
+connection errors, and non-2xx responses are logged as delivery failures and do
+not change the ingestion result.
+
+## Live queue and alert smoke test
+
+The focused tests mock Redis and HTTP delivery. For a real service check, the
+`smoke` Compose profile supplies a local webhook receiver while `queue` runs an
+actual Redis broker and RQ worker:
+
+```bash
+rm -f data/smoke/alerts.jsonl
+SCIQUERY_TASK_QUEUE=rq \
+SCIQUERY_ALERT_WEBHOOK_URL=http://alert-receiver:8081 \
+docker compose --profile queue --profile smoke up --build -d
+uv run python scripts/smoke_ingestion_ops.py verify
+```
+
+Set `SCIQUERY_DATA_MOUNT` and `SCIQUERY_SMOKE_MOUNT` to absolute temporary
+directories when the check must not touch the normal `./data` bind mount.
+
+The default smoke query is deliberately guaranteed to return no papers. A
+successful run therefore proves that the API enqueued a real RQ job, the worker
+persisted its terminal failure, and the configured webhook received the
+matching alert. The command prints the job ID and terminal record. Inspect the
+services if it fails:
+
+```bash
+docker compose --profile queue --profile smoke ps
+docker compose --profile queue --profile smoke logs api worker redis alert-receiver
+```
+
+To additionally download and process one real arXiv paper through the queue,
+leave the stack running and execute:
+
+```bash
+uv run python scripts/smoke_ingestion_ops.py verify \
+  --query 'id:1706.03762' \
+  --expect-status completed \
+  --alert-file ''
+```
+
+This second check requires internet access and may download embedding models on
+the first run. It is operational verification, not a retrieval benchmark.
+Stop and remove the smoke stack with:
+
+```bash
+docker compose --profile queue --profile smoke down
+```
 
 ## Volumes and persistence
 

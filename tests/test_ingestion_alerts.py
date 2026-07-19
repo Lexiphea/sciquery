@@ -37,6 +37,7 @@ def test_failed_job_posts_webhook_and_logs_warning(caplog: pytest.LogCaptureFixt
     assert emitted is True
     assert calls[0]["url"] == "https://alerts.test"
     assert calls[0]["json"]["job_id"] == "job-1"
+    assert calls[0]["json"]["status"] == "failed"
     assert calls[0]["json"]["error_log"] == ["first", "second"]
     assert "ingestion_job_alert" in caplog.text
 
@@ -84,3 +85,22 @@ def test_under_threshold_does_not_alert(caplog: pytest.LogCaptureFixture) -> Non
     assert emitted is False
     assert calls == []
     assert "ingestion_job_alert" not in caplog.text
+
+
+def test_webhook_non_success_is_logged_without_failing_job(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class RejectedResponse:
+        def raise_for_status(self) -> None:
+            raise RuntimeError("webhook returned 503")
+
+    caplog.set_level(logging.ERROR)
+    emitted = emit_ingestion_alert(
+        _job(),
+        webhook_url="https://alerts.test",
+        post=lambda *args, **kwargs: RejectedResponse(),
+    )
+
+    assert emitted is True
+    assert "ingestion_alert_delivery_failed" in caplog.text
+    assert "webhook returned 503" in caplog.text
