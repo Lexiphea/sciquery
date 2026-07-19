@@ -3,1743 +3,215 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SciQuery — Research Assistant</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f4f6fc;
-      --surface: #ffffff;
-      --surface-2: #eef1fa;
-      --border: #e2e6f3;
-      --border-strong: #ccd2e8;
-      --ink: #1a1d2b;
-      --ink-2: #565d76;
-      --ink-3: #8b92aa;
-      --primary: #5457e6;
-      --primary-ink: #ffffff;
-      --primary-soft: #e9eafd;
-      --ok: #1f9d6b;
-      --ok-soft: #e3f4ec;
-      --warn: #bd7d12;
-      --warn-soft: #f7edda;
-      --bad: #cf5348;
-      --bad-soft: #f8e6e3;
-      --radius: 16px;
-      --radius-sm: 10px;
-      --display: "ui-rounded", "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, Consolas, monospace;
-      --shadow-sm: 0 1px 2px rgba(26, 29, 43, 0.06), 0 1px 3px rgba(26, 29, 43, 0.05);
-      --shadow-lg: 0 12px 40px rgba(26, 29, 43, 0.14);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1219;
-        --surface: #171b24;
-        --surface-2: #1e2431;
-        --border: #2a3141;
-        --border-strong: #3b4356;
-        --ink: #e9ecf5;
-        --ink-2: #a5abc0;
-        --ink-3: #6d7488;
-        --primary: #8b8ef6;
-        --primary-ink: #10121c;
-        --primary-soft: #232741;
-        --ok: #4cc38a;
-        --ok-soft: #16281f;
-        --warn: #e0a23c;
-        --warn-soft: #2a2113;
-        --bad: #e0766b;
-        --bad-soft: #2c1a18;
-        --shadow-sm: none;
-        --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5);
-      }
-    }
-
-    * { box-sizing: border-box; }
-    html { -webkit-text-size-adjust: 100%; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--ink);
-      font: 15px/1.55 var(--sans);
-      -webkit-font-smoothing: antialiased;
-    }
-    a { color: var(--primary); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    button { font: inherit; cursor: pointer; color: inherit; }
-    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
-    [hidden] { display: none !important; }
-
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-      height: 44px; padding: 0 20px;
-      border-radius: 999px; border: 1px solid transparent;
-      font-weight: 600; font-size: 14.5px; white-space: nowrap;
-      transition: filter .12s ease, background .12s ease, border-color .12s ease;
-    }
-    .btn.primary { background: var(--primary); color: var(--primary-ink); }
-    .btn.primary:hover { filter: brightness(1.06); }
-    .btn.ghost { background: var(--surface); color: var(--primary); border-color: var(--border-strong); }
-    .btn.ghost:hover { background: var(--primary-soft); }
-    .btn.small { height: 36px; padding: 0 15px; font-size: 13.5px; }
-    .btn:disabled { opacity: .5; cursor: default; filter: none; }
-
-    .topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
-    .bar-inner { max-width: 1080px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand .glyph {
-      width: 30px; height: 30px; border-radius: 9px;
-      display: grid; place-items: center;
-      background: var(--primary); color: var(--primary-ink);
-      font-family: var(--display); font-weight: 700; font-size: 17px;
-    }
-    .brand h1 { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
-    .nav-btn { background: none; border: 0; color: var(--ink-2); font-weight: 600; font-size: 14px; padding: 8px 10px; border-radius: 8px; }
-    .nav-btn:hover { color: var(--ink); background: var(--surface-2); }
-
-    main { max-width: 1080px; margin: 0 auto; padding: 0 24px 72px; }
-    .ask { padding: 34px 0 22px; }
-    .ask-title { margin: 0 0 4px; font-family: var(--display); font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
-    .ask-lede { margin: 0 0 20px; color: var(--ink-2); font-size: 15.5px; max-width: 60ch; }
-    .ask-box {
-      display: flex; align-items: center; gap: 10px;
-      background: var(--surface); border: 1.5px solid var(--border-strong);
-      border-radius: var(--radius); padding: 8px 8px 8px 18px;
-      box-shadow: var(--shadow-sm);
-      transition: border-color .12s ease, box-shadow .12s ease;
-    }
-    .ask-box:focus-within { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
-    .ask-box input {
-      flex: 1 1 auto; min-width: 0; height: 40px; border: 0; background: none;
-      color: var(--ink); font-size: 16px;
-    }
-    .ask-box input:focus { outline: none; }
-    .ask-box input::placeholder { color: var(--ink-3); }
-    .ask-actions { display: flex; gap: 8px; flex: none; }
-
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 16px; }
-    .ctl { display: flex; align-items: center; gap: 8px; }
-    .ctl-label { font-size: 12px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
-    .seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px; gap: 2px; }
-    .seg button { border: 0; background: none; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
-    .seg button[aria-pressed="true"] { background: var(--surface); color: var(--primary); box-shadow: var(--shadow-sm); }
-    .years input { width: 66px; height: 34px; padding: 0 8px; text-align: center; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; }
-    .years .dash { color: var(--ink-3); }
-
-    details.adv, details.grow { margin-top: 14px; }
-    details > summary.disclose {
-      list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-      font-size: 13px; font-weight: 600; color: var(--ink-2); user-select: none;
-    }
-    summary.disclose::-webkit-details-marker { display: none; }
-    summary.disclose::before { content: "›"; font-size: 16px; line-height: 1; transition: transform .12s ease; color: var(--ink-3); }
-    details[open] > summary.disclose::before { transform: rotate(90deg); }
-    select, .field-input {
-      height: 34px; padding: 0 10px; font: inherit; font-size: 13.5px; color: var(--ink);
-      background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px;
-    }
-    select { cursor: pointer; min-width: 150px; }
-    .adv-grid { display: flex; flex-wrap: wrap; gap: 12px 18px; margin-top: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
-    .adv-grid .field { display: flex; flex-direction: column; gap: 5px; }
-    .adv-grid .field > label { font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
-    .adv-grid .field input { width: 88px; }
-
-    .grow-body { margin-top: 12px; display: grid; grid-template-columns: 1fr; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 16px; }
-    .grow-card h3 { margin: 0 0 4px; font-family: var(--display); font-size: 14.5px; font-weight: 700; }
-    .grow-card p { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
-    .inline-form { display: flex; flex-wrap: wrap; gap: 8px; }
-    .inline-form input[type="text"], .inline-form input[type="search"] { flex: 1 1 190px; min-width: 0; height: 38px; padding: 0 12px; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
-    .inline-form input[type="number"] { width: 78px; height: 38px; padding: 0 10px; text-align: center; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
-    .drop-zone {
-      display: flex; align-items: center; justify-content: center; gap: 10px;
-      min-height: 56px; padding: 12px 16px; text-align: center;
-      color: var(--ink-2); background: var(--surface-2);
-      border: 1.5px dashed var(--border-strong); border-radius: 11px; cursor: pointer;
-      transition: border-color .12s ease, background .12s ease, color .12s ease;
-    }
-    .drop-zone:hover, .drop-zone.dragging { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
-    .drop-zone.uploading { cursor: wait; opacity: .7; }
-    .drop-zone .upload-icon { font-size: 20px; line-height: 1; }
-    .drop-zone strong { color: var(--ink); font-weight: 600; }
-    .status-line { font-size: 12.5px; color: var(--ink-3); margin-top: 8px; }
-    .status-line.success { color: var(--ok); }
-    .status-line.error { color: var(--bad); }
-    .divider { height: 1px; background: var(--border); margin: 2px 0; }
-
-    .state {
-      padding: 40px 24px; text-align: center; color: var(--ink-2); font-size: 14.5px;
-      border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface);
-    }
-    .state.error { color: var(--bad); border-style: solid; border-color: var(--bad); text-align: left; }
-    .state.error strong { display: block; margin-bottom: 3px; font-family: var(--display); }
-    .state .big { display: block; font-family: var(--display); font-size: 17px; color: var(--ink); margin-bottom: 6px; }
-    .spinner { display: inline-block; width: 15px; height: 15px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--border-strong); border-top-color: var(--primary); border-radius: 50%; animation: spin .7s linear infinite; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    .section-label { display: flex; align-items: baseline; gap: 10px; margin: 26px 2px 12px; }
-    .section-label h2 { margin: 0; font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
-    .section-label .meta { color: var(--ink-3); font-size: 12.5px; }
-
-    .answer-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; margin-top: 8px; }
-    .answer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
-    .answer-head h2 { margin: 0; font-family: var(--display); font-size: 17px; font-weight: 700; }
-    .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 999px; border: 1px solid transparent; }
-    .badge .dot { width: 8px; height: 8px; border-radius: 50%; }
-    .badge.verified { color: var(--ok); background: var(--ok-soft); }
-    .badge.verified .dot { background: var(--ok); }
-    .badge.partial { color: var(--warn); background: var(--warn-soft); }
-    .badge.partial .dot { background: var(--warn); }
-    .badge.failed { color: var(--bad); background: var(--bad-soft); }
-    .badge.failed .dot { background: var(--bad); }
-    .answer-body { padding: 18px 20px 20px; }
-    .answer { font-size: 15.5px; line-height: 1.7; color: var(--ink); }
-    .answer p { margin: 0 0 12px; }
-    .answer h4 { margin: 16px 0 8px; font-family: var(--display); font-size: 15px; }
-    .answer ul { margin: 0 0 12px; padding-left: 20px; }
-    .answer li { margin-bottom: 4px; }
-    .cite { font-family: var(--mono); font-size: 0.8em; font-weight: 600; color: var(--primary); background: var(--primary-soft); padding: 1px 5px; border-radius: 6px; vertical-align: 1px; cursor: pointer; }
-    .cite:hover { text-decoration: none; filter: brightness(1.05); }
-    .cite.invalid { color: var(--bad); background: transparent; text-decoration: line-through; cursor: help; }
-
-    .callout { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); font-size: 13.5px; color: var(--ink); }
-    .callout strong { color: var(--warn); }
-
-    .claims { margin-top: 18px; }
-    .claims-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-    .claims-head h3, .sources h3, .subhead { margin: 0; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
-    .legend { display: flex; gap: 12px; flex-wrap: wrap; }
-    .legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2); }
-    .legend .dot { width: 8px; height: 8px; border-radius: 50%; }
-    .dot.direct { background: var(--ok); }
-    .dot.cited_unverified { background: var(--warn); }
-    .dot.unsupported { background: var(--bad); }
-    .claim { font-size: 13.5px; line-height: 1.5; padding: 8px 0 8px 12px; border-left: 3px solid var(--border-strong); color: var(--ink-2); }
-    .claim.direct { border-left-color: var(--ok); }
-    .claim.cited_unverified { border-left-color: var(--warn); }
-    .claim.unsupported { border-left-color: var(--bad); }
-    .claim .refs { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
-    .claim .status { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-left: 6px; vertical-align: 1px; }
-    .claim.direct .status { color: var(--ok); }
-    .claim.cited_unverified .status { color: var(--warn); }
-    .claim.unsupported .status { color: var(--bad); }
-
-    .sources { margin-top: 20px; }
-    .sources h3 { margin-bottom: 10px; }
-    .source { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
-    .source .s-num { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--primary); padding-top: 1px; }
-    .source.flash { animation: flash 1.1s ease; border-radius: 8px; }
-    @keyframes flash { 0%, 30% { background: var(--primary-soft); } 100% { background: transparent; } }
-    .source .s-title { font-family: var(--display); font-weight: 600; font-size: 14.5px; line-height: 1.35; color: var(--primary); cursor: pointer; }
-    .source .s-title:hover { text-decoration: underline; }
-    .source .s-sub { font-size: 12.5px; color: var(--ink-3); margin-top: 1px; }
-    .source .s-ctx { margin-top: 5px; font-size: 12.5px; color: var(--ink-2); font-style: italic; padding-left: 10px; border-left: 2px solid var(--border); }
-
-    details.diag { margin-top: 16px; }
-    details.diag > summary.disclose { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
-    .metrics { display: flex; flex-wrap: wrap; gap: 16px 24px; margin-top: 12px; padding-top: 4px; }
-    .metric { display: flex; flex-direction: column; gap: 2px; }
-    .metric .m-val { font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--ink); }
-    .metric .m-lbl { font-size: 11px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
-    .metric.warn .m-val { color: var(--bad); }
-
-    .stack { display: flex; flex-direction: column; gap: 12px; }
-    .result { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 16px 18px; cursor: pointer; transition: border-color .12s ease, transform .08s ease; }
-    .result:hover { border-color: var(--border-strong); transform: translateY(-1px); }
-    .result:active { transform: none; }
-    .result-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-    .result h3 { margin: 0 0 4px; font-family: var(--display); font-size: 16.5px; font-weight: 600; line-height: 1.32; }
-    .result .paper-meta { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
-    .result .paper-meta .dim { color: var(--ink-3); }
-    .score-chip { flex: none; font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--primary); background: var(--primary-soft); padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
-    .snippet { margin: 10px 0 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-    .pills { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-    .pill { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--border); padding: 3px 9px; border-radius: 999px; }
-    a.pill:hover { border-color: var(--border-strong); color: var(--primary); text-decoration: none; }
-    details.breakdown { margin-top: 10px; }
-    details.breakdown > summary.disclose { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
-    .why { margin-top: 8px; font-size: 12.5px; color: var(--ink-3); }
-    .why .lbl { font-weight: 600; color: var(--ink-2); }
-    .signals { margin-top: 10px; display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; }
-    .signals .sig-name { font-size: 12px; color: var(--ink-2); font-family: var(--mono); }
-    .bar-track { height: 6px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
-    .bar-fill { height: 100%; background: var(--primary); }
-    .signals .sig-val { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); text-align: right; }
-
-    .scrim { position: fixed; inset: 0; background: rgba(16, 18, 28, 0.42); z-index: 40; opacity: 0; transition: opacity .18s ease; }
-    .scrim.show { opacity: 1; }
-    .drawer {
-      position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100%);
-      background: var(--surface); border-left: 1px solid var(--border);
-      box-shadow: var(--shadow-lg); z-index: 41;
-      transform: translateX(100%); transition: transform .22s ease;
-      display: flex; flex-direction: column;
-    }
-    .drawer.show { transform: translateX(0); }
-    .drawer-head { padding: 20px 22px 14px; border-bottom: 1px solid var(--border); }
-    .drawer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-    .drawer-close { flex: none; width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2); font-size: 18px; line-height: 1; display: grid; place-items: center; }
-    .drawer-close:hover { color: var(--ink); border-color: var(--border-strong); }
-    .drawer-title { margin: 0 0 6px; font-family: var(--display); font-size: 19px; font-weight: 700; line-height: 1.3; padding-right: 8px; }
-    .drawer-sub { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
-    .drawer-abstract { margin-top: 12px; font-size: 13.5px; line-height: 1.6; color: var(--ink); }
-    .tabs { display: flex; gap: 4px; padding: 10px 16px 0; border-bottom: 1px solid var(--border); }
-    .tab { border: 0; background: none; padding: 10px 12px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; }
-    .tab .count { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); margin-left: 5px; }
-    .tab[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
-    .tab[aria-selected="true"] .count { color: var(--primary); }
-    .drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 16px 22px 28px; }
-    .ref-list { display: flex; flex-direction: column; gap: 12px; }
-    .ref { padding-left: 12px; border-left: 2px solid var(--border-strong); }
-    .ref.resolved { border-left-color: var(--ok); }
-    .ref-title { font-weight: 600; font-size: 14px; line-height: 1.4; color: var(--ink); }
-    .ref-title.link { color: var(--primary); cursor: pointer; }
-    .ref-title.link:hover { text-decoration: underline; }
-    .ref-tags { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-    .tag { font-size: 10.5px; font-family: var(--mono); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--ink-3); }
-    .tag.resolved { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: var(--ok-soft); }
-    .tag.unresolved { color: var(--ink-3); }
-    .ref-ctx { margin-top: 6px; font-size: 12.5px; color: var(--ink-2); font-style: italic; padding-left: 10px; border-left: 2px solid var(--border); }
-    .ref-ctx::before { content: "\201C"; }
-    .ref-ctx::after { content: "\201D"; }
-    .empty-tab { text-align: center; padding: 28px 16px; }
-    .empty-tab .big { display: block; font-family: var(--display); font-size: 15px; color: var(--ink); margin-bottom: 6px; }
-    .empty-tab p { margin: 0 0 14px; font-size: 13px; color: var(--ink-2); }
-
-    .ops-panel { position: fixed; top: 64px; right: 20px; width: min(380px, calc(100% - 32px)); z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 16px 18px 18px; }
-    .ops-panel h2 { margin: 0 0 4px; font-family: var(--display); font-size: 16px; font-weight: 700; }
-    .ops-panel .ops-lede { margin: 0 0 14px; font-size: 12.5px; color: var(--ink-2); }
-    .ops-card + .ops-card { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
-    .ops-card h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
-    .ops-controls { display: flex; gap: 8px; margin-bottom: 10px; }
-    .ops-controls input { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 10px; font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; }
-    .ops-out { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
-    .ops-out .ops-line { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
-    .ops-out .ops-key { color: var(--ink-3); min-width: 108px; }
-    .ops-out.error { color: var(--bad); }
-
-    .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(12px); z-index: 50; background: var(--ink); color: var(--bg); padding: 11px 18px; border-radius: 999px; font-size: 13.5px; font-weight: 500; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; max-width: min(90vw, 460px); }
-    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-    .top-nav { display: flex; align-items: center; gap: 4px; }
-    .nav-btn[aria-pressed="true"] { color: var(--primary); background: var(--primary-soft); }
-
-    #graph-view { padding-top: 30px; }
-    .graph-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
-    .graph-head .ask-title { font-size: 26px; }
-    .graph-head .ask-lede { margin-bottom: 0; }
-    .graph-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 16px 0 14px; }
-    .graph-controls .ctl-label { display: inline-flex; align-items: center; gap: 6px; }
-    #graph-conf-val { font-family: var(--mono); font-size: 11px; color: var(--ink-2); text-transform: none; letter-spacing: 0; }
-    #graph-conf { width: 120px; accent-color: var(--primary); cursor: pointer; }
-    .graph-search { position: relative; flex: 1 1 220px; min-width: 180px; }
-    .graph-search input { width: 100%; height: 36px; padding: 0 12px; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 9px; }
-    .graph-search input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
-    .graph-suggest { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 25; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 11px; box-shadow: var(--shadow-lg); overflow: hidden; max-height: 280px; overflow-y: auto; }
-    .graph-suggest button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 9px 12px; font-size: 13px; line-height: 1.35; color: var(--ink); border-bottom: 1px solid var(--border); }
-    .graph-suggest button:last-child { border-bottom: 0; }
-    .graph-suggest button:hover, .graph-suggest button.active { background: var(--primary-soft); color: var(--primary); }
-    .graph-suggest .sg-sub { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
-    .graph-suggest .sg-empty { padding: 12px; font-size: 12.5px; color: var(--ink-3); }
-
-    .graph-stage { position: relative; height: min(68vh, 620px); min-height: 400px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
-    .graph-svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; background:
-      radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0) 0 0 / 26px 26px; }
-    .graph-svg:active { cursor: grabbing; }
-    .gnode circle { stroke: var(--surface); stroke-width: 1.5px; cursor: pointer; transition: stroke-width .12s ease; }
-    .gnode:hover circle { stroke: var(--ink); stroke-width: 2px; }
-    .gnode.seed circle { stroke: var(--ink); stroke-width: 2.5px; }
-    .gnode text { font: 600 11px/1 var(--sans); fill: var(--ink); pointer-events: none;
-      paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; }
-    .glink { fill: none; }
-    .glink.citation { stroke: var(--ink-3); stroke-opacity: .55; stroke-width: 1.4px; }
-    .glink.semantic { stroke: var(--primary); stroke-opacity: .5; stroke-width: 1.4px; stroke-dasharray: 4 4; }
-    .graph-arrow { fill: var(--ink-3); fill-opacity: .7; }
-
-    .graph-tooltip { position: absolute; z-index: 20; max-width: 260px; padding: 9px 12px; pointer-events: none;
-      background: var(--ink); color: var(--bg); border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 12px; line-height: 1.45; }
-    .graph-tooltip .tt-title { font-weight: 700; font-family: var(--display); display: block; margin-bottom: 2px; }
-    .graph-tooltip .tt-sub { opacity: .75; }
-    .graph-legend { position: absolute; left: 14px; bottom: 14px; z-index: 15; max-width: calc(100% - 28px);
-      display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px;
-      background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(4px);
-      border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow-sm); }
-    .graph-legend .lg-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-2); }
-    .graph-legend .lg-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-    .graph-legend .lg-line { width: 16px; height: 0; flex: none; border-top: 2px solid var(--ink-3); }
-    .graph-legend .lg-line.semantic { border-top-style: dashed; border-top-color: var(--primary); }
-
-    .graph-truncated { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 16;
-      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600;
-      color: var(--warn); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 999px; }
-    .graph-loading { position: absolute; inset: 0; z-index: 18; display: flex; align-items: center; justify-content: center;
-      color: var(--ink-2); font-size: 14px; background: color-mix(in srgb, var(--surface) 70%, transparent); }
-    .graph-empty { position: absolute; inset: 0; z-index: 17; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 8px; text-align: center; padding: 32px; background: var(--surface); }
-    .graph-empty .big { font-family: var(--display); font-size: 18px; color: var(--ink); }
-    .graph-empty p { margin: 0; max-width: 46ch; font-size: 13.5px; color: var(--ink-2); }
-    .graph-empty .graph-empty-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-
-    @media (prefers-reduced-motion: reduce) {
-      .drawer, .scrim, .toast, .result, .btn { transition: none; }
-    }
-
-    @media (max-width: 768px) {
-      .bar-inner, main { padding-left: 16px; padding-right: 16px; }
-      .ask-box { flex-wrap: wrap; padding: 12px; }
-      .ask-box input { flex-basis: 100%; }
-      .ask-actions { width: 100%; }
-      .ask-actions .btn { flex: 1; }
-      .ops-panel { top: 60px; right: 12px; left: 12px; width: auto; }
-      .drawer { width: 100%; }
-      .ask-title { font-size: 24px; }
-      .top-nav .nav-btn { padding: 8px 8px; font-size: 13px; }
-      .graph-head { flex-direction: column; }
-      .graph-controls { gap: 10px 14px; }
-      .graph-search { flex-basis: 100%; }
-      .graph-stage { height: min(64vh, 520px); min-height: 340px; }
-      .graph-legend { font-size: 11px; padding: 8px 10px; }
-    }
-  </style>
+  <title>SciQuery</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext x='16' y='24' font-family='Georgia,serif' font-size='24' font-weight='600' fill='%23b31b1b' text-anchor='middle'%3ES%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="/static/vendor/fonts/STIXTwoText-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="bar-inner">
-      <div class="brand">
-        <span class="glyph" aria-hidden="true">Sc</span>
-        <h1>SciQuery</h1>
-      </div>
-      <nav class="top-nav" aria-label="Views">
-        <button type="button" class="nav-btn" id="nav-ask" aria-pressed="true">Ask</button>
-        <button type="button" class="nav-btn" id="nav-graph" aria-pressed="false">Graph</button>
-        <button type="button" class="nav-btn" id="ops-toggle" aria-expanded="false" aria-controls="ops-panel">Operations</button>
-      </nav>
-    </div>
+    <span class="wordmark">SciQuery</span>
+    <nav class="nav" aria-label="Views">
+      <button type="button" class="nav-link" data-view="read">Read</button>
+      <button type="button" class="nav-link" data-view="ask">Ask</button>
+      <button type="button" class="nav-link" data-view="graph">Graph</button>
+    </nav>
+    <div class="top-spacer"></div>
   </header>
 
-  <main>
-    <div id="ask-view">
-    <section class="ask">
-      <h1 class="ask-title">Ask the literature.</h1>
-      <p class="ask-lede">Get a grounded answer with every claim traced to a source, then dig into who cites whom.</p>
+  <main id="main">
 
-      <form id="ask-form" autocomplete="off">
-        <div class="ask-box">
-          <input id="query" name="query" type="search" required
-                 placeholder="e.g. How does citation-graph expansion affect retrieval recall?">
-          <div class="ask-actions">
+    <!-- ======================= READ ======================= -->
+    <section id="view-read" class="view view-read" hidden>
+      <aside id="library" class="pane library" aria-label="Paper library">
+        <div class="pane-head">
+          <input id="lib-search" type="search" placeholder="Filter the library…"
+                 autocomplete="off" aria-label="Filter papers">
+        </div>
+        <div id="lib-list" class="lib-list" role="listbox" aria-label="Papers"></div>
+        <div class="lib-foot">
+          <label class="dropzone" id="read-drop" for="read-file" role="button" tabindex="0">
+            <span><strong>Add a PDF</strong> — drop it here or browse</span>
+            <input class="visually-hidden" id="read-file" type="file" accept="application/pdf,.pdf">
+          </label>
+          <div class="status-line" id="read-upload-status" role="status" aria-live="polite"></div>
+        </div>
+      </aside>
+
+      <div class="reader" id="reader">
+        <div class="reader-bar">
+          <button type="button" class="tool-btn" id="lib-toggle"
+                  aria-expanded="false" aria-controls="library">Library</button>
+          <div class="reader-title" id="reader-title">No paper focused</div>
+          <div class="reader-tools">
+            <span class="page-ind mono" id="page-ind" hidden>p. – / –</span>
+            <span class="tool-group" id="zoom-tools" hidden>
+              <button type="button" class="tool-btn" id="zoom-out" aria-label="Zoom out">&minus;</button>
+              <button type="button" class="tool-btn" id="zoom-in" aria-label="Zoom in">+</button>
+              <button type="button" class="tool-btn" id="zoom-fit">Fit</button>
+            </span>
+            <button type="button" class="tool-btn narrow-only" id="chat-toggle"
+                    aria-expanded="false" aria-controls="chat">Chat</button>
+          </div>
+        </div>
+        <div class="pdf-scroll" id="pdf-scroll" tabindex="0">
+          <div class="pdf-pages" id="pdf-pages"></div>
+          <div class="reader-state" id="reader-state"></div>
+        </div>
+      </div>
+
+      <aside id="chat" class="pane chat" aria-label="Chat about this paper">
+        <div class="chat-head">
+          <span class="pane-label">On this paper</span>
+          <button type="button" class="tool-btn" id="chat-clear" hidden>Clear</button>
+        </div>
+        <div class="chat-log" id="chat-log" aria-live="polite"></div>
+        <form class="chat-form" id="chat-form">
+          <textarea id="chat-input" rows="1" placeholder="Ask about methods, results, limitations…"
+                    aria-label="Ask about this paper"></textarea>
+          <button type="submit" class="btn primary" id="chat-send">Ask</button>
+        </form>
+      </aside>
+    </section>
+
+    <!-- ======================= ASK ======================= -->
+    <section id="view-ask" class="view view-ask" hidden>
+      <div class="ask-col">
+        <h1 class="ask-title">Ask the literature.</h1>
+        <p class="ask-lede">A grounded synthesis across the corpus — every claim traced to a source, or an honest account of why not.</p>
+
+        <form id="ask-form" autocomplete="off">
+          <div class="ask-box">
+            <input id="ask-query" type="search" required
+                   placeholder="e.g. How does citation-graph expansion affect retrieval recall?">
             <button type="submit" class="btn primary" id="ask-btn">Ask</button>
             <button type="button" class="btn ghost" id="search-btn">Search papers</button>
           </div>
-        </div>
 
-        <div class="controls">
-          <div class="ctl">
-            <span class="ctl-label">Depth</span>
-            <div class="seg" id="mode-seg" role="group" aria-label="Search depth">
-              <button type="button" data-mode="fast" aria-pressed="false">Fast</button>
-              <button type="button" data-mode="balanced" aria-pressed="true">Balanced</button>
-              <button type="button" data-mode="deep" aria-pressed="false">Deep</button>
-            </div>
-          </div>
-          <div class="ctl years">
-            <span class="ctl-label">Years</span>
-            <input id="year-min" type="number" min="1900" max="2100" placeholder="from" inputmode="numeric" aria-label="Year from">
-            <span class="dash">–</span>
-            <input id="year-max" type="number" min="1900" max="2100" placeholder="to" inputmode="numeric" aria-label="Year to">
-          </div>
-        </div>
-
-        <details class="adv">
-          <summary class="disclose">Advanced</summary>
-          <div class="adv-grid">
-            <div class="field">
-              <label for="retrieval-mode">Retrieval channels</label>
-              <select id="retrieval-mode">
-                <option value="hybrid" selected>Hybrid (dense + BM25 + graph)</option>
-                <option value="semantic_only">Semantic (dense only)</option>
-                <option value="baseline_bm25">BM25 (keyword)</option>
-                <option value="graph_expanded">Graph-expanded</option>
-                <option value="citation_only">Citation graph only</option>
-                <option value="ablation_no_graph">Ablation — no graph</option>
-                <option value="ablation_no_reranker">Ablation — no reranker</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="top-k">Results</label>
-              <input id="top-k" type="number" min="1" max="50" value="10" inputmode="numeric">
-            </div>
-            <div class="field">
-              <label for="output-format">Answer format</label>
-              <select id="output-format">
-                <option value="literature_summary" selected>Literature summary</option>
-                <option value="direct_answer">Direct answer</option>
-                <option value="related_work">Related work</option>
-                <option value="method_comparison">Method comparison</option>
-                <option value="research_gap_summary">Research-gap summary</option>
-              </select>
-            </div>
-          </div>
-        </details>
-
-        <details class="grow" id="grow">
-          <summary class="disclose">Grow the corpus</summary>
-          <div class="grow-body">
-            <div class="grow-card">
-              <h3>Add a PDF</h3>
-              <p>Drop a paper to parse, chunk, and index it into the searchable corpus.</p>
-              <label class="drop-zone" id="pdf-drop-zone" for="pdf-file" role="button" tabindex="0">
-                <span class="upload-icon" aria-hidden="true">&#8679;</span>
-                <span><strong>Drop a PDF here</strong> or click to browse <small>(max 50&nbsp;MB)</small></span>
-                <input class="visually-hidden" id="pdf-file" type="file" accept="application/pdf,.pdf">
-              </label>
-              <div class="status-line" id="upload-status" role="status" aria-live="polite"></div>
-            </div>
-            <div class="divider"></div>
-            <div class="grow-card">
-              <h3>Fetch from arXiv</h3>
-              <p>Queue an ingestion job for papers matching a query.</p>
-              <div class="inline-form">
-                <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
-                <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
-                <button type="button" class="btn primary small" id="arxiv-add">Fetch</button>
+          <div class="controls">
+            <div class="ctl">
+              <span class="ctl-label">Depth</span>
+              <div class="seg" id="mode-seg" role="group" aria-label="Search depth">
+                <button type="button" data-mode="fast" aria-pressed="false">Fast</button>
+                <button type="button" data-mode="balanced" aria-pressed="true">Balanced</button>
+                <button type="button" data-mode="deep" aria-pressed="false">Deep</button>
               </div>
-              <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
             </div>
-            <div class="divider"></div>
-            <div class="grow-card">
-              <h3>Expand from references</h3>
-              <p>Pull in the papers your corpus already cites so dangling references resolve.</p>
-              <button type="button" class="btn ghost small" id="expand-btn">Preview expansion</button>
-              <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
+            <div class="ctl years">
+              <span class="ctl-label">Years</span>
+              <input id="year-min" type="number" min="1900" max="2100" placeholder="from" inputmode="numeric" aria-label="Year from">
+              <span class="dash">–</span>
+              <input id="year-max" type="number" min="1900" max="2100" placeholder="to" inputmode="numeric" aria-label="Year to">
             </div>
           </div>
-        </details>
-      </form>
+
+          <details class="fold" id="advanced-fold">
+            <summary>Advanced</summary>
+            <div class="fold-body adv-grid">
+              <div class="field">
+                <label for="retrieval-mode">Retrieval channels</label>
+                <select id="retrieval-mode">
+                  <option value="hybrid" selected>Hybrid (dense + BM25 + graph)</option>
+                  <option value="semantic_only">Semantic (dense only)</option>
+                  <option value="baseline_bm25">BM25 (keyword)</option>
+                  <option value="graph_expanded">Graph-expanded</option>
+                  <option value="citation_only">Citation graph only</option>
+                  <option value="ablation_no_graph">Ablation — no graph</option>
+                  <option value="ablation_no_reranker">Ablation — no reranker</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="top-k">Sources</label>
+                <input id="top-k" type="number" min="1" max="50" value="10" inputmode="numeric">
+              </div>
+              <div class="field">
+                <label for="output-format">Answer format</label>
+                <select id="output-format">
+                  <option value="literature_summary" selected>Literature summary</option>
+                  <option value="direct_answer">Direct answer</option>
+                  <option value="related_work">Related work</option>
+                  <option value="method_comparison">Method comparison</option>
+                  <option value="research_gap_summary">Research-gap summary</option>
+                </select>
+              </div>
+            </div>
+          </details>
+
+          <details class="fold" id="grow-fold">
+            <summary>Grow the corpus</summary>
+            <div class="fold-body grow-body">
+              <div class="grow-card">
+                <h3>Add a PDF</h3>
+                <label class="dropzone" id="ask-drop" for="ask-file" role="button" tabindex="0">
+                  <span><strong>Drop a PDF here</strong> or click to browse (max 50&nbsp;MB)</span>
+                  <input class="visually-hidden" id="ask-file" type="file" accept="application/pdf,.pdf">
+                </label>
+                <div class="status-line" id="ask-upload-status" role="status" aria-live="polite"></div>
+              </div>
+              <div class="grow-card">
+                <h3>Fetch from arXiv</h3>
+                <div class="inline-form">
+                  <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
+                  <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
+                  <button type="button" class="btn ghost" id="arxiv-add">Fetch</button>
+                </div>
+                <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
+              </div>
+              <div class="grow-card">
+                <h3>Expand from references</h3>
+                <p class="grow-note">Pull in the arXiv papers your corpus already cites, so dangling references resolve.</p>
+                <button type="button" class="btn ghost" id="expand-btn">Preview expansion</button>
+                <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
+              </div>
+            </div>
+          </details>
+        </form>
+
+        <div id="ask-result" class="ask-result"></div>
+      </div>
     </section>
 
-    <div id="answer-region"></div>
+    <!-- ======================= GRAPH ======================= -->
+    <section id="view-graph" class="view view-graph" hidden>
+      <div class="graph-stage" id="graph-stage">
+        <svg class="graph-svg" id="graph-svg" role="img" aria-label="Citation and similarity graph"></svg>
 
-    <div id="results-header" hidden>
-      <div class="section-label">
-        <h2>Papers</h2>
-        <span class="meta" id="results-meta"></span>
-      </div>
-    </div>
-    <div id="results-region">
-      <div class="state">
-        <span class="big">Start with a question.</span>
-        Ask for a grounded synthesis, or search papers directly. Every answer links back to the sources it stands on.
-      </div>
-    </div>
-    </div>
-
-    <section id="graph-view" hidden aria-label="Citation graph explorer">
-      <div class="graph-head">
-        <div>
-          <h1 class="ask-title">Map the citations.</h1>
-          <p class="ask-lede" id="graph-lede">The most-connected papers in the corpus. Click a node to grow its neighbourhood, double-click to open it.</p>
-        </div>
-        <button type="button" class="btn ghost small" id="graph-back">Back to Ask</button>
-      </div>
-
-      <div class="graph-controls">
-        <div class="ctl">
-          <span class="ctl-label">Edges</span>
+        <div class="graph-toolbar">
+          <div class="graph-seed">
+            <input id="graph-seed-input" type="search" placeholder="Seed from a paper…"
+                   aria-label="Seed the graph from a paper" autocomplete="off">
+            <div class="suggest" id="graph-suggest" hidden></div>
+          </div>
           <div class="seg" id="graph-edge-seg" role="group" aria-label="Edge types">
             <button type="button" data-edges="both" aria-pressed="true">Both</button>
             <button type="button" data-edges="citation" aria-pressed="false">Citation</button>
             <button type="button" data-edges="semantic" aria-pressed="false">Semantic</button>
           </div>
-        </div>
-        <div class="ctl">
-          <span class="ctl-label">Depth</span>
           <select id="graph-depth" aria-label="Expansion depth">
             <option value="1" selected>1 hop</option>
             <option value="2">2 hops</option>
           </select>
+          <label class="conf-ctl">
+            <span class="ctl-label">conf ≥ <span class="mono" id="graph-conf-val">0.00</span></span>
+            <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
+          </label>
+          <button type="button" class="tool-btn" id="graph-reset">Reset</button>
         </div>
-        <div class="ctl">
-          <label class="ctl-label" for="graph-conf">Min confidence <span id="graph-conf-val">0.00</span></label>
-          <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
-        </div>
-        <div class="ctl graph-search">
-          <input id="graph-search" type="search" placeholder="Seed from a paper…" aria-label="Search papers to seed the graph" autocomplete="off">
-          <div class="graph-suggest" id="graph-suggest" hidden></div>
-        </div>
-        <button type="button" class="btn ghost small" id="graph-reset">Reset</button>
+
+        <div class="graph-legend" id="graph-legend" hidden></div>
+        <div class="graph-note mono" id="graph-note" hidden></div>
+        <div class="graph-state" id="graph-state" hidden></div>
       </div>
 
-      <div class="graph-stage" id="graph-stage">
-        <svg class="graph-svg" id="graph-svg" role="img" aria-label="Force-directed citation graph"></svg>
-        <div class="graph-truncated" id="graph-truncated" hidden></div>
-        <div class="graph-legend" id="graph-legend" hidden></div>
-        <div class="graph-loading" id="graph-loading" hidden><span class="spinner"></span>Building the graph…</div>
-        <div class="graph-empty" id="graph-empty" hidden></div>
-        <div class="graph-tooltip" id="graph-tooltip" hidden></div>
-      </div>
+      <aside class="graph-panel" id="graph-panel" aria-label="Paper detail" hidden></aside>
     </section>
   </main>
-
-  <aside class="ops-panel" id="ops-panel" aria-label="Operations" hidden>
-    <h2>Operations</h2>
-    <p class="ops-lede">Track ingestion jobs and evaluation snapshots.</p>
-    <div class="ops-card">
-      <h3>Ingestion job</h3>
-      <div class="ops-controls">
-        <input id="job-id" type="text" placeholder="job id" aria-label="Job id" autocomplete="off">
-        <button type="button" class="btn ghost small" id="job-check">Check</button>
-      </div>
-      <div class="ops-out" id="job-out">Enter a job id to poll its status.</div>
-    </div>
-    <div class="ops-card">
-      <h3>Corpus snapshots</h3>
-      <div class="ops-controls">
-        <button type="button" class="btn ghost small" id="eval-refresh">Refresh</button>
-      </div>
-      <div class="ops-out" id="eval-out">Refresh to list evaluation corpus snapshots.</div>
-    </div>
-  </aside>
 
   <div class="scrim" id="scrim" hidden></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Paper detail" hidden></aside>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="/static/vendor/d3.v7.min.js"></script>
-  <script>
-  (function () {
-    "use strict";
-
-    var VERIFY = {
-      verified: "Verified", partial: "Partial support", failed: "Unsupported"
-    };
-    var CLAIM_STATUS = {
-      direct: "supported", cited_unverified: "cited · unverified", unsupported: "unsupported"
-    };
-    var SIGNAL_ORDER = ["semantic", "bm25", "graph", "cross_encoder"];
-    var SIGNAL_LABELS = { semantic: "semantic", bm25: "bm25", graph: "graph", cross_encoder: "cross-encoder" };
-    var METHOD_LABELS = { doi: "DOI match", arxiv: "arXiv match", heuristic: "title match" };
-
-    var $ = function (id) { return document.getElementById(id); };
-    var askForm = $("ask-form"), queryInput = $("query");
-    var askBtn = $("ask-btn"), searchBtn = $("search-btn");
-    var modeSeg = $("mode-seg");
-    var answerRegion = $("answer-region"), resultsRegion = $("results-region");
-    var resultsHeader = $("results-header"), resultsMeta = $("results-meta");
-    var drawer = $("drawer"), scrim = $("scrim");
-    var opsPanel = $("ops-panel"), opsToggle = $("ops-toggle");
-    var toast = $("toast");
-
-    var metaCache = {};
-    var activePaperId = null;
-    var jobPollTimer = null;
-    var synthPollTimer = null;
-    var synthPollResolve = null;
-    var uploadDragDepth = 0;
-    var lastFocus = null;
-    var toastTimer = null;
-
-    function esc(v) {
-      return String(v == null ? "" : v)
-        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    }
-    function el(html) {
-      var t = document.createElement("template");
-      t.innerHTML = html.trim();
-      return t.content.firstElementChild;
-    }
-    function idLink(label, value, href) {
-      return el('<a class="pill" href="' + esc(href) + '" target="_blank" rel="noopener">' +
-        esc(label) + ' ' + esc(value) + '</a>');
-    }
-    function num(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n; }
-    function fmtScore(s) { return (typeof s === "number" ? s : 0).toFixed(3); }
-    function fmtMs(v) { return (typeof v === "number") ? (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" : "—"; }
-
-    function loading(msg) { return '<div class="state"><span class="spinner"></span>' + esc(msg) + "</div>"; }
-    function errorState(msg) { return '<div class="state error"><strong>Something went wrong</strong>' + esc(msg) + "</div>"; }
-
-    function showToast(msg) {
-      toast.textContent = msg;
-      toast.hidden = false;
-      requestAnimationFrame(function () { toast.classList.add("show"); });
-      if (toastTimer) clearTimeout(toastTimer);
-      toastTimer = setTimeout(function () {
-        toast.classList.remove("show");
-        setTimeout(function () { toast.hidden = true; }, 220);
-      }, 3600);
-    }
-
-    async function api(path, opts) {
-      opts = opts || {};
-      var res;
-      try {
-        res = await fetch(path, {
-          method: opts.method || "GET",
-          headers: opts.body ? { "Content-Type": "application/json" } : undefined,
-          body: opts.body ? JSON.stringify(opts.body) : undefined
-        });
-      } catch (e) {
-        throw new Error("Network error — is the API running? (" + e.message + ")");
-      }
-      var data = null;
-      try { data = await res.json(); } catch (e) { /* non-JSON */ }
-      if (!res.ok) {
-        var detail = data && data.detail;
-        if (Array.isArray(detail)) detail = detail.map(function (d) { return d.msg || JSON.stringify(d); }).join("; ");
-        throw new Error(detail || (res.status + " " + res.statusText));
-      }
-      return data;
-    }
-
-    function selectedMode() {
-      var active = modeSeg.querySelector('[aria-pressed="true"]');
-      return active ? active.dataset.mode : "balanced";
-    }
-    function readControls() {
-      return {
-        query: queryInput.value.trim(),
-        mode: selectedMode(),
-        retrievalMode: $("retrieval-mode").value,
-        topK: num($("top-k").value) || 10,
-        yearMin: num($("year-min").value),
-        yearMax: num($("year-max").value),
-        format: $("output-format").value
-      };
-    }
-    function metaLine(m) {
-      if (!m) return "";
-      var parts = [];
-      if (m.authors && m.authors.length) parts.push(m.authors.slice(0, 4).join(", ") + (m.authors.length > 4 ? " et al." : ""));
-      var tail = [];
-      if (m.year) tail.push(m.year);
-      if (m.venue) tail.push(m.venue);
-      if (m.source && !m.venue) tail.push(m.source);
-      if (tail.length) parts.push(tail.join(" · "));
-      return parts.join("  ·  ");
-    }
-
-    function baseBody(c) {
-      var body = { query: c.query, retrieval_mode: c.retrievalMode, top_k: c.topK };
-      if (c.yearMin != null) body.year_min = c.yearMin;
-      if (c.yearMax != null) body.year_max = c.yearMax;
-      return body;
-    }
-
-    async function runAsk(ev) {
-      if (ev) ev.preventDefault();
-      var c = readControls();
-      if (!c.query) { queryInput.focus(); return; }
-      askBtn.disabled = true; searchBtn.disabled = true;
-      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + loading("Reading the literature and grounding an answer…");
-      showResultsLoading("Ranking papers…");
-      var searchP = doSearch(c);
-      var synthP = doSynthesize(c);
-      await Promise.allSettled([searchP, synthP]);
-      askBtn.disabled = false; searchBtn.disabled = false;
-    }
-
-    async function runSearch() {
-      var c = readControls();
-      if (!c.query) { queryInput.focus(); return; }
-      askBtn.disabled = true; searchBtn.disabled = true;
-      answerRegion.innerHTML = "";
-      showResultsLoading("Ranking papers…");
-      await doSearch(c);
-      askBtn.disabled = false; searchBtn.disabled = false;
-    }
-
-    function showResultsLoading(msg) {
-      resultsHeader.hidden = true;
-      resultsRegion.innerHTML = loading(msg);
-    }
-
-    async function doSearch(c) {
-      var body = baseBody(c);
-      body.mode = c.mode;
-      body.max_results = c.topK;
-      try {
-        var data = await api("/search", { method: "POST", body: body });
-        var results = (data && data.results) || [];
-        resultsHeader.hidden = false;
-        resultsMeta.textContent = results.length + " paper" + (results.length === 1 ? "" : "s") +
-          " · " + (data.mode || c.retrievalMode) + " · " + (data.operating_mode || c.mode);
-        renderResults(results);
-      } catch (e) {
-        resultsHeader.hidden = true;
-        resultsRegion.innerHTML = errorState(e.message);
-      }
-    }
-
-    async function doSynthesize(c) {
-      var body = baseBody(c);
-      body.output_format = c.format;
-      body.expand_citations = true;
-      body.include_citation_contexts = true;
-      // Prefer the async job resource so long syntheses don't hang a single
-      // fetch; fall back to the synchronous endpoint on an older server (404).
-      var created;
-      try {
-        created = await api("/synthesize/jobs", { method: "POST", body: body });
-      } catch (e) {
-        if (/\b404\b/.test(e.message) || /not found/i.test(e.message)) {
-          return doSynthesizeSync(body);
-        }
-        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
-        return;
-      }
-      if (!created || !created.job_id) return doSynthesizeSync(body);
-      await pollSynthesisJob(created.job_id);
-    }
-
-    async function doSynthesizeSync(body) {
-      try {
-        var data = await api("/synthesize", { method: "POST", body: body });
-        renderAnswer(data);
-      } catch (e) {
-        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
-      }
-    }
-
-    function renderSynthProgress(jobId, sourceCount) {
-      var reading = typeof sourceCount === "number"
-        ? "Reading " + sourceCount + " source" + (sourceCount === 1 ? "" : "s") + "…"
-        : "Reading the literature and grounding an answer…";
-      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' +
-        '<div class="state"><span class="spinner"></span>' + esc(reading) +
-        ' <button type="button" class="btn ghost small" id="synth-cancel" style="margin-left:10px">Cancel</button></div>';
-      var cancelBtn = $("synth-cancel");
-      if (cancelBtn) cancelBtn.addEventListener("click", function () { cancelSynthesisJob(jobId); });
-    }
-
-    function stopSynthPoll() {
-      if (synthPollTimer) { clearTimeout(synthPollTimer); synthPollTimer = null; }
-      if (synthPollResolve) { var r = synthPollResolve; synthPollResolve = null; r(); }
-    }
-
-    async function cancelSynthesisJob(jobId) {
-      try { await api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" }); } catch (e) { /* best effort */ }
-      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' +
-        '<div class="state">Synthesis cancelled.</div>';
-      stopSynthPoll();
-    }
-
-    async function pollSynthesisJob(jobId) {
-      if (synthPollTimer) { clearTimeout(synthPollTimer); synthPollTimer = null; }
-      var job;
-      try {
-        job = await api("/synthesize/jobs/" + encodeURIComponent(jobId));
-      } catch (e) {
-        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(e.message);
-        return;
-      }
-      if (job.status === "pending" || job.status === "running") {
-        var count = job.result && job.result.sources ? job.result.sources.length : undefined;
-        renderSynthProgress(jobId, count);
-        return new Promise(function (resolve) {
-          synthPollResolve = resolve;
-          synthPollTimer = setTimeout(function () {
-            synthPollResolve = null;
-            resolve(pollSynthesisJob(jobId));
-          }, 1500);
-        });
-      }
-      if (job.status === "completed" && job.result) {
-        renderAnswer(job.result);
-      } else if (job.status === "cancelled") {
-        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' +
-          '<div class="state">Synthesis cancelled.</div>';
-      } else {
-        var msg = job.error || (job.failure_code ? "Synthesis failed (" + job.failure_code + ")." : "Synthesis failed.");
-        answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>' + errorState(msg);
-      }
-    }
-
-    function renderResults(results) {
-      resultsRegion.innerHTML = "";
-      if (!results.length) {
-        resultsRegion.innerHTML = '<div class="state"><span class="big">No papers matched.</span>' +
-          'Try another phrasing, a wider year range, or grow the corpus above.</div>';
-        return;
-      }
-      var wrap = document.createElement("div");
-      wrap.className = "stack";
-      results.forEach(function (item) { wrap.appendChild(resultCard(item)); });
-      resultsRegion.appendChild(wrap);
-      var ids = [];
-      results.forEach(function (r) { if (ids.indexOf(r.paper_id) < 0) ids.push(r.paper_id); });
-      ids.forEach(enrichMeta);
-    }
-
-    function resultCard(item) {
-      var card = el('<article class="result" tabindex="0"></article>');
-      card.dataset.paperId = item.paper_id;
-      card.appendChild(el(
-        '<div class="result-top"><div style="min-width:0">' +
-          '<h3 data-role="title">' + esc(item.paper_id) + '</h3>' +
-          '<div class="paper-meta" data-role="meta"><span class="dim">' + esc(item.paper_id) + '</span></div>' +
-        '</div><span class="score-chip" title="Fused retrieval score">' + fmtScore(item.score) + '</span></div>'
-      ));
-      if (item.text) card.appendChild(el('<p class="snippet">' + esc(item.text) + '</p>'));
-      card.appendChild(el('<div class="pills" data-role="pills"></div>'));
-      if (item.explanation) card.appendChild(el('<div class="why"><span class="lbl">Why this ranked</span> · ' + esc(item.explanation) + '</div>'));
-
-      var breakdown = item.score_breakdown || {};
-      var keys = SIGNAL_ORDER.filter(function (k) { return k in breakdown; });
-      Object.keys(breakdown).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
-      if (keys.length) {
-        var det = el('<details class="breakdown"><summary class="disclose">Score breakdown</summary></details>');
-        var grid = document.createElement("div");
-        grid.className = "signals";
-        var max = 0;
-        keys.forEach(function (k) { max = Math.max(max, Math.abs(breakdown[k] || 0)); });
-        if (max <= 0) max = 1;
-        keys.forEach(function (k) {
-          var v = breakdown[k] || 0;
-          var pct = Math.max(0, Math.min(100, (Math.abs(v) / max) * 100));
-          grid.appendChild(el('<div class="sig-name">' + esc(SIGNAL_LABELS[k] || k) + '</div>'));
-          grid.appendChild(el('<div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>'));
-          grid.appendChild(el('<div class="sig-val">' + v.toFixed(3) + '</div>'));
-        });
-        det.appendChild(grid);
-        det.addEventListener("click", function (e) { e.stopPropagation(); });
-        card.appendChild(det);
-      }
-
-      card.addEventListener("click", function () { openDetail(item.paper_id); });
-      card.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail(item.paper_id); }
-      });
-      if (metaCache[item.paper_id]) applyMetaToCard(card, metaCache[item.paper_id]);
-      return card;
-    }
-
-    function applyMetaToCard(card, m) {
-      if (!m) return;
-      var titleEl = card.querySelector('[data-role="title"]');
-      var metaEl = card.querySelector('[data-role="meta"]');
-      var pillsEl = card.querySelector('[data-role="pills"]');
-      if (m.title) titleEl.textContent = m.title;
-      var line = metaLine(m);
-      metaEl.innerHTML = line ? esc(line) : '<span class="dim">' + esc(m.paper_id) + '</span>';
-      if (pillsEl) {
-        pillsEl.innerHTML = "";
-        if (m.arxiv_id) pillsEl.appendChild(idLink("arXiv", m.arxiv_id, "https://arxiv.org/abs/" + encodeURIComponent(m.arxiv_id)));
-        if (m.doi) pillsEl.appendChild(idLink("DOI", m.doi, "https://doi.org/" + encodeURIComponent(m.doi)));
-        if (m.field_of_study) pillsEl.appendChild(el('<span class="pill">' + esc(m.field_of_study) + '</span>'));
-      }
-    }
-
-    async function enrichMeta(paperId) {
-      if (!(paperId in metaCache)) {
-        try { metaCache[paperId] = await api("/papers/" + encodeURIComponent(paperId)); }
-        catch (e) { metaCache[paperId] = false; }
-      }
-      var m = metaCache[paperId];
-      if (!m) return;
-      resultsRegion.querySelectorAll('.result[data-paper-id]').forEach(function (c) {
-        if (c.dataset.paperId === paperId) applyMetaToCard(c, m);
-      });
-    }
-
-    function renderAnswer(data) {
-      var sources = data.sources || [];
-      var claims = data.claims || [];
-      var dbg = data.retrieval_debug || {};
-      var vs = data.verification_status;
-
-      var card = el('<article class="answer-card"></article>');
-      var badge = vs ? '<span class="badge ' + esc(vs) + '"><span class="dot"></span>' + esc(VERIFY[vs] || vs) + '</span>' : '';
-      card.appendChild(el('<div class="answer-head"><h2>Answer</h2>' + badge + '</div>'));
-      var body = el('<div class="answer-body"></div>');
-
-      var ans = el('<div class="answer"></div>');
-      ans.innerHTML = renderMarkdownish(data.answer || "", sources.length);
-      body.appendChild(ans);
-
-      var coverage = data.coverage, caveats = data.caveats;
-      if (coverage) body.appendChild(el('<div class="callout"><strong>Coverage.</strong> ' + esc(coverage) + '</div>'));
-      if (caveats) {
-        var list = Array.isArray(caveats) ? caveats.join(" ") : caveats;
-        body.appendChild(el('<div class="callout"><strong>Caveats.</strong> ' + esc(list) + '</div>'));
-      }
-
-      if (claims.length) {
-        var cl = el('<div class="claims"></div>');
-        cl.appendChild(el(
-          '<div class="claims-head"><h3>Claim support (' + claims.length + ')</h3><div class="legend">' +
-          '<span><span class="dot direct"></span>supported</span>' +
-          '<span><span class="dot cited_unverified"></span>cited · unverified</span>' +
-          '<span><span class="dot unsupported"></span>unsupported</span></div></div>'
-        ));
-        claims.forEach(function (cm) {
-          var st = cm.support_status || "unsupported";
-          var refs = (cm.source_ids || []).join(", ");
-          cl.appendChild(el('<div class="claim ' + esc(st) + '">' + esc(cm.claim) +
-            (refs ? ' <span class="refs">' + esc(refs) + '</span>' : '') +
-            '<span class="status">' + esc(CLAIM_STATUS[st] || st) + '</span></div>'));
-        });
-        body.appendChild(cl);
-      }
-
-      var src = el('<div class="sources"></div>');
-      src.appendChild(el('<h3>Sources (' + sources.length + ')</h3>'));
-      if (!sources.length) {
-        src.appendChild(el('<div class="ref-ctx" style="border:0;padding:0;font-style:normal;color:var(--ink-3)">No sources grounded this answer.</div>'));
-      } else {
-        sources.forEach(function (s, i) {
-          var n = i + 1;
-          var node = el('<div class="source" id="src-' + n + '"></div>');
-          node.appendChild(el('<div class="s-num">S' + n + '</div>'));
-          var main = el('<div style="min-width:0"></div>');
-          var titleEl = el('<div class="s-title">' + esc(s.title || s.paper_id) + '</div>');
-          titleEl.addEventListener("click", function () { openDetail(s.paper_id); });
-          main.appendChild(titleEl);
-          var sub = [];
-          if (s.authors && s.authors.length) sub.push(s.authors.slice(0, 3).join(", ") + (s.authors.length > 3 ? " et al." : ""));
-          if (s.year) sub.push(s.year);
-          if (s.doi) sub.push(s.doi);
-          if (typeof s.retrieval_score === "number") sub.push("score " + s.retrieval_score.toFixed(3));
-          if (sub.length) main.appendChild(el('<div class="s-sub">' + esc(sub.join(" · ")) + '</div>'));
-          if (s.citation_context) main.appendChild(el('<div class="s-ctx">' + esc(s.citation_context) + '</div>'));
-          node.appendChild(main);
-          src.appendChild(node);
-        });
-      }
-      body.appendChild(src);
-
-      var diag = el('<details class="diag"><summary class="disclose">Timing & diagnostics</summary></details>');
-      var metrics = el('<div class="metrics"></div>');
-      metrics.appendChild(metric(fmtMs(dbg.retrieval_ms), "Retrieval"));
-      metrics.appendChild(metric(fmtMs(dbg.synthesis_ms), "Synthesis"));
-      if (typeof dbg.retrieved_count === "number") metrics.appendChild(metric(String(dbg.retrieved_count), "Retrieved"));
-      var hr = data.hallucination_rate;
-      if (typeof hr === "number") metrics.appendChild(metric((hr * 100).toFixed(0) + "%", "Hallucination", hr > 0));
-      if (dbg.mode) metrics.appendChild(metric(String(dbg.mode), "Mode"));
-      diag.appendChild(metrics);
-      body.appendChild(diag);
-
-      card.appendChild(body);
-      answerRegion.innerHTML = '<div class="section-label"><h2>Answer</h2></div>';
-      answerRegion.appendChild(card);
-
-      card.querySelectorAll(".cite[data-src]").forEach(function (a) {
-        a.addEventListener("click", function () {
-          var target = $("src-" + a.dataset.src);
-          if (!target) return;
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
-          target.classList.remove("flash");
-          void target.offsetWidth;
-          target.classList.add("flash");
-        });
-      });
-    }
-
-    function metric(val, lbl, warn) {
-      return el('<div class="metric' + (warn ? ' warn' : '') + '"><span class="m-val">' +
-        esc(val) + '</span><span class="m-lbl">' + esc(lbl) + '</span></div>');
-    }
-
-    function renderMarkdownish(text, sourceCount) {
-      var blocks = text.replace(/\r\n/g, "\n").split(/\n{2,}/);
-      return blocks.map(function (block) {
-        var lines = block.split("\n");
-        if (lines.every(function (l) { return /^\s*[-*]\s+/.test(l) || l.trim() === ""; }) &&
-            lines.some(function (l) { return /^\s*[-*]\s+/.test(l); })) {
-          var items = lines.filter(function (l) { return /^\s*[-*]\s+/.test(l); })
-            .map(function (l) { return "<li>" + inline(l.replace(/^\s*[-*]\s+/, ""), sourceCount) + "</li>"; });
-          return "<ul>" + items.join("") + "</ul>";
-        }
-        var h = block.match(/^\s*(#{1,6})\s+(.*)$/);
-        if (h && lines.length === 1) return "<h4>" + inline(h[2], sourceCount) + "</h4>";
-        return "<p>" + lines.map(function (l) { return inline(l, sourceCount); }).join("<br>") + "</p>";
-      }).join("");
-    }
-    function inline(text, sourceCount) {
-      var out = esc(text).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-      out = out.replace(/\[S(\d+)\]/g, function (_, n) {
-        var idx = parseInt(n, 10);
-        var valid = idx >= 1 && idx <= sourceCount;
-        return '<span class="cite' + (valid ? '' : ' invalid') + '"' +
-          (valid ? ' data-src="' + idx + '" title="Jump to source S' + idx + '"' : ' title="Unresolved citation"') +
-          '>[S' + n + ']</span>';
-      });
-      return out;
-    }
-
-    async function openDetail(paperId) {
-      activePaperId = paperId;
-      lastFocus = document.activeElement;
-      drawer.hidden = false; scrim.hidden = false;
-      requestAnimationFrame(function () { drawer.classList.add("show"); scrim.classList.add("show"); });
-      drawer.innerHTML = '<div class="drawer-body">' + loading("Loading paper…") + '</div>';
-
-      try {
-        var paper = await api("/papers/" + encodeURIComponent(paperId));
-        metaCache[paperId] = paper;
-        var citations = await api("/papers/" + encodeURIComponent(paperId) + "/citations").catch(function () { return []; });
-        var citedBy = await api("/papers/" + encodeURIComponent(paperId) + "/cited-by").catch(function () { return []; });
-        if (activePaperId !== paperId) return;
-        renderDetail(paper, citations || [], citedBy || []);
-      } catch (e) {
-        drawer.innerHTML = '<div class="drawer-head"><div class="drawer-top"><div></div>' + closeBtnHtml() + '</div></div>' +
-          '<div class="drawer-body">' + errorState(e.message) + '</div>';
-        wireDrawerChrome();
-      }
-    }
-
-    function closeBtnHtml() {
-      return '<button type="button" class="drawer-close" id="drawer-close" aria-label="Close">&times;</button>';
-    }
-
-    function renderDetail(paper, citations, citedBy) {
-      var sub = metaLine(paper);
-      var head = el('<div class="drawer-head"></div>');
-      head.appendChild(el('<div class="drawer-top"><h2 class="drawer-title">' + esc(paper.title || paper.paper_id) + '</h2>' + closeBtnHtml() + '</div>'));
-      if (sub) head.appendChild(el('<div class="drawer-sub">' + esc(sub) + '</div>'));
-      var pills = el('<div class="pills" style="margin-top:10px"></div>');
-      if (paper.arxiv_id) pills.appendChild(idLink("arXiv", paper.arxiv_id, "https://arxiv.org/abs/" + encodeURIComponent(paper.arxiv_id)));
-      if (paper.doi) pills.appendChild(idLink("DOI", paper.doi, "https://doi.org/" + encodeURIComponent(paper.doi)));
-      pills.appendChild(el('<span class="pill">' + esc(paper.paper_id) + '</span>'));
-      head.appendChild(pills);
-      var exploreBtn = el('<button type="button" class="btn ghost small" style="margin-top:12px">Explore in graph</button>');
-      exploreBtn.addEventListener("click", function () { closeDrawer(); openGraphSeeded(paper.paper_id, paper.title); });
-      head.appendChild(exploreBtn);
-      if (paper.abstract) head.appendChild(el('<div class="drawer-abstract">' + esc(paper.abstract) + '</div>'));
-
-      var tabs = el('<div class="tabs" role="tablist"></div>');
-      tabs.appendChild(el('<button type="button" class="tab" role="tab" data-tab="refs" aria-selected="true">References <span class="count">' + citations.length + '</span></button>'));
-      tabs.appendChild(el('<button type="button" class="tab" role="tab" data-tab="citedby" aria-selected="false">Cited by <span class="count">' + citedBy.length + '</span></button>'));
-
-      var bodyEl = el('<div class="drawer-body"></div>');
-      var refsPane = el('<div data-pane="refs"></div>');
-      var citedPane = el('<div data-pane="citedby" hidden></div>');
-      renderRefs(refsPane, citations, "out");
-      renderRefs(citedPane, citedBy, "in");
-      bodyEl.appendChild(refsPane);
-      bodyEl.appendChild(citedPane);
-
-      drawer.innerHTML = "";
-      drawer.appendChild(head);
-      drawer.appendChild(tabs);
-      drawer.appendChild(bodyEl);
-
-      tabs.querySelectorAll(".tab").forEach(function (tab) {
-        tab.addEventListener("click", function () {
-          tabs.querySelectorAll(".tab").forEach(function (t) { t.setAttribute("aria-selected", String(t === tab)); });
-          bodyEl.querySelectorAll("[data-pane]").forEach(function (p) { p.hidden = p.dataset.pane !== tab.dataset.tab; });
-        });
-      });
-      wireDrawerChrome();
-    }
-
-    function renderRefs(pane, items, dir) {
-      pane.innerHTML = "";
-      if (!items.length) {
-        if (dir === "out") {
-          var empty = el('<div class="empty-tab"><span class="big">No references resolved yet.</span>' +
-            '<p>This paper has no parsed references linked to the corpus. Pull in the works it cites to connect them.</p></div>');
-          var btn = el('<button type="button" class="btn primary small">Expand corpus</button>');
-          btn.addEventListener("click", startExpand);
-          empty.appendChild(btn);
-          pane.appendChild(empty);
-        } else {
-          pane.appendChild(el('<div class="empty-tab"><span class="big">Not cited in the corpus yet.</span>' +
-            '<p>No corpus paper cites this one. As you ingest more papers, incoming citations will appear here.</p></div>'));
-        }
-        return;
-      }
-      var list = el('<div class="ref-list"></div>');
-      items.forEach(function (c) { list.appendChild(refRow(c, dir)); });
-      pane.appendChild(list);
-    }
-
-    function refRow(c, dir) {
-      var resolvedId = dir === "out" ? c.cited_paper_id : c.citing_paper_id;
-      var resolvedTitle = dir === "out" ? c.cited_title : c.citing_title;
-      var title = resolvedTitle || c.normalized_title || c.raw_reference ||
-        (dir === "out" ? "Unresolved reference" : resolvedId);
-      var canLink = !!resolvedId;
-
-      var node = el('<div class="ref' + (canLink ? ' resolved' : '') + '"></div>');
-      var titleEl = el('<div class="ref-title' + (canLink ? ' link' : '') + '">' + esc(title) + '</div>');
-      if (canLink) titleEl.addEventListener("click", function () { openDetail(resolvedId); });
-      node.appendChild(titleEl);
-
-      var tags = el('<div class="ref-tags"></div>');
-      if (canLink) {
-        var conf = typeof c.resolution_confidence === "number" ? " · " + Math.round(c.resolution_confidence * 100) + "%" : "";
-        tags.appendChild(el('<span class="tag resolved">' + esc(METHOD_LABELS[c.resolution_method] || c.resolution_method || "resolved") + conf + '</span>'));
-      } else if (dir === "out") {
-        tags.appendChild(el('<span class="tag unresolved">unresolved</span>'));
-      }
-      if (c.citation_marker) tags.appendChild(el('<span class="tag">[' + esc(c.citation_marker) + ']</span>'));
-      if (c.year) tags.appendChild(el('<span class="tag">' + esc(c.year) + '</span>'));
-      if (c.section_name) tags.appendChild(el('<span class="tag">' + esc(c.section_name) + '</span>'));
-      if (c.intent) tags.appendChild(el('<span class="tag">' + esc(c.intent) + '</span>'));
-      if (tags.children.length) node.appendChild(tags);
-
-      var ctx = c.context_sentence || c.context_paragraph;
-      if (ctx) node.appendChild(el('<div class="ref-ctx">' + esc(ctx) + '</div>'));
-      return node;
-    }
-
-    function wireDrawerChrome() {
-      var closeEl = $("drawer-close");
-      if (closeEl) { closeEl.addEventListener("click", closeDrawer); closeEl.focus(); }
-    }
-    function closeDrawer() {
-      activePaperId = null;
-      drawer.classList.remove("show"); scrim.classList.remove("show");
-      setTimeout(function () { drawer.hidden = true; scrim.hidden = true; drawer.innerHTML = ""; }, 220);
-      if (lastFocus && lastFocus.focus) lastFocus.focus();
-    }
-
-    function setStatus(node, msg, kind) {
-      node.textContent = msg;
-      node.className = "status-line" + (kind ? " " + kind : "");
-    }
-
-    var pdfInput = $("pdf-file"), pdfDropZone = $("pdf-drop-zone"), uploadStatus = $("upload-status");
-    async function uploadPdf(file) {
-      if (!file) return;
-      var isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
-      if (!isPdf) { setStatus(uploadStatus, "Choose a PDF file.", "error"); return; }
-      if (file.size > 50 * 1024 * 1024) { setStatus(uploadStatus, "That PDF is larger than 50 MB.", "error"); return; }
-      pdfDropZone.classList.add("uploading");
-      pdfDropZone.setAttribute("aria-busy", "true");
-      pdfInput.disabled = true;
-      setStatus(uploadStatus, "Ingesting " + file.name + "…");
-      var body = new FormData();
-      body.append("file", file, file.name);
-      try {
-        var res = await fetch("/ingest/upload", { method: "POST", body: body });
-        var data = null;
-        try { data = await res.json(); } catch (e) { /* non-JSON */ }
-        if (!res.ok) throw new Error((data && data.detail) || (res.status + " " + res.statusText));
-        setStatus(uploadStatus, "Added " + file.name + " · " + data.chunks + " searchable chunks", "success");
-        openDetail(data.paper_id);
-      } catch (e) {
-        setStatus(uploadStatus, "Upload failed: " + e.message, "error");
-      } finally {
-        pdfDropZone.classList.remove("uploading", "dragging");
-        pdfDropZone.removeAttribute("aria-busy");
-        pdfInput.disabled = false;
-        pdfInput.value = "";
-      }
-    }
-
-    async function addFromArxiv() {
-      var query = $("arxiv-query").value.trim();
-      var max = num($("arxiv-max").value) || 10;
-      var status = $("arxiv-status");
-      if (!query) { setStatus(status, "Enter a query to fetch.", "error"); return; }
-      setStatus(status, "Queuing arXiv job…");
-      try {
-        var data = await api("/ingest/source", { method: "POST", body: { source: "arxiv", query: query, max_results: max } });
-        setStatus(status, "Job queued — tracking in Operations.", "success");
-        trackJob(data.job_id);
-      } catch (e) {
-        setStatus(status, "Could not queue: " + e.message, "error");
-      }
-    }
-
-    async function startExpand() {
-      var status = $("expand-status");
-      $("grow").open = true;
-      setStatus(status, "Estimating expansion…");
-      var preview;
-      try {
-        preview = await api("/ingest/expand", { method: "POST", body: { dry_run: true } });
-      } catch (e) {
-        setStatus(status, "Preview failed: " + e.message, "error");
-        return;
-      }
-      var candidates = preview.arxiv_candidate_count != null ? preview.arxiv_candidate_count : (preview.candidate_count || 0);
-      if (!candidates) {
-        setStatus(status, "No arXiv-identified references to pull in yet.", "");
-        return;
-      }
-      if (!window.confirm("Ingest " + candidates + " arXiv paper(s) referenced by the corpus?")) {
-        setStatus(status, "Expansion cancelled.", "");
-        return;
-      }
-      setStatus(status, "Starting expansion job…");
-      try {
-        var run = await api("/ingest/expand", { method: "POST", body: { dry_run: false } });
-        if (run.job_id) {
-          setStatus(status, "Expansion running — tracking in Operations.", "success");
-          trackJob(run.job_id);
-        } else {
-          setStatus(status, run.detail || "Nothing to expand.", "");
-        }
-      } catch (e) {
-        setStatus(status, "Expansion failed: " + e.message, "error");
-      }
-    }
-
-    function trackJob(jobId) {
-      if (!jobId) return;
-      $("job-id").value = jobId;
-      openOps(true);
-      checkJob(false);
-      showToast("Job " + jobId.slice(0, 8) + "… queued");
-    }
-
-    function opsLine(key, value) {
-      return '<div class="ops-line"><span class="ops-key">' + esc(key) + '</span><span>' + esc(value) + '</span></div>';
-    }
-    function renderJob(job) {
-      var terminal = job.status !== "pending" && job.status !== "running";
-      var problem = job.status === "failed" || job.status === "interrupted";
-      var html = opsLine("Status", job.status) +
-        opsLine("Source", job.source || "—") +
-        opsLine("Discovered", job.papers_discovered) +
-        opsLine("Downloaded", job.papers_downloaded) +
-        opsLine("Processed", job.papers_processed) +
-        opsLine("Failed", job.papers_failed);
-      if (job.error_log && job.error_log.length) html += opsLine("Errors", job.error_log.join(" · "));
-      var jobOut = $("job-out");
-      jobOut.className = problem ? "ops-out error" : "ops-out";
-      jobOut.innerHTML = html;
-      return terminal;
-    }
-    async function checkJob(poll) {
-      var id = $("job-id").value.trim();
-      var jobOut = $("job-out");
-      if (jobPollTimer) { clearTimeout(jobPollTimer); jobPollTimer = null; }
-      if (!id) { jobOut.className = "ops-out"; jobOut.textContent = "Enter a job id to poll its status."; return; }
-      if (!poll) jobOut.textContent = "Checking…";
-      try {
-        var job = await api("/jobs/" + encodeURIComponent(id));
-        var terminal = renderJob(job);
-        if (!terminal) jobPollTimer = setTimeout(function () { checkJob(true); }, 1500);
-      } catch (e) {
-        jobOut.className = "ops-out error";
-        jobOut.textContent = e.message;
-      }
-    }
-    async function refreshEval() {
-      var evalOut = $("eval-out");
-      evalOut.className = "ops-out";
-      evalOut.textContent = "Loading…";
-      try {
-        var snapshots = await api("/evaluate/corpus-snapshots");
-        if (!snapshots || !snapshots.length) { evalOut.textContent = "No corpus snapshots recorded yet."; return; }
-        evalOut.innerHTML = snapshots.map(function (s) {
-          return opsLine(s.name || s.snapshot_id, s.member_count + " papers · " + (s.sealed ? "sealed" : "open"));
-        }).join("");
-      } catch (e) {
-        evalOut.className = "ops-out error";
-        evalOut.textContent = e.message;
-      }
-    }
-    function openOps(force) {
-      var open = force === true ? true : opsPanel.hidden;
-      opsPanel.hidden = !open;
-      opsToggle.setAttribute("aria-expanded", String(open));
-    }
-
-    var FIELD_PALETTE = ["#5457e6", "#1f9d8f", "#d9a12a", "#d9587a", "#8b6ff0",
-                         "#3f9e57", "#2b8fce", "#e0774f", "#c65bb5", "#5a8f3c"];
-    var FIELD_UNKNOWN = "#9aa2b8";
-    var G = {
-      inited: false, loaded: false, edgeTypes: "both", depth: 1, minConf: 0, seed: null,
-      nodes: [], links: [], byId: {}, linkIds: {}, pendingTitle: null,
-      fieldColors: {}, fieldOrder: [], maxDeg: 1, labelCut: 1, clickTimer: null,
-      svg: null, sim: null, stage: null, zoom: null, zoomLayer: null,
-      linkG: null, nodeG: null, linkSel: null, nodeSel: null, searchTimer: null
-    };
-
-    function fieldColor(field) {
-      if (!field) return FIELD_UNKNOWN;
-      if (!(field in G.fieldColors)) {
-        G.fieldColors[field] = FIELD_PALETTE[G.fieldOrder.length % FIELD_PALETTE.length];
-        G.fieldOrder.push(field);
-      }
-      return G.fieldColors[field];
-    }
-    function deg(d) { return (d.in_citations || 0) + (d.out_citations || 0); }
-    function radius(d) {
-      var s = Math.sqrt(deg(d)) / Math.sqrt(G.maxDeg || 1);
-      return 7 + s * 15;
-    }
-    function labelFor(d) {
-      var t = d.title || d.paper_id;
-      return t.length > 30 ? t.slice(0, 29) + "…" : t;
-    }
-    function persistentLabel(d) { return d.paper_id === G.seed || deg(d) >= G.labelCut; }
-
-    function initGraph() {
-      if (G.inited) return;
-      if (typeof d3 === "undefined") { showToast("Graph library failed to load."); return; }
-      G.stage = $("graph-stage");
-      G.svg = d3.select("#graph-svg");
-      var defs = G.svg.append("defs");
-      defs.append("marker")
-        .attr("id", "graph-arrow").attr("viewBox", "0 -5 10 10")
-        .attr("refX", 8).attr("refY", 0)
-        .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto")
-        .append("path").attr("class", "graph-arrow").attr("d", "M0,-4L8,0L0,4");
-      G.zoomLayer = G.svg.append("g");
-      G.linkG = G.zoomLayer.append("g");
-      G.nodeG = G.zoomLayer.append("g");
-      resizeGraph();
-      G.sim = d3.forceSimulation()
-        .force("link", d3.forceLink().id(function (d) { return d.paper_id; }).distance(74).strength(0.35))
-        .force("charge", d3.forceManyBody().strength(-230))
-        .force("center", d3.forceCenter(G.w / 2, G.h / 2))
-        .force("collide", d3.forceCollide().radius(function (d) { return (d.__r || 8) + 6; }))
-        .on("tick", ticked);
-      G.zoom = d3.zoom().scaleExtent([0.2, 4]).on("zoom", function (ev) {
-        G.zoomLayer.attr("transform", ev.transform);
-      });
-      G.svg.call(G.zoom).on("dblclick.zoom", null);
-      G.inited = true;
-    }
-    function resizeGraph() {
-      if (!G.stage) return;
-      var r = G.stage.getBoundingClientRect();
-      if (r.width > 0) { G.w = r.width; G.h = r.height; }
-      if (G.sim) G.sim.force("center", d3.forceCenter(G.w / 2, G.h / 2));
-    }
-
-    function dragBehavior(sim) {
-      return d3.drag()
-        .on("start", function (ev, d) { if (!ev.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; d._dragged = false; })
-        .on("drag", function (ev, d) { d.fx = ev.x; d.fy = ev.y; d._dragged = true; })
-        .on("end", function (ev, d) { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; });
-    }
-    function bindNodeEvents(sel) {
-      sel.on("click", function (ev, d) {
-        if (d._dragged) { d._dragged = false; return; }
-        if (G.clickTimer) return;
-        G.clickTimer = setTimeout(function () { G.clickTimer = null; expandNode(d); }, 240);
-      }).on("dblclick", function (ev, d) {
-        ev.stopPropagation();
-        if (G.clickTimer) { clearTimeout(G.clickTimer); G.clickTimer = null; }
-        openDetail(d.paper_id);
-      }).on("mouseover", function (ev, d) { showGraphTip(ev, d); })
-        .on("mousemove", moveGraphTip)
-        .on("mouseout", function () { $("graph-tooltip").hidden = true; });
-    }
-    function expandNode(d) { G.pendingTitle = d.title; loadGraph({ seed: d.paper_id, merge: true }); }
-
-    function trimEnd(d) {
-      var dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-      var dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      var pad = (d.target.__r || 8) + (d.type === "citation" ? 7 : 2);
-      return { x: d.target.x - dx / dist * pad, y: d.target.y - dy / dist * pad };
-    }
-    function ticked() {
-      if (G.linkSel) {
-        G.linkSel.each(function (d) {
-          var p = trimEnd(d);
-          d3.select(this).attr("x1", d.source.x).attr("y1", d.source.y).attr("x2", p.x).attr("y2", p.y);
-        });
-      }
-      if (G.nodeSel) G.nodeSel.attr("transform", function (d) { return "translate(" + d.x + "," + d.y + ")"; });
-    }
-
-    function nodeInit(n) {
-      var base = G.seed ? G.byId[G.seed] : null;
-      n.x = (base ? base.x : G.w / 2) + (Math.random() - 0.5) * 90;
-      n.y = (base ? base.y : G.h / 2) + (Math.random() - 0.5) * 90;
-    }
-    function addNode(raw) {
-      var ex = G.byId[raw.paper_id];
-      if (ex) {
-        ex.title = raw.title; ex.year = raw.year; ex.field_of_study = raw.field_of_study;
-        ex.arxiv_id = raw.arxiv_id; ex.doi = raw.doi;
-        ex.in_citations = raw.in_citations; ex.out_citations = raw.out_citations;
-        return;
-      }
-      nodeInit(raw);
-      G.byId[raw.paper_id] = raw;
-      G.nodes.push(raw);
-    }
-    function addLink(raw) {
-      var id = raw.source + "|" + raw.target + "|" + raw.type;
-      if (G.linkIds[id]) return;
-      G.linkIds[id] = true;
-      G.links.push({ _id: id, type: raw.type, confidence: raw.confidence, direction: raw.direction,
-                     source: raw.source, target: raw.target });
-    }
-    function ingest(data, replace) {
-      if (replace) { G.nodes = []; G.links = []; G.byId = {}; G.linkIds = {}; }
-      (data.nodes || []).forEach(addNode);
-      (data.edges || []).forEach(addLink);
-    }
-
-    function currentParams(seed) {
-      var p = { edge_types: G.edgeTypes, depth: G.depth, min_confidence: G.minConf, limit: 150 };
-      if (seed) p.seed = seed;
-      return "?" + Object.keys(p).map(function (k) {
-        return encodeURIComponent(k) + "=" + encodeURIComponent(p[k]);
-      }).join("&");
-    }
-    async function loadGraph(opts) {
-      opts = opts || {};
-      var seed = ("seed" in opts) ? opts.seed : G.seed;
-      setGraphLoading(true);
-      var data;
-      try {
-        data = await api("/graph/explore" + currentParams(seed));
-      } catch (e) {
-        setGraphLoading(false); showToast(e.message); return;
-      }
-      setGraphLoading(false);
-      G.seed = seed || null;
-      ingest(data, !opts.merge);
-      updateLede();
-      renderGraph();
-      updateTruncated(!!data.truncated);
-      updateEmpty();
-      updateLegend();
-    }
-
-    function renderGraph() {
-      G.maxDeg = 1;
-      G.nodes.forEach(function (d) { G.maxDeg = Math.max(G.maxDeg, deg(d)); });
-      var degs = G.nodes.map(deg).sort(function (a, b) { return b - a; });
-      G.labelCut = degs.length ? Math.max(1, degs[Math.min(degs.length - 1, 11)]) : 1;
-
-      var link = G.linkG.selectAll("line").data(G.links, function (d) { return d._id; });
-      link.exit().remove();
-      G.linkSel = link.enter().append("line").merge(link)
-        .attr("class", function (d) { return "glink " + d.type; })
-        .attr("marker-end", function (d) { return d.type === "citation" ? "url(#graph-arrow)" : null; });
-
-      var node = G.nodeG.selectAll("g.gnode").data(G.nodes, function (d) { return d.paper_id; });
-      node.exit().remove();
-      var enter = node.enter().append("g").attr("class", "gnode").call(dragBehavior(G.sim));
-      enter.append("circle");
-      enter.append("text").attr("y", 4);
-      bindNodeEvents(enter);
-      G.nodeSel = enter.merge(node);
-      G.nodeSel.classed("seed", function (d) { return d.paper_id === G.seed; });
-      G.nodeSel.select("circle")
-        .attr("r", function (d) { d.__r = radius(d); return d.__r; })
-        .attr("fill", function (d) { return fieldColor(d.field_of_study); });
-      G.nodeSel.select("text")
-        .attr("x", function (d) { return (d.__r || 8) + 4; })
-        .text(labelFor)
-        .attr("display", function (d) { return persistentLabel(d) ? null : "none"; });
-
-      G.sim.nodes(G.nodes);
-      G.sim.force("link").links(G.links);
-      G.sim.alpha(0.9).restart();
-    }
-
-    function showGraphTip(ev, d) {
-      var tip = $("graph-tooltip");
-      var sub = [];
-      if (d.year) sub.push(d.year);
-      if (d.field_of_study) sub.push(d.field_of_study);
-      tip.innerHTML = '<span class="tt-title">' + esc(d.title || d.paper_id) + "</span>" +
-        (sub.length ? '<span class="tt-sub">' + esc(sub.join(" · ")) + "</span><br>" : "") +
-        '<span class="tt-sub">' + d.in_citations + " cited-by · " + d.out_citations + " references</span>";
-      tip.hidden = false;
-      moveGraphTip(ev);
-    }
-    function moveGraphTip(ev) {
-      var tip = $("graph-tooltip"), r = G.stage.getBoundingClientRect();
-      var x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
-      if (x + tip.offsetWidth > r.width) x = ev.clientX - r.left - tip.offsetWidth - 14;
-      if (y + tip.offsetHeight > r.height) y = ev.clientY - r.top - tip.offsetHeight - 14;
-      tip.style.left = Math.max(4, x) + "px";
-      tip.style.top = Math.max(4, y) + "px";
-    }
-
-    function setGraphLoading(on) { $("graph-loading").hidden = !on; }
-    function updateLede() {
-      var lede = $("graph-lede");
-      if (G.seed) {
-        var n = G.byId[G.seed];
-        var name = (n && n.title) || G.pendingTitle || G.seed;
-        lede.textContent = "Ego network around “" + name + "”. Click a node to grow it, double-click to open the paper.";
-      } else {
-        lede.textContent = "The most-connected papers in the corpus. Click a node to grow its neighbourhood, double-click to open it.";
-      }
-    }
-    function updateTruncated(truncated) {
-      var t = $("graph-truncated");
-      t.hidden = !truncated;
-      if (truncated) t.textContent = "Showing " + G.nodes.length + " papers — refine edges or confidence to narrow the view.";
-    }
-    function updateLegend() {
-      var lg = $("graph-legend");
-      if (!G.nodes.length) { lg.hidden = true; return; }
-      var fields = [];
-      G.nodes.forEach(function (d) {
-        var f = d.field_of_study || "Unknown";
-        if (fields.indexOf(f) < 0) fields.push(f);
-      });
-      lg.hidden = false; lg.innerHTML = "";
-      fields.slice(0, 10).forEach(function (f) {
-        var color = fieldColor(f === "Unknown" ? null : f);
-        lg.appendChild(el('<span class="lg-item"><span class="lg-dot" style="background:' + color + '"></span>' + esc(f) + "</span>"));
-      });
-      if (G.links.some(function (l) { return l.type === "citation"; }))
-        lg.appendChild(el('<span class="lg-item"><span class="lg-line"></span>cites</span>'));
-      if (G.links.some(function (l) { return l.type === "semantic"; }))
-        lg.appendChild(el('<span class="lg-item"><span class="lg-line semantic"></span>similar</span>'));
-    }
-    function updateEmpty() {
-      var e = $("graph-empty");
-      if (G.links.length > 0) { e.hidden = true; return; }
-      e.hidden = false; e.innerHTML = "";
-      var msg = G.edgeTypes === "citation"
-        ? "No citation links resolved in this slice yet. The corpus may not have citation edges — try semantic links, or grow the corpus."
-        : "No links to explore in this slice. Loosen the confidence filter, seed from another paper, or grow the corpus.";
-      e.appendChild(el('<span class="big">Nothing to connect yet.</span>'));
-      e.appendChild(el("<p>" + esc(msg) + "</p>"));
-      var actions = el('<div class="graph-empty-actions"></div>');
-      if (G.edgeTypes !== "semantic") {
-        var semBtn = el('<button type="button" class="btn primary small">Show semantic links</button>');
-        semBtn.addEventListener("click", function () { setEdgeTypes("semantic"); });
-        actions.appendChild(semBtn);
-      }
-      var growBtn = el('<button type="button" class="btn ghost small">Grow the corpus</button>');
-      growBtn.addEventListener("click", function () { showAskView(); startExpand(); });
-      actions.appendChild(growBtn);
-      e.appendChild(actions);
-    }
-
-    function setEdgeTypes(v) {
-      G.edgeTypes = v;
-      $("graph-edge-seg").querySelectorAll("button").forEach(function (b) {
-        b.setAttribute("aria-pressed", String(b.dataset.edges === v));
-      });
-      loadGraph({});
-    }
-
-    function setView(view) {
-      var isGraph = view === "graph";
-      $("ask-view").hidden = isGraph;
-      $("graph-view").hidden = !isGraph;
-      $("nav-ask").setAttribute("aria-pressed", String(!isGraph));
-      $("nav-graph").setAttribute("aria-pressed", String(isGraph));
-      if (isGraph) initGraph();
-    }
-    function showAskView() { setView("ask"); }
-    function showGraphView() {
-      setView("graph");
-      requestAnimationFrame(function () {
-        resizeGraph();
-        if (!G.loaded) { G.loaded = true; loadGraph({ seed: null }); }
-      });
-    }
-    function openGraphSeeded(paperId, title) {
-      setView("graph");
-      G.pendingTitle = title || null;
-      $("graph-search").value = title || "";
-      requestAnimationFrame(function () {
-        resizeGraph(); G.loaded = true; loadGraph({ seed: paperId });
-      });
-    }
-
-    function onGraphSearch() {
-      var q = $("graph-search").value.trim();
-      var box = $("graph-suggest");
-      if (G.searchTimer) clearTimeout(G.searchTimer);
-      if (!q) { box.hidden = true; box.innerHTML = ""; return; }
-      G.searchTimer = setTimeout(async function () {
-        var papers;
-        try { papers = await api("/papers?limit=8&query=" + encodeURIComponent(q)); }
-        catch (e) { return; }
-        renderSuggest(papers || []);
-      }, 220);
-    }
-    function renderSuggest(papers) {
-      var box = $("graph-suggest");
-      box.innerHTML = "";
-      if (!papers.length) { box.innerHTML = '<div class="sg-empty">No matching papers.</div>'; box.hidden = false; return; }
-      papers.forEach(function (p) {
-        var sub = [];
-        if (p.year) sub.push(p.year);
-        if (p.field_of_study) sub.push(p.field_of_study);
-        var b = el('<button type="button"><span>' + esc(p.title || p.paper_id) + "</span>" +
-          (sub.length ? '<span class="sg-sub">' + esc(sub.join(" · ")) + "</span>" : "") + "</button>");
-        b.addEventListener("click", function () {
-          $("graph-search").value = p.title || p.paper_id;
-          box.hidden = true; box.innerHTML = "";
-          G.pendingTitle = p.title;
-          loadGraph({ seed: p.paper_id });
-        });
-        box.appendChild(b);
-      });
-      box.hidden = false;
-    }
-
-    askForm.addEventListener("submit", runAsk);
-    searchBtn.addEventListener("click", runSearch);
-    modeSeg.querySelectorAll("button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        modeSeg.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
-      });
-    });
-    opsToggle.addEventListener("click", function () { openOps(); });
-    $("job-check").addEventListener("click", function () { checkJob(false); });
-    $("job-id").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); checkJob(false); } });
-    $("eval-refresh").addEventListener("click", refreshEval);
-    $("arxiv-add").addEventListener("click", addFromArxiv);
-    $("expand-btn").addEventListener("click", startExpand);
-    scrim.addEventListener("click", closeDrawer);
-    document.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape") return;
-      var suggest = $("graph-suggest");
-      if (suggest && !suggest.hidden) { suggest.hidden = true; return; }
-      if (!drawer.hidden) closeDrawer();
-      else if (!opsPanel.hidden) openOps(false);
-    });
-
-    $("nav-graph").addEventListener("click", showGraphView);
-    $("nav-ask").addEventListener("click", showAskView);
-    $("graph-back").addEventListener("click", showAskView);
-    $("graph-reset").addEventListener("click", function () {
-      $("graph-search").value = ""; $("graph-suggest").hidden = true;
-      G.pendingTitle = null; loadGraph({ seed: null });
-    });
-    $("graph-edge-seg").querySelectorAll("button").forEach(function (b) {
-      b.addEventListener("click", function () { setEdgeTypes(b.dataset.edges); });
-    });
-    $("graph-depth").addEventListener("change", function () { G.depth = num(this.value) || 1; loadGraph({}); });
-    $("graph-conf").addEventListener("input", function () {
-      G.minConf = parseFloat(this.value) || 0;
-      $("graph-conf-val").textContent = G.minConf.toFixed(2);
-    });
-    $("graph-conf").addEventListener("change", function () { loadGraph({}); });
-    $("graph-search").addEventListener("input", onGraphSearch);
-    document.addEventListener("click", function (e) {
-      var box = $("graph-suggest");
-      if (box && !box.hidden && !box.contains(e.target) && e.target.id !== "graph-search") box.hidden = true;
-    });
-    window.addEventListener("resize", function () {
-      if (!$("graph-view").hidden) { resizeGraph(); if (G.sim) G.sim.alpha(0.3).restart(); }
-    });
-
-    pdfInput.addEventListener("change", function () { uploadPdf(pdfInput.files[0]); });
-    pdfDropZone.addEventListener("keydown", function (e) {
-      if ((e.key === "Enter" || e.key === " ") && !pdfInput.disabled) { e.preventDefault(); pdfInput.click(); }
-    });
-    pdfDropZone.addEventListener("dragenter", function (e) {
-      e.preventDefault(); uploadDragDepth += 1;
-      if (!pdfDropZone.classList.contains("uploading")) pdfDropZone.classList.add("dragging");
-    });
-    pdfDropZone.addEventListener("dragover", function (e) { e.preventDefault(); });
-    pdfDropZone.addEventListener("dragleave", function (e) {
-      e.preventDefault(); uploadDragDepth = Math.max(0, uploadDragDepth - 1);
-      if (uploadDragDepth === 0) pdfDropZone.classList.remove("dragging");
-    });
-    pdfDropZone.addEventListener("drop", function (e) {
-      e.preventDefault(); uploadDragDepth = 0; pdfDropZone.classList.remove("dragging");
-      if (!pdfDropZone.classList.contains("uploading") && e.dataTransfer) uploadPdf(e.dataTransfer.files[0]);
-    });
-  })();
-  </script>
+  <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

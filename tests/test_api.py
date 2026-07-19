@@ -466,20 +466,29 @@ def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
 
 
 def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
-    text = api_world.client.get("/").text
-    assert text.count("SciQuery") >= 1
-    assert '"/citations"' in text
-    assert '"/cited-by"' in text
-    assert 'id="drawer"' in text
+    shell = api_world.client.get("/").text
+    drawer_js = api_world.client.get("/static/js/drawer.js").text
+    assert shell.count("SciQuery") >= 1
+    assert 'id="drawer"' in shell
+    assert "/citations" in drawer_js
+    assert "/cited-by" in drawer_js
 
 
 def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:
-    response = api_world.client.get("/")
+    response = api_world.client.get("/static/js/upload.js")
 
     assert response.status_code == 200
-    assert 'id="pdf-drop-zone"' in response.text
-    assert 'id="pdf-file"' in response.text
     assert 'fetch("/ingest/upload"' in response.text
+
+
+def test_frontend_reader_streams_chat_and_vendors_pdfjs(api_world: ApiWorld) -> None:
+    read_js = api_world.client.get("/static/js/read.js").text
+    assert "/chat/stream" in read_js
+    assert "/static/vendor/pdfjs/pdf.min.mjs" in read_js
+    for asset in ("pdf.min.mjs", "pdf.worker.min.mjs"):
+        response = api_world.client.get(f"/static/vendor/pdfjs/{asset}")
+        assert response.status_code == 200
+        assert len(response.content) > 100_000
 
 
 def test_v1_prefix_aliases_legacy_paths(api_world: ApiWorld) -> None:
@@ -947,12 +956,13 @@ def test_method_not_allowed_maps_to_stable_code_and_keeps_allow_header(
     assert "Allow" in response.headers
 
 
-def test_frontend_links_sources_and_exposes_ops_views(api_world: ApiWorld) -> None:
-    text = api_world.client.get("/").text
-    assert "https://arxiv.org/abs/" in text
-    assert "https://doi.org/" in text
-    assert 'id="job-out"' in text
-    assert '/evaluate/corpus-snapshots' in text
+def test_frontend_links_external_sources_and_drops_ops_panel(api_world: ApiWorld) -> None:
+    shell = api_world.client.get("/").text
+    drawer_js = api_world.client.get("/static/js/drawer.js").text
+    assert "https://arxiv.org/abs/" in drawer_js
+    assert "https://doi.org/" in drawer_js
+    assert "ops-panel" not in shell
+    assert "Operations" not in shell
 
 
 def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:
@@ -1389,22 +1399,12 @@ def test_expand_citations_only_downgrades_hybrid_default_mode() -> None:
     assert SearchApiRequest(query="neural retrieval").expand_citations is True
     assert RetrieveRequest(query="neural retrieval").expand_citations is True
     assert _mode(RetrievalMode.hybrid, expand_citations=True) == RetrievalMode.hybrid
+    assert _mode(RetrievalMode.hybrid, expand_citations=False) == RetrievalMode.ablation_no_graph
     assert (
-        _mode(RetrievalMode.hybrid, expand_citations=False)
-        == RetrievalMode.ablation_no_graph
+        _mode(RetrievalMode.graph_expanded, expand_citations=False) == RetrievalMode.graph_expanded
     )
-    assert (
-        _mode(RetrievalMode.graph_expanded, expand_citations=False)
-        == RetrievalMode.graph_expanded
-    )
-    assert (
-        _mode(RetrievalMode.citation_only, expand_citations=False)
-        == RetrievalMode.citation_only
-    )
-    assert (
-        _mode(RetrievalMode.semantic_only, expand_citations=True)
-        == RetrievalMode.semantic_only
-    )
+    assert _mode(RetrievalMode.citation_only, expand_citations=False) == RetrievalMode.citation_only
+    assert _mode(RetrievalMode.semantic_only, expand_citations=True) == RetrievalMode.semantic_only
 
 
 def test_co_citing_endpoint(api_world: ApiWorld) -> None:
@@ -1485,9 +1485,7 @@ def test_graph_explore_ego_seed_absent_from_graph_returns_seed_only(
         session.add(Paper(paper_id="ungraphed", title="Ungraphed Paper", source="upload"))
         session.commit()
 
-    data = api_world.client.get(
-        "/graph/explore", params={"seed": "ungraphed", "depth": 1}
-    ).json()
+    data = api_world.client.get("/graph/explore", params={"seed": "ungraphed", "depth": 1}).json()
     assert [node["paper_id"] for node in data["nodes"]] == ["ungraphed"]
     assert data["edges"] == []
     assert data["truncated"] is False
@@ -1499,9 +1497,7 @@ def test_graph_explore_hydrates_graph_only_node_without_db_row(
     api_world.state.graph.add_paper_node("ghost-paper", title="Ghost", year=2020)
     api_world.state.graph.add_citation_edge("p1", "ghost-paper")
 
-    data = api_world.client.get(
-        "/graph/explore", params={"seed": "p1", "depth": 1}
-    ).json()
+    data = api_world.client.get("/graph/explore", params={"seed": "p1", "depth": 1}).json()
 
     ghost = next(node for node in data["nodes"] if node["paper_id"] == "ghost-paper")
     # The node exists in the graph but has no `Paper` row, so every DB-sourced
@@ -1769,9 +1765,7 @@ def test_build_index_manager_recovers_from_corrupt_id_map(
     assert manager.namespaces["chunks"].entity_to_int == {}
 
 
-def test_bm25_and_tfidf_properties_load_from_disk(
-    api_world: ApiWorld, tmp_path: Path
-) -> None:
+def test_bm25_and_tfidf_properties_load_from_disk(api_world: ApiWorld, tmp_path: Path) -> None:
     from sciquery.index import Bm25Index, TfidfKeywordIndex
 
     index_dir = tmp_path / "keyword-index"
@@ -1898,12 +1892,15 @@ def test_task_queue_client_is_none_when_not_configured_for_rq(
     api_world: ApiWorld,
 ) -> None:
     api_world.state.settings.task_queue = "background"
-    assert AppState(
-        settings=api_world.state.settings,
-        session_factory=api_world.session_factory,
-        embedder=FakeEmbedder(),
-        llm_provider=MockLLMProvider(["unused [S1]."]),
-    ).task_queue_client is None
+    assert (
+        AppState(
+            settings=api_world.state.settings,
+            session_factory=api_world.session_factory,
+            embedder=FakeEmbedder(),
+            llm_provider=MockLLMProvider(["unused [S1]."]),
+        ).task_queue_client
+        is None
+    )
 
 
 def test_task_queue_client_builds_rq_queue_when_configured(
@@ -2125,9 +2122,7 @@ def test_evaluate_endpoints(api_world: ApiWorld, tmp_path: Path) -> None:
         json={"sample_size": 2, "mode": "semantic_only", "k": 2},
     ).json()
     assert consistency["metrics"]["num_queries"] == 2
-    assert {"top_1_rate", "top_5_rate", "top_10_rate", "mrr"} <= set(
-        consistency["metrics"]
-    )
+    assert {"top_1_rate", "top_5_rate", "top_10_rate", "mrr"} <= set(consistency["metrics"])
 
 
 def test_evaluate_citations_rejects_empty_gold(api_world: ApiWorld) -> None:
@@ -2232,9 +2227,7 @@ def test_corpus_snapshot_seal_and_reject_double_seal(api_world: ApiWorld) -> Non
         "/evaluate/corpus-snapshots", json={"name": "sealable", "paper_ids": ["p1"]}
     ).json()
 
-    sealed = api_world.client.post(
-        f"/evaluate/corpus-snapshots/{created['snapshot_id']}/seal"
-    )
+    sealed = api_world.client.post(f"/evaluate/corpus-snapshots/{created['snapshot_id']}/seal")
     assert sealed.status_code == 200
     assert sealed.json()["sealed"] is True
     assert sealed.json()["sealed_at"] is not None
@@ -2728,9 +2721,7 @@ def test_run_synthesis_job_cancelled_after_provider_call_persists_as_cancelled(
                 row = session.get(SynthesisJob, "synth-race-late-cancel")
                 row.cancel_requested = True
                 session.commit()
-            return SynthesisResult(
-                answer="unused", claims=[], sources=[], retrieval_debug={}
-            )
+            return SynthesisResult(answer="unused", claims=[], sources=[], retrieval_debug={})
 
     api_world.state._synthesizer = _CancellingDuringSynth()
     _run_synthesis_job(api_world.state, "synth-race-late-cancel")
@@ -2763,9 +2754,7 @@ def test_run_synthesis_job_job_deleted_before_final_persist_is_a_noop(
             with api_world.session_factory() as session:
                 session.delete(session.get(SynthesisJob, "synth-deleted-mid-run"))
                 session.commit()
-            return SynthesisResult(
-                answer="unused", claims=[], sources=[], retrieval_debug={}
-            )
+            return SynthesisResult(answer="unused", claims=[], sources=[], retrieval_debug={})
 
     api_world.state._synthesizer = _DeletingDuringSynth()
     # Must not raise even though the job row vanished mid-run.
@@ -2889,8 +2878,8 @@ def test_mark_cancelled_missing_job_is_a_noop(api_world: ApiWorld) -> None:
 
 
 def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:
-    text = api_world.client.get("/").text
-    assert "/synthesize/jobs" in text
+    ask_js = api_world.client.get("/static/js/ask.js").text
+    assert "/synthesize/jobs" in ask_js
 
 
 # ---------------------------------------------------------------------------
@@ -3000,11 +2989,11 @@ def test_graph_explore_unknown_seed_404(api_world: ApiWorld) -> None:
 
 
 def test_graph_explore_frontend_and_vendored_d3(api_world: ApiWorld) -> None:
-    text = api_world.client.get("/").text
-    assert 'id="nav-graph"' in text
-    assert 'id="graph-view"' in text
-    assert '/static/vendor/d3.v7.min.js' in text
-    assert "/graph/explore" in text
+    shell = api_world.client.get("/").text
+    assert 'data-view="graph"' in shell
+    assert 'id="view-graph"' in shell
+    assert "/static/vendor/d3.v7.min.js" in shell
+    assert "/graph/explore" in api_world.client.get("/static/js/graph.js").text
 
     asset = api_world.client.get("/static/vendor/d3.v7.min.js")
     assert asset.status_code == 200
