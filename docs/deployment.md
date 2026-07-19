@@ -102,18 +102,18 @@ container. All durable state lives under that directory:
 | `data/index/papers/`, `data/index/chunks/`, `data/index/citation_contexts/`, `data/index/general_papers/` | HNSW vector index and id maps per namespace |
 | `data/index/bm25/`, `data/index/tfidf/` | Keyword indexes |
 | `data/index/graph.json` | Knowledge graph (networkx node-link JSON) |
-| `data/uploads/` | Uploaded PDFs |
-| `data/pdfs/` | PDFs fetched by source ingestion jobs |
+| `data/blobs/` | Content-addressed uploaded and fetched PDFs |
 
 Because `./data` is a bind mount, this state survives container restarts and
 rebuilds.
 
 ## Upgrades
 
-On startup, `init_db` creates missing tables and automatically applies small
-SQLite additive migrations for existing databases when new nullable columns are
-introduced. Current upgrades add `papers.keywords` and `citations.venue` if an
-older SQLite database was created before those columns existed.
+Back up `data/` before upgrading. On startup, `init_db` creates missing tables,
+applies additive SQLite column migrations, and relocates legacy PDFs into the
+content-addressed `data/blobs/` store. The PDF migration drops
+`papers.pdf_path` only after every legacy file is safely represented by a blob;
+unresolved files are retained and retried on the next startup.
 
 ## Backups
 

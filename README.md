@@ -128,7 +128,7 @@ from the process environment or a `.env` file. Defaults come from
 | Variable | Default | Purpose |
 |---|---|---|
 | `SCIQUERY_DB_URL` | `sqlite:///data/sciquery.db` | SQLAlchemy database URL |
-| `SCIQUERY_DATA_DIR` | `data` | Base directory for PDFs, uploads, and artifacts |
+| `SCIQUERY_DATA_DIR` | `data` | Base directory for PDF blobs and artifacts |
 | `SCIQUERY_INDEX_DIR` | `data/index` | Directory for vector index, BM25, and `graph.json` |
 | `SCIQUERY_PAPER_EMBEDDING_MODEL` | `sentence-transformers/allenai-specter` | Embedding model for papers/chunks |
 | `SCIQUERY_GENERAL_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | General-purpose embedding model |
@@ -223,5 +223,5 @@ reports/      evaluation outputs (e.g. feature_gap_matrix.csv)
   maps live under `SCIQUERY_INDEX_DIR` (default `data/index`), namespaced by
   `papers`, `chunks`, `citation_contexts`, and optional `general_papers`,
   alongside the BM25/TF-IDF indexes (`bm25/`, `tfidf/`) and the knowledge graph
-  (`graph.json`, node-link JSON). Uploaded and fetched PDFs are stored under
-  `SCIQUERY_DATA_DIR` (`uploads/`, `pdfs/`).
+  (`graph.json`, node-link JSON). Uploaded and fetched PDFs share the
+  content-addressed `SCIQUERY_DATA_DIR/blobs/` store.

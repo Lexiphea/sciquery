@@ -26,7 +26,7 @@ def run_due_schedules(
     session_factory: SessionFactory,
     job_runner: IngestionJobRunner,
     adapter_resolver: AdapterResolver,
-    pdf_dir: Path | str,
+    data_dir: Path | str,
     clock: DatetimeClock | None = None,
     process_paper: PaperProcessor | None = None,
     after_job: Callable[[], None] | None = None,
@@ -42,7 +42,7 @@ def run_due_schedules(
                 schedule.query,
                 schedule.max_results,
                 session_factory,
-                pdf_dir,
+                data_dir,
                 process_paper=process_paper,
             )
             _mark_schedule_run(session_factory, schedule.id, now)
@@ -66,7 +66,7 @@ class IngestionScheduler:
         session_factory: SessionFactory,
         job_runner: IngestionJobRunner,
         adapter_resolver: AdapterResolver,
-        pdf_dir: Path | str,
+        data_dir: Path | str,
         interval_seconds: int = 60,
         clock: DatetimeClock | None = None,
         sleep: AsyncSleep = asyncio.sleep,
@@ -76,7 +76,7 @@ class IngestionScheduler:
         self.session_factory = session_factory
         self.job_runner = job_runner
         self.adapter_resolver = adapter_resolver
-        self.pdf_dir = Path(pdf_dir)
+        self.data_dir = Path(data_dir)
         self.interval_seconds = interval_seconds
         self.clock = clock or _now
         self.sleep = sleep
@@ -91,7 +91,7 @@ class IngestionScheduler:
                     session_factory=self.session_factory,
                     job_runner=self.job_runner,
                     adapter_resolver=self.adapter_resolver,
-                    pdf_dir=self.pdf_dir,
+                    data_dir=self.data_dir,
                     clock=self.clock,
                     process_paper=self.process_paper,
                     after_job=self.after_job,

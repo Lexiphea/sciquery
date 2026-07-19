@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sciquery.config import Settings, get_settings
 from sciquery.logging import get_logger
 from sciquery.models import Base
+from sciquery.storage import LocalBlobStore
 
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
@@ -157,17 +158,147 @@ def _add_missing_sqlite_columns(engine: Engine) -> None:
     with engine.begin() as conn:
         for table_name, column_name, ddl_type in _SQLITE_ADDITIVE_COLUMNS:
             columns = {
-                row[1]
-                for row in conn.execute(text(f"PRAGMA table_info({table_name})")).all()
+                row[1] for row in conn.execute(text(f"PRAGMA table_info({table_name})")).all()
             }
             if columns and column_name not in columns:
-                conn.execute(
-                    text(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {ddl_type}")
-                )
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {ddl_type}"))
+
+
+def _migrate_pdf_paths(engine: Engine, data_dir: Path) -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    blob_store = LocalBlobStore(data_dir / "blobs")
+    rows = _legacy_pdf_rows(engine)
+    if rows is None:
+        return
+
+    updates: list[dict[str, str]] = []
+    source_paths: set[Path] = set()
+    for row in rows:
+        stored_hash = row["pdf_hash"]
+        source = _resolve_legacy_pdf_path(str(row["pdf_path"]), data_dir)
+        if isinstance(stored_hash, str) and _blob_exists(blob_store, stored_hash):
+            destination = blob_store.path_for(stored_hash)
+            if source is not None and source.resolve() != destination.resolve():
+                source_paths.add(source)
+            continue
+        if source is None:
+            _logger.warning(
+                "pdf_blob_migration_missing_file",
+                extra={"paper_id": row["paper_id"], "pdf_path": row["pdf_path"]},
+            )
+            continue
+
+        try:
+            pdf_hash = blob_store.put(source.read_bytes())
+        except OSError as exc:
+            _logger.warning(
+                "pdf_blob_migration_copy_failed",
+                extra={"paper_id": row["paper_id"], "pdf_path": row["pdf_path"], "error": str(exc)},
+            )
+            continue
+        if stored_hash and stored_hash != pdf_hash:
+            _logger.warning(
+                "pdf_blob_migration_hash_corrected",
+                extra={
+                    "paper_id": row["paper_id"],
+                    "stored_hash": stored_hash,
+                    "actual_hash": pdf_hash,
+                },
+            )
+        updates.append({"pdf_hash": pdf_hash, "paper_id": str(row["paper_id"])})
+        if source.resolve() != blob_store.path_for(pdf_hash).resolve():
+            source_paths.add(source)
+
+    if updates:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE papers SET pdf_hash = :pdf_hash WHERE paper_id = :paper_id"),
+                updates,
+            )
+
+    remaining = _legacy_pdf_rows(engine)
+    if remaining is None:
+        for source in source_paths:
+            source.unlink(missing_ok=True)
+        return
+    unresolved = [
+        row
+        for row in remaining
+        if not isinstance(row["pdf_hash"], str)
+        or not _blob_exists(blob_store, row["pdf_hash"])
+    ]
+    if unresolved:
+        _logger.warning(
+            "pdf_blob_migration_incomplete",
+            extra={"unresolved_count": len(unresolved)},
+        )
+        return
+
+    for source in source_paths:
+        source.unlink(missing_ok=True)
+    _drop_legacy_pdf_path_column(engine)
+
+
+def _legacy_pdf_rows(engine: Engine) -> list[dict[str, object]] | None:
+    try:
+        with engine.connect() as conn:
+            columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
+            }
+            if "pdf_path" not in columns:
+                return None
+            rows = conn.execute(
+                text("SELECT paper_id, pdf_path, pdf_hash FROM papers WHERE pdf_path IS NOT NULL")
+            ).mappings()
+            return [dict(row) for row in rows]
+    except OperationalError:
+        with engine.connect() as conn:
+            current_columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
+            }
+        if "pdf_path" not in current_columns:
+            return None
+        raise
+
+
+def _drop_legacy_pdf_path_column(engine: Engine) -> None:
+    try:
+        with engine.begin() as conn:
+            columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
+            }
+            if "pdf_path" in columns:
+                conn.execute(text("ALTER TABLE papers DROP COLUMN pdf_path"))
+    except OperationalError:
+        if _legacy_pdf_rows(engine) is None:
+            return
+        raise
+
+
+def _blob_exists(blob_store: LocalBlobStore, blob_hash: str) -> bool:
+    try:
+        return blob_store.exists(blob_hash)
+    except ValueError:
+        return False
+
+
+def _resolve_legacy_pdf_path(raw_path: str, data_dir: Path) -> Path | None:
+    path = Path(raw_path)
+    if path.is_absolute():
+        candidates = [path]
+    else:
+        candidates = [Path.cwd() / path, data_dir / path]
+        if path.parts and path.parts[0] == data_dir.name:
+            candidates.append(data_dir.joinpath(*path.parts[1:]))
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
 
 
 def init_db(settings: Settings | None = None) -> Engine:
+    settings = settings or get_settings()
     engine = get_engine(settings)
+    _migrate_pdf_paths(engine, Path(settings.data_dir))
     Base.metadata.create_all(engine)
     _add_missing_sqlite_columns(engine)
     return engine

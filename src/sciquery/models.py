@@ -47,7 +47,6 @@ class Paper(Base):
     pdf_url: Mapped[str | None] = mapped_column(String)
     external_ids: Mapped[dict | None] = mapped_column(JSON)
     keywords: Mapped[list | None] = mapped_column(JSON)
-    pdf_path: Mapped[str | None] = mapped_column(String)
     pdf_hash: Mapped[str | None] = mapped_column(String)
     language: Mapped[str | None] = mapped_column(String)
     field_of_study: Mapped[str | None] = mapped_column(String)

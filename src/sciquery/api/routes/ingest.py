@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import re
-import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -137,11 +135,9 @@ def upload_pdf(
     if not content.startswith(b"%PDF"):
         raise HTTPException(status_code=422, detail="Uploaded file does not have a PDF header")
 
-    upload_dir = Path(state.settings.data_dir) / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid.uuid4()}-{safe_filename(file.filename or 'paper.pdf', default='paper.pdf')}"
-    pdf_path = upload_dir / filename
-    pdf_path.write_bytes(content)
+    filename = safe_filename(file.filename or "paper.pdf", default="paper.pdf")
+    pdf_hash = state.blob_store.put(content)
+    pdf_path = state.blob_store.path_for(pdf_hash)
 
     parsed = _parse_pdf(
         state,
@@ -162,8 +158,7 @@ def upload_pdf(
             arxiv_id=arxiv_id,
             source=source,
         ),
-        pdf_path=pdf_path,
-        pdf_hash=hashlib.sha256(content).hexdigest(),
+        pdf_hash=pdf_hash,
         parsed=parsed,
     )
     return {
@@ -179,11 +174,15 @@ def process_ingested_paper(
     state: AppState,
     metadata: PaperMetadata,
     *,
-    pdf_path: Path | None = None,
     pdf_hash: str | None = None,
     parsed: ParsedPaper | None = None,
     refresh_indexes: bool = True,
 ) -> dict[str, object]:
+    pdf_path = (
+        state.blob_store.path_for(pdf_hash)
+        if pdf_hash is not None and state.blob_store.exists(pdf_hash)
+        else None
+    )
     parsed_paper = parsed or (_parse_pdf(state, pdf_path) if pdf_path is not None else None)
     if parsed_paper is None:
         parsed_paper = _metadata_only_parsed(metadata)
@@ -192,7 +191,6 @@ def process_ingested_paper(
         paper = upsert_paper(
             session,
             metadata,
-            pdf_path=pdf_path,
             pdf_hash=pdf_hash,
         )
         paper.language = parsed_paper.language
@@ -289,9 +287,7 @@ def ingest_expand(
     corpus members and rebuilds the graph as a post-step.
     """
     max_papers = request.max_papers or state.settings.expansion_max_papers
-    min_citation_count = (
-        request.min_citation_count or state.settings.expansion_min_citation_count
-    )
+    min_citation_count = request.min_citation_count or state.settings.expansion_min_citation_count
 
     if request.dry_run:
         with state.session_factory() as session:
@@ -302,9 +298,7 @@ def ingest_expand(
             )
 
     with state.session_factory() as session:
-        candidates = discover_expansion_candidates(
-            session, min_citation_count=min_citation_count
-        )
+        candidates = discover_expansion_candidates(session, min_citation_count=min_citation_count)
     arxiv_ids = [c.arxiv_id for c in candidates if c.arxiv_id is not None][:max_papers]
     doi_only = sum(1 for c in candidates if c.arxiv_id is None)
     if not arxiv_ids:
@@ -898,9 +892,33 @@ def _context_for_reference(
 # Title tokens too common to narrow the heuristic prefilter usefully.
 _TITLE_STOPWORDS = frozenset(
     {
-        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in",
-        "into", "is", "it", "its", "of", "on", "or", "the", "to", "via", "with",
-        "we", "our", "all", "you", "your",
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "via",
+        "with",
+        "we",
+        "our",
+        "all",
+        "you",
+        "your",
     }
 )
 
@@ -908,9 +926,7 @@ _TITLE_STOPWORDS = frozenset(
 def _title_tokens(title: str | None) -> set[str]:
     """Non-stopword tokens of a normalized title (used to prefilter candidates)."""
     return {
-        token
-        for token in normalize_reference_title(title).split()
-        if token not in _TITLE_STOPWORDS
+        token for token in normalize_reference_title(title).split() if token not in _TITLE_STOPWORDS
     }
 
 

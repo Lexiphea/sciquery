@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -23,11 +22,9 @@ _MAX_PAYLOAD_BYTES = 64 * 1024
 def upsert_paper(
     session: Session,
     meta: PaperMetadata,
-    pdf_path: Path | str | None = None,
     pdf_hash: str | None = None,
 ) -> Paper:
-    path = Path(pdf_path) if pdf_path else None
-    resolved_hash = pdf_hash or (_sha256(path) if path else None)
+    resolved_hash = pdf_hash
     paper = find_duplicate(
         session,
         {
@@ -48,11 +45,9 @@ def upsert_paper(
 
     _apply_metadata(paper, meta)
     _record_source_version(paper, meta)
-    if path:
-        paper.pdf_path = str(path)
     if resolved_hash:
         paper.pdf_hash = resolved_hash
-    paper.metadata_confidence = metadata_confidence(meta, bool(path or resolved_hash))
+    paper.metadata_confidence = metadata_confidence(meta, bool(resolved_hash))
     try:
         session.flush()
     except IntegrityError:
@@ -73,11 +68,9 @@ def upsert_paper(
         _record_version_if_changed(session, paper, meta, content_hash)
         _apply_metadata(paper, meta)
         _record_source_version(paper, meta)
-        if path:
-            paper.pdf_path = str(path)
         if resolved_hash:
             paper.pdf_hash = resolved_hash
-        paper.metadata_confidence = metadata_confidence(meta, bool(path or resolved_hash))
+        paper.metadata_confidence = metadata_confidence(meta, bool(resolved_hash))
         session.flush()
     _record_source(session, paper, meta)
     session.flush()
@@ -251,7 +244,7 @@ def _changed_fields(paper: Paper, meta: PaperMetadata) -> list[str]:
 
 
 def _should_version_content_hash_change(paper: Paper, meta: PaperMetadata) -> bool:
-    if paper.pdf_hash or paper.pdf_path:
+    if paper.pdf_hash:
         return True
     return _changed_fields(paper, meta) != []
 
@@ -289,17 +282,4 @@ def _normalize_scalar(value: object) -> object:
 
 
 def _existing_pdf_content_hash(paper: Paper | None) -> str | None:
-    if paper is None or not paper.pdf_path:
-        return None
-    path = Path(paper.pdf_path)
-    if not path.exists():
-        return None
-    return _sha256(path)
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return paper.pdf_hash if paper is not None else None

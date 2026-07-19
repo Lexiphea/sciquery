@@ -319,9 +319,7 @@ def _retry_state(factory: sessionmaker[Session], tmp_path: Path, queue: FakeQueu
         {"status": "running", "retry_eligible": True},
     ],
 )
-def test_retry_returns_409_for_non_retryable_jobs(
-    tmp_path: Path, fields: dict[str, Any]
-) -> None:
+def test_retry_returns_409_for_non_retryable_jobs(tmp_path: Path, fields: dict[str, Any]) -> None:
     factory = session_factory()
     queue = FakeQueue()
     state = _retry_state(factory, tmp_path, queue)
@@ -394,9 +392,7 @@ def test_retry_cas_blocks_concurrent_retry(tmp_path: Path) -> None:
         assert session.get(IngestionJob, job_id).status == "pending"
 
 
-def test_worker_main_migrates_before_sweep(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_worker_main_migrates_before_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import sciquery.worker as worker
 
     factory = session_factory()
@@ -428,9 +424,7 @@ def test_worker_main_migrates_before_sweep(
 
 def test_compose_source_query_parenthesizes_category_group() -> None:
     query = _compose_source_query(
-        SourceIngestRequest(
-            source="arxiv", query="rag", categories=["cs.AI", "cs.CL"]
-        )
+        SourceIngestRequest(source="arxiv", query="rag", categories=["cs.AI", "cs.CL"])
     )
     assert query == "(rag) AND (cat:cs.AI OR cat:cs.CL)"
 

@@ -12,14 +12,24 @@ if TYPE_CHECKING:
     from sciquery.models import Chunk, Paper
 
 
-def process_paper_callback(state: AppState):
-    def process_paper(metadata: PaperMetadata, pdf_path: Path | None) -> None:
+def process_paper_callback(state: AppState, *, resolve_references: bool = True):
+    def process_paper(
+        metadata: PaperMetadata,
+        pdf_path: Path | None,
+        pdf_hash: str | None,
+    ) -> None:
         from sciquery.api.routes.ingest import process_ingested_paper
 
+        parsed = (
+            state.parse_pdf(pdf_path, resolve_references=resolve_references)
+            if pdf_path is not None
+            else None
+        )
         process_ingested_paper(
             state,
             metadata,
-            pdf_path=pdf_path,
+            pdf_hash=pdf_hash,
+            parsed=parsed,
             refresh_indexes=False,
         )
 

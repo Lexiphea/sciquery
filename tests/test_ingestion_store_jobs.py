@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import httpx
@@ -92,7 +93,7 @@ def test_upsert_paper_inserts_then_updates_duplicate(tmp_path: Path) -> None:
                 year=2024,
                 source="test",
             ),
-            pdf_path=pdf,
+            pdf_hash=hashlib.sha256(pdf.read_bytes()).hexdigest(),
         )
         session.commit()
 
@@ -101,7 +102,6 @@ def test_upsert_paper_inserts_then_updates_duplicate(tmp_path: Path) -> None:
         assert second.abstract == "Now with abstract"
         assert second.authors == ["Ada"]
         assert second.pdf_hash is not None
-        assert second.pdf_path == str(pdf)
         assert second.metadata_confidence > first_confidence
 
 
@@ -190,6 +190,7 @@ def test_job_runner_happy_path_retries_http_errors(tmp_path: Path) -> None:
     assert sleeps
     assert paper is not None
     assert paper.pdf_hash is not None
+    assert (tmp_path / "blobs" / f"{paper.pdf_hash}.pdf").is_file()
 
 
 def test_job_runner_invokes_processor_for_pdf_and_metadata_only(tmp_path: Path) -> None:
@@ -211,7 +212,7 @@ def test_job_runner_invokes_processor_for_pdf_and_metadata_only(tmp_path: Path) 
             return path
 
     factory = session_factory()
-    processed: list[tuple[str, bool]] = []
+    processed: list[tuple[str, Path | None, str | None]] = []
     runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
 
     runner.run_job(
@@ -220,10 +221,17 @@ def test_job_runner_invokes_processor_for_pdf_and_metadata_only(tmp_path: Path) 
         2,
         factory,
         tmp_path,
-        process_paper=lambda meta, pdf_path: processed.append((meta.title, pdf_path is not None)),
+        process_paper=lambda meta, pdf_path, pdf_hash: processed.append(
+            (meta.title, pdf_path, pdf_hash)
+        ),
     )
 
-    assert processed == [("With PDF", True), ("No PDF", False)]
+    assert processed[0][0] == "With PDF"
+    assert processed[0][1] is not None
+    assert processed[0][1].parent == tmp_path / "blobs"
+    assert processed[0][1].is_file()
+    assert processed[0][2] == processed[0][1].stem
+    assert processed[1] == ("No PDF", None, None)
 
 
 class FailingThenPassingAdapter(BaseSourceAdapter):
@@ -244,7 +252,12 @@ def test_job_runner_logs_failures_and_reprocesses(tmp_path: Path) -> None:
     runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
     attempts = {"count": 0}
 
-    def flaky_process(meta: PaperMetadata, pdf_path: Path | None) -> None:
+    def flaky_process(
+        meta: PaperMetadata,
+        pdf_path: Path | None,
+        pdf_hash: str | None,
+    ) -> None:
+        del meta, pdf_path, pdf_hash
         attempts["count"] += 1
         if attempts["count"] == 1:
             raise RuntimeError("processing failed")
@@ -458,8 +471,8 @@ def test_oversized_source_pdf_is_rejected_with_failure_code(tmp_path: Path) -> N
     assert job.papers_downloaded == 0
     # Metadata-only processing still completes despite the rejected PDF.
     assert job.papers_processed == 1
-    # The rejected PDF is fetched straight into pdf_dir (no per-adapter
-    # subdirectory) and must be unlinked, not left behind on disk.
+    # The rejected PDF is fetched into a disposable directory and is not left
+    # behind in the configured data directory.
     assert not (tmp_path / "big.pdf").exists()
 
 

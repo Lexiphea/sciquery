@@ -79,7 +79,7 @@ def test_run_due_schedules_uses_clock_and_updates_last_run(tmp_path: Path) -> No
         session_factory=factory,
         job_runner=runner,
         adapter_resolver=lambda source: adapter,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: now,
         after_job=after_job,
     )
@@ -87,7 +87,7 @@ def test_run_due_schedules_uses_clock_and_updates_last_run(tmp_path: Path) -> No
         session_factory=factory,
         job_runner=runner,
         adapter_resolver=lambda source: adapter,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: now + timedelta(hours=1),
         after_job=after_job,
     )
@@ -95,7 +95,7 @@ def test_run_due_schedules_uses_clock_and_updates_last_run(tmp_path: Path) -> No
         session_factory=factory,
         job_runner=runner,
         adapter_resolver=lambda source: adapter,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: now + timedelta(hours=25),
         after_job=after_job,
     )
@@ -130,7 +130,7 @@ def test_run_due_schedules_marks_run_even_when_after_job_raises(tmp_path: Path) 
         session_factory=factory,
         job_runner=runner,
         adapter_resolver=lambda source: adapter,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: now,
         after_job=failing_after_job,
     )
@@ -138,7 +138,7 @@ def test_run_due_schedules_marks_run_even_when_after_job_raises(tmp_path: Path) 
         session_factory=factory,
         job_runner=runner,
         adapter_resolver=lambda source: adapter,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: now + timedelta(hours=1),
         after_job=failing_after_job,
     )
@@ -178,7 +178,7 @@ def test_run_due_schedules_processes_papers_and_rebuilds_vectors(tmp_path: Path)
         session_factory=factory,
         job_runner=state.job_runner,
         adapter_resolver=state.adapter_for,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: datetime(2026, 1, 1, tzinfo=UTC),
         process_paper=process_paper_callback(state),
         after_job=lambda: rebuild_ingestion_indexes(state),
@@ -212,7 +212,7 @@ def test_run_due_schedules_skips_disabled_schedules(tmp_path: Path) -> None:
         session_factory=factory,
         job_runner=IngestionJobRunner(requests_per_second=0, sleep=lambda _: None),
         adapter_resolver=lambda source: adapter,
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         clock=lambda: datetime(2026, 1, 1, tzinfo=UTC),
     )
 
@@ -246,7 +246,7 @@ async def test_scheduler_run_forever_keeps_event_loop_responsive(
         session_factory=session_factory(),
         job_runner=IngestionJobRunner(requests_per_second=0, sleep=lambda _: None),
         adapter_resolver=lambda source: SchedulerAdapter(),
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         interval_seconds=60,
     )
 
@@ -290,7 +290,7 @@ async def test_scheduler_run_forever_cancels_promptly_between_passes(
         session_factory=session_factory(),
         job_runner=IngestionJobRunner(requests_per_second=0, sleep=lambda _: None),
         adapter_resolver=lambda source: SchedulerAdapter(),
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         interval_seconds=60,
         sleep=sleep_until_cancelled,
     )
@@ -330,7 +330,7 @@ async def test_scheduler_run_forever_survives_due_schedules_error(
         session_factory=session_factory(),
         job_runner=IngestionJobRunner(requests_per_second=0, sleep=lambda _: None),
         adapter_resolver=lambda source: SchedulerAdapter(),
-        pdf_dir=tmp_path,
+        data_dir=tmp_path,
         interval_seconds=60,
         sleep=counting_sleep,
     )
