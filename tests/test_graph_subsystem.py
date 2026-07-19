@@ -403,9 +403,7 @@ def test_author_overlap_matches_surname_first_comma_format() -> None:
 def test_store_citations_persists_resolution_method(corpus_session: Session) -> None:
     parsed = ParsedPaper(
         references=[
-            RawReference(
-                raw_text="x", title="Whatever", doi="https://doi.org/10.1234/target"
-            ),
+            RawReference(raw_text="x", title="Whatever", doi="https://doi.org/10.1234/target"),
             RawReference(
                 raw_text="y",
                 title="Attention Is All You Need",
@@ -723,9 +721,7 @@ def test_ranking_signals_on_degenerate_graph() -> None:
 
     # No candidate has a nonzero citation count, so the log-normalized score
     # is uniformly zero rather than dividing by a zero max.
-    assert all(
-        breakdown["citation_count_score"] == 0.0 for breakdown in signals.breakdown.values()
-    )
+    assert all(breakdown["citation_count_score"] == 0.0 for breakdown in signals.breakdown.values())
     # Missing year and missing/absent nodes degrade gracefully to zero, not
     # an exception.
     assert signals.breakdown["no_year"]["recency_score"] == 0.0

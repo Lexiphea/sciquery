@@ -126,9 +126,7 @@ class RetrievalReport:
             yield
         finally:
             elapsed = (time.perf_counter() - start) * 1000
-            self.stage_timings_ms[name] = round(
-                self.stage_timings_ms.get(name, 0.0) + elapsed, 3
-            )
+            self.stage_timings_ms[name] = round(self.stage_timings_ms.get(name, 0.0) + elapsed, 3)
 
     def degrade(self, reason: str) -> None:
         if reason not in self.degradations:

@@ -154,9 +154,7 @@ def test_heading_name_numbered_non_common_heading() -> None:
 
 
 def test_clean_section_text_collapses_blank_line_paragraph_breaks() -> None:
-    text = _clean_section_text(
-        ["First sentence.", "", "Second paragraph continues.", ""]
-    )
+    text = _clean_section_text(["First sentence.", "", "Second paragraph continues.", ""])
     assert text == "First sentence.\n\nSecond paragraph continues."
 
 
@@ -356,9 +354,7 @@ def test_locate_marker_falls_back_when_recorded_span_is_stale() -> None:
 
     # start/end don't match the text at that position, but the raw marker is
     # still findable elsewhere.
-    stale = CitationMarker(
-        marker="[7]", start=0, end=3, kind="numeric", raw_marker="[7]", number=7
-    )
+    stale = CitationMarker(marker="[7]", start=0, end=3, kind="numeric", raw_marker="[7]", number=7)
     assert _locate_marker(text, stale) == (exact, exact + 3)
 
     # raw_marker (e.g. a collapsed "[5-7]" range) isn't present verbatim, but

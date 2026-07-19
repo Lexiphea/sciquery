@@ -166,10 +166,7 @@ class HnswVectorIndex(BaseVectorIndex):
             return {}
         vectors = self._require_index().get_items(np.asarray(existing_ids, dtype=np.int64))
         vectors = _as_2d_float32(vectors)
-        return {
-            item_id: vector
-            for item_id, vector in zip(existing_ids, vectors, strict=True)
-        }
+        return {item_id: vector for item_id, vector in zip(existing_ids, vectors, strict=True)}
 
     def save(self, path: Path) -> None:
         index_path, metadata_path = _index_paths(path)

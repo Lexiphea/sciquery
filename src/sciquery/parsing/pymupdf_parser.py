@@ -55,6 +55,7 @@ def _default_parse_timeout() -> float:
 
     return get_settings().parsing_timeout_seconds
 
+
 COMMON_HEADINGS = {
     "abstract",
     "introduction",

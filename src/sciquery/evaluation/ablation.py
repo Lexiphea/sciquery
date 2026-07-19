@@ -50,9 +50,7 @@ def run_ablation(
             for metric in RETRIEVAL_METRICS:
                 left = [float(result.per_query[q].get(metric, 0.0)) for q in shared_keys]
                 right = [float(baseline.per_query[q].get(metric, 0.0)) for q in shared_keys]
-                per_query_deltas = [
-                    lhs - rhs for lhs, rhs in zip(left, right, strict=True)
-                ]
+                per_query_deltas = [lhs - rhs for lhs, rhs in zip(left, right, strict=True)]
                 t_stat = 0.0
                 p_value = 1.0
                 perm_stat = 0.0

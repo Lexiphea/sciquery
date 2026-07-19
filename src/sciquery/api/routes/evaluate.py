@@ -166,6 +166,7 @@ def list_corpus_snapshots(state: StateDep) -> list[dict[str, Any]]:
         ).all()
         return [_snapshot_dict(snapshot) for snapshot in snapshots]
 
+
 @router.post("/citations")
 def evaluate_citations(request: CitationEvalRequest) -> dict[str, object]:
     if not request.gold:
@@ -223,6 +224,5 @@ def evaluate_self_consistency(
 
 def _has_context_relevance_pair(record: dict[str, Any]) -> bool:
     return bool(
-        record.get("context_sentence")
-        and (record.get("cited_abstract") or record.get("abstract"))
+        record.get("context_sentence") and (record.get("cited_abstract") or record.get("abstract"))
     )

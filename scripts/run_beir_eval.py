@@ -146,6 +146,7 @@ def run_beir_eval(
     export_html({str(mode): result}, reports_dir / f"beir_{name}_{mode}.html")
     return output_path
 
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run a BEIR retrieval benchmark.")
     parser.add_argument("name", choices=["scifact", "trec-covid"])

@@ -943,9 +943,7 @@ def test_generate_citation_pairs_rejects_leaky_context() -> None:
         assert ids == {"clean"}
         assert "attention is all you need" not in masked_pairs[0]["query"].lower()
 
-        unmasked_ids = {
-            pair["query_id"] for pair in generate_citation_pairs(session, mask=False)
-        }
+        unmasked_ids = {pair["query_id"] for pair in generate_citation_pairs(session, mask=False)}
         assert unmasked_ids == {"leaky", "clean"}
 
 
@@ -1001,9 +999,9 @@ def test_average_precision_hand_computed() -> None:
     assert average_precision_at_k(ranked, qrels, 3) == pytest.approx((1.0 + 2 / 3) / 2)
     # A perfect ranking scores 1.0.
     assert average_precision_at_k(["d1", "d2", "d3"], qrels, 3) == pytest.approx(1.0)
-    assert mean_average_precision(
-        [ranked, ["d1", "d2"]], [qrels, qrels], 3
-    ) == pytest.approx((((1.0 + 2 / 3) / 2) + 1.0) / 2)
+    assert mean_average_precision([ranked, ["d1", "d2"]], [qrels, qrels], 3) == pytest.approx(
+        (((1.0 + 2 / 3) / 2) + 1.0) / 2
+    )
 
 
 def test_permutation_test_sanity_and_determinism() -> None:
@@ -1226,9 +1224,7 @@ def test_field_precision_recall_f1_counts_predicted_only_field_as_false_positive
         ),
     ],
 )
-def test_load_citation_gold_validation_errors(
-    tmp_path: Path, payload: object, match: str
-) -> None:
+def test_load_citation_gold_validation_errors(tmp_path: Path, payload: object, match: str) -> None:
     gold_path = tmp_path / "gold.json"
     gold_path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match=match):
@@ -1403,9 +1399,7 @@ def test_generate_citation_pairs_safety_net_catches_title_surviving_whitespace_m
                     citation_id="c1",
                     citing_paper_id="p1",
                     cited_paper_id="cited",
-                    context_sentence=(
-                        "See Attention  Is All You Need for gradient flow analysis."
-                    ),
+                    context_sentence=("See Attention  Is All You Need for gradient flow analysis."),
                 ),
             ]
         )
@@ -1515,9 +1509,7 @@ def test_run_ablation_falls_back_to_first_mode_as_baseline_without_hybrid() -> N
 
 
 class RaisingLLMProvider:
-    def complete(
-        self, system: str, prompt: str, max_tokens: int, temperature: float
-    ) -> str:
+    def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         del system, prompt, max_tokens, temperature
         raise RuntimeError("provider unavailable")
 
