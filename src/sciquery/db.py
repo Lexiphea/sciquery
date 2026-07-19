@@ -56,15 +56,15 @@ _SQLITE_ADDITIVE_COLUMNS = (
 )
 
 
-def _configure_sqlite_engine(engine: Engine) -> Engine:
-    """Enable WAL journaling and sane per-connection PRAGMAs for file-backed SQLite.
+def _configure_sqlite_engine(engine: Engine, journal_mode: str = "wal") -> Engine:
+    """Configure journaling and sane per-connection PRAGMAs for file-backed SQLite.
 
     WAL greatly improves read/write concurrency (the API and the download worker
     share one DB file). ``journal_mode=WAL`` persists in the file, so it only has
-    to take on some connection; ``busy_timeout`` and ``synchronous=NORMAL`` are
-    per-connection and reapplied on every connect. In-memory databases are left
-    untouched: WAL is meaningless there and StaticPool test engines must behave
-    exactly as before.
+    to take on some connection; other journal modes are applied per connection.
+    ``busy_timeout`` and ``synchronous=NORMAL`` are per-connection and reapplied
+    on every connect. In-memory databases are left untouched: WAL is meaningless
+    there and StaticPool test engines must behave exactly as before.
 
     The WAL flip can fail with "database is locked" while another process holds
     the file in a different journal mode (e.g. the live server). We log and carry
@@ -72,6 +72,11 @@ def _configure_sqlite_engine(engine: Engine) -> Engine:
     """
     if engine.dialect.name != "sqlite" or engine.url.database in (None, "", ":memory:"):
         return engine
+
+    journal_mode = journal_mode.strip().lower()
+    valid_journal_modes = {"wal", "delete", "truncate", "persist", "memory", "off"}
+    if journal_mode not in valid_journal_modes:
+        raise ValueError(f"Unsupported SQLite journal mode: {journal_mode}")
 
     # Mutable flag so a busy WAL flip is retried on a later connection instead of
     # being marked done after a failed attempt.
@@ -83,17 +88,20 @@ def _configure_sqlite_engine(engine: Engine) -> Engine:
         try:
             cursor.execute("PRAGMA busy_timeout=5000")
             cursor.execute("PRAGMA synchronous=NORMAL")
-            if not state["wal_enabled"]:
-                cursor.execute("PRAGMA journal_mode=WAL")
-                row = cursor.fetchone()
-                mode = (row[0] if row else "").lower()
-                if mode == "wal":
-                    state["wal_enabled"] = True
-                else:
-                    _logger.warning(
-                        "sqlite_wal_flip_deferred",
-                        extra={"journal_mode": mode, "db": str(engine.url.database)},
-                    )
+            if journal_mode == "wal":
+                if not state["wal_enabled"]:
+                    cursor.execute("PRAGMA journal_mode=WAL")
+                    row = cursor.fetchone()
+                    mode = (row[0] if row else "").lower()
+                    if mode == "wal":
+                        state["wal_enabled"] = True
+                    else:
+                        _logger.warning(
+                            "sqlite_wal_flip_deferred",
+                            extra={"journal_mode": mode, "db": str(engine.url.database)},
+                        )
+            else:
+                cursor.execute(f"PRAGMA journal_mode={journal_mode}")
         except (OperationalError, sqlite3.OperationalError) as exc:
             _logger.warning(
                 "sqlite_pragma_failed",
@@ -105,10 +113,10 @@ def _configure_sqlite_engine(engine: Engine) -> Engine:
     return engine
 
 
-def _make_engine(db_url: str) -> Engine:
+def _make_engine(db_url: str, sqlite_journal_mode: str = "wal") -> Engine:
     connect_args = {"check_same_thread": False} if db_url.startswith("sqlite") else {}
     engine = create_engine(db_url, future=True, connect_args=connect_args)
-    return _configure_sqlite_engine(engine)
+    return _configure_sqlite_engine(engine, sqlite_journal_mode)
 
 
 def _ensure_sqlite_dir(db_url: str) -> None:
@@ -123,11 +131,11 @@ def get_engine(settings: Settings | None = None) -> Engine:
     global _engine, _SessionLocal
     if settings is not None and _engine is not None and str(_engine.url) != settings.db_url:
         _ensure_sqlite_dir(settings.db_url)
-        return _make_engine(settings.db_url)
+        return _make_engine(settings.db_url, settings.sqlite_journal_mode)
     if _engine is None:
         settings = settings or get_settings()
         _ensure_sqlite_dir(settings.db_url)
-        _engine = _make_engine(settings.db_url)
+        _engine = _make_engine(settings.db_url, settings.sqlite_journal_mode)
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _engine
 
