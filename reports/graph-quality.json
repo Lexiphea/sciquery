@@ -1,0 +1,60 @@
+{
+  "citation_only_graph": {
+    "directed_edges": 76,
+    "nodes": 63,
+    "real_two_hop_paths": 15
+  },
+  "after": {
+    "citation_confidence_max": 0.9,
+    "citation_confidence_mean": 0.898837,
+    "citation_confidence_min": 0.8556,
+    "citations": 3578,
+    "cited_papers": 25,
+    "cites_edges": 76,
+    "citing_papers_with_resolved_references": 41,
+    "connected_components": 77,
+    "graph_edges": 225,
+    "isolated_node_rate": 0.404494,
+    "isolated_nodes": 72,
+    "largest_connected_component": 98,
+    "papers": 178,
+    "resolved_citations": 76,
+    "resolved_reference_rate": 0.021241,
+    "semantic_edges": 149,
+    "unresolved_citations": 3502
+  },
+  "before": {
+    "citation_confidence_max": 0.9,
+    "citation_confidence_mean": 0.898837,
+    "citation_confidence_min": 0.8556,
+    "citations": 3578,
+    "cited_papers": 25,
+    "cites_edges": 76,
+    "citing_papers_with_resolved_references": 41,
+    "connected_components": 77,
+    "graph_edges": 225,
+    "isolated_node_rate": 0.404494,
+    "isolated_nodes": 72,
+    "largest_connected_component": 98,
+    "papers": 178,
+    "resolved_citations": 76,
+    "resolved_reference_rate": 0.021241,
+    "semantic_edges": 149,
+    "unresolved_citations": 3502
+  },
+  "candidate_summary": {
+    "arxiv_candidate_count": 540,
+    "candidate_count": 783,
+    "doi_only_candidate_count": 243,
+    "estimated_ingest": 1
+  },
+  "completed_at": "2026-07-19T09:20:21.941263+00:00",
+  "dry_run": true,
+  "max_papers": 1,
+  "min_citation_count": 1,
+  "newly_resolved_citations": 0,
+  "selected_arxiv_ids": [
+    "2303.08774"
+  ],
+  "started_at": "2026-07-19T09:20:21.941250+00:00"
+}

@@ -24,12 +24,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+import networkx as nx
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from sciquery.graph.knowledge_graph import CITES, SEMANTICALLY_SIMILAR_TO
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.dedup import normalize_doi
-from sciquery.models import Citation, Paper
+from sciquery.models import Citation, GraphEdge, Paper
 from sciquery.parsing.base import RawReference
 from sciquery.parsing.references import extract_arxiv_id, extract_doi
 from sciquery.schemas import PaperMetadata
@@ -46,6 +48,99 @@ MetadataFetcher = Callable[[list[str]], list[PaperMetadata]]
 
 def _normalize_arxiv(value: str) -> str:
     return _ARXIV_VERSION_RE.sub("", value.strip().lower())
+
+
+def corpus_graph_stats(session: Session) -> dict[str, int | float | None]:
+    """Return operator-facing corpus, resolution, and persisted graph counts.
+
+    The resolved-reference rate is based on stored ``Citation`` rows, while
+    edge counts describe the latest persisted graph projection. Keeping both
+    views in one report makes a missing/stale graph rebuild immediately visible.
+    """
+    papers = int(session.scalar(select(func.count()).select_from(Paper)) or 0)
+    citations = int(session.scalar(select(func.count()).select_from(Citation)) or 0)
+    resolved = int(
+        session.scalar(
+            select(func.count()).select_from(Citation).where(Citation.cited_paper_id.is_not(None))
+        )
+        or 0
+    )
+    graph_edges = int(session.scalar(select(func.count()).select_from(GraphEdge)) or 0)
+    cites_edges = int(
+        session.scalar(
+            select(func.count()).select_from(GraphEdge).where(GraphEdge.edge_type == CITES)
+        )
+        or 0
+    )
+    semantic_edges = int(
+        session.scalar(
+            select(func.count())
+            .select_from(GraphEdge)
+            .where(GraphEdge.edge_type == SEMANTICALLY_SIMILAR_TO)
+        )
+        or 0
+    )
+    edge_rows = session.execute(
+        select(
+            GraphEdge.source_node_id,
+            GraphEdge.target_node_id,
+            GraphEdge.edge_type,
+            GraphEdge.confidence,
+        )
+    ).all()
+    projection = nx.Graph()
+    projection.add_nodes_from(session.scalars(select(Paper.paper_id)))
+    projection.add_edges_from((row.source_node_id, row.target_node_id) for row in edge_rows)
+    components = list(nx.connected_components(projection))
+    isolated_nodes = nx.number_of_isolates(projection)
+    citation_confidences = [
+        float(row.confidence)
+        for row in edge_rows
+        if row.edge_type == CITES and row.confidence is not None
+    ]
+    citing_papers = int(
+        session.scalar(
+            select(func.count(func.distinct(Citation.citing_paper_id))).where(
+                Citation.cited_paper_id.is_not(None)
+            )
+        )
+        or 0
+    )
+    cited_papers = int(
+        session.scalar(
+            select(func.count(func.distinct(Citation.cited_paper_id))).where(
+                Citation.cited_paper_id.is_not(None)
+            )
+        )
+        or 0
+    )
+    return {
+        "papers": papers,
+        "citations": citations,
+        "resolved_citations": resolved,
+        "unresolved_citations": citations - resolved,
+        "resolved_reference_rate": round(resolved / citations, 6) if citations else 0.0,
+        "citing_papers_with_resolved_references": citing_papers,
+        "cited_papers": cited_papers,
+        "graph_edges": graph_edges,
+        "cites_edges": cites_edges,
+        "semantic_edges": semantic_edges,
+        "connected_components": len(components),
+        "largest_connected_component": max(map(len, components), default=0),
+        "isolated_nodes": isolated_nodes,
+        "isolated_node_rate": round(isolated_nodes / papers, 6) if papers else 0.0,
+        "citation_confidence_min": (
+            round(min(citation_confidences), 6) if citation_confidences else None
+        ),
+        "citation_confidence_mean": (
+            round(sum(citation_confidences) / len(citation_confidences), 6)
+            if citation_confidences
+            else None
+        ),
+        "citation_confidence_max": (
+            round(max(citation_confidences), 6) if citation_confidences else None
+        ),
+    }
 
 
 @dataclass(frozen=True)
@@ -133,14 +228,10 @@ def discover_expansion_candidates(
     candidates: list[ExpansionCandidate] = []
     for key, citers in arxiv_citers.items():
         if len(citers) >= min_citation_count:
-            candidates.append(
-                ExpansionCandidate(key, None, len(citers), arxiv_titles.get(key))
-            )
+            candidates.append(ExpansionCandidate(key, None, len(citers), arxiv_titles.get(key)))
     for key, citers in doi_citers.items():
         if len(citers) >= min_citation_count:
-            candidates.append(
-                ExpansionCandidate(None, key, len(citers), doi_titles.get(key))
-            )
+            candidates.append(ExpansionCandidate(None, key, len(citers), doi_titles.get(key)))
 
     # Descending by reach, then a stable key so ties are deterministic.
     candidates.sort(key=lambda c: (-c.citation_count, c.arxiv_id or c.doi or ""))
@@ -161,9 +252,7 @@ def fetch_arxiv_metadata_by_ids(
         return []
     query = " OR ".join(f"id:{arxiv_id}" for arxiv_id in arxiv_ids)
     fetched = arxiv_adapter.search(query, len(arxiv_ids))
-    by_id = {
-        _normalize_arxiv(meta.arxiv_id): meta for meta in fetched if meta.arxiv_id
-    }
+    by_id = {_normalize_arxiv(meta.arxiv_id): meta for meta in fetched if meta.arxiv_id}
     ordered: list[PaperMetadata] = []
     for arxiv_id in arxiv_ids:
         meta = by_id.get(_normalize_arxiv(arxiv_id))
@@ -235,9 +324,7 @@ def reresolve_unresolved_citations(
 
     resolved = 0
     with session_factory() as session:
-        citations = session.scalars(
-            select(Citation).where(Citation.cited_paper_id.is_(None))
-        ).all()
+        citations = session.scalars(select(Citation).where(Citation.cited_paper_id.is_(None))).all()
         corpus_cache: dict[str, object] = {}
         pending = 0
         for citation in citations:
@@ -270,9 +357,7 @@ def estimate_expansion(
     min_citation_count: int,
 ) -> dict[str, object]:
     """Dry-run report: the ranked candidate list and counts, no writes."""
-    candidates = discover_expansion_candidates(
-        session, min_citation_count=min_citation_count
-    )
+    candidates = discover_expansion_candidates(session, min_citation_count=min_citation_count)
     arxiv_candidates = [c for c in candidates if c.is_arxiv]
     doi_only = [c for c in candidates if not c.is_arxiv]
     selected = arxiv_candidates[:max_papers]
@@ -313,8 +398,11 @@ def run_expansion_job(state: AppState, adapter: ExpansionAdapter, job_id: str) -
         job_id,
         adapter,
         state.session_factory,
-        Path(state.settings.data_dir) / "pdfs",
-        process_paper=process_paper_callback(state),
+        Path(state.settings.data_dir),
+        # Expansion already performs a corpus-local re-resolution after the
+        # selected papers are present. Avoid one Crossref/OpenAlex lookup per
+        # extracted reference while parsing the downloaded PDFs.
+        process_paper=process_paper_callback(state, resolve_references=False),
     )
     resolved = reresolve_unresolved_citations(state.session_factory)
     rebuild_ingestion_indexes(state)

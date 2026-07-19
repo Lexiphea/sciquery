@@ -13,13 +13,14 @@ from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.expand import (
     ExpansionAdapter,
     _normalize_arxiv,
+    corpus_graph_stats,
     discover_expansion_candidates,
     estimate_expansion,
     fetch_arxiv_metadata_by_ids,
     reresolve_unresolved_citations,
 )
 from sciquery.ingestion.jobs import SharedRateLimiter
-from sciquery.models import Base, Citation, Paper
+from sciquery.models import Base, Citation, GraphEdge, Paper
 from sciquery.schemas import PaperMetadata
 
 
@@ -65,7 +66,11 @@ class SpyLimiter(SharedRateLimiter):
 
 
 def _seed_citation(
-    session: Session, citing_paper_id: str, raw: str, *, title: str | None = None,
+    session: Session,
+    citing_paper_id: str,
+    raw: str,
+    *,
+    title: str | None = None,
     doi: str | None = None,
 ) -> None:
     session.add(
@@ -146,6 +151,60 @@ def test_estimate_expansion_reports_without_writes() -> None:
         assert session.scalar(select(Paper).where(Paper.arxiv_id == "2301.00001")) is None
 
 
+def test_corpus_graph_stats_reports_resolution_and_projection_counts() -> None:
+    factory = session_factory()
+    with factory() as session:
+        citing = Paper(title="Citing")
+        cited = Paper(title="Cited", arxiv_id="2301.00001")
+        session.add_all([citing, cited])
+        session.flush()
+        _seed_citation(session, citing.paper_id, "Unresolved. arXiv:2302.00002.")
+        session.add(
+            Citation(
+                citing_paper_id=citing.paper_id,
+                cited_paper_id=cited.paper_id,
+                raw_reference="Resolved. arXiv:2301.00001.",
+            )
+        )
+        session.add_all(
+            [
+                GraphEdge(
+                    source_node_id=citing.paper_id,
+                    target_node_id=cited.paper_id,
+                    edge_type="CITES",
+                ),
+                GraphEdge(
+                    source_node_id=citing.paper_id,
+                    target_node_id=cited.paper_id,
+                    edge_type="SEMANTICALLY_SIMILAR_TO",
+                ),
+            ]
+        )
+        session.commit()
+
+        stats = corpus_graph_stats(session)
+
+    assert stats == {
+        "papers": 2,
+        "citations": 2,
+        "resolved_citations": 1,
+        "unresolved_citations": 1,
+        "resolved_reference_rate": 0.5,
+        "citing_papers_with_resolved_references": 1,
+        "cited_papers": 1,
+        "graph_edges": 2,
+        "cites_edges": 1,
+        "semantic_edges": 1,
+        "connected_components": 1,
+        "largest_connected_component": 2,
+        "isolated_nodes": 0,
+        "isolated_node_rate": 0.0,
+        "citation_confidence_min": None,
+        "citation_confidence_mean": None,
+        "citation_confidence_max": None,
+    }
+
+
 def test_fetch_arxiv_metadata_by_ids_composes_id_query() -> None:
     adapter = FakeArxivAdapter(
         [
@@ -184,9 +243,7 @@ def test_expansion_ingests_and_resolves_dangling_citations(tmp_path: Path) -> No
         session.add(citing)
         session.flush()
         citing_id = citing.paper_id
-        _seed_citation(
-            session, citing_id, "Target work. arXiv:2301.00001.", title="Target Work"
-        )
+        _seed_citation(session, citing_id, "Target work. arXiv:2301.00001.", title="Target Work")
         session.commit()
 
     arxiv = FakeArxivAdapter(

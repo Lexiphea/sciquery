@@ -18,6 +18,8 @@ data/backups/
 reports/*
 !reports/.gitkeep
 !reports/feature_gap_matrix.csv
+!reports/corpus-expansion.json
+!reports/graph-quality.json
 !data/.gitkeep
 !data/benchmarks/.gitkeep
 

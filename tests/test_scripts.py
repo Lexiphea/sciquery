@@ -189,9 +189,7 @@ def test_profile_index_memory_main_defaults_dim_to_768(
         return []
 
     monkeypatch.setattr(profile_index_memory_module, "profile_index_memory", _fake_profile)
-    monkeypatch.setattr(
-        sys, "argv", ["profile_index_memory.py", "--reports-dir", str(tmp_path)]
-    )
+    monkeypatch.setattr(sys, "argv", ["profile_index_memory.py", "--reports-dir", str(tmp_path)])
 
     profile_index_memory_module.main()
 

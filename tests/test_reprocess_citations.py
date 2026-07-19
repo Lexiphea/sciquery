@@ -51,8 +51,7 @@ def _seed(engine) -> dict[str, str]:
                 citing_paper_id=citing_paper.paper_id,
                 cited_paper_id=None,
                 raw_reference=(
-                    "Vaswani, A., Shazeer, N. Attention Is All You Need. "
-                    "2017. doi:10.1234/attn."
+                    "Vaswani, A., Shazeer, N. Attention Is All You Need. 2017. doi:10.1234/attn."
                 ),
                 normalized_title="Attention Is All You Need",
                 normalized_authors=["Vaswani", "Shazeer"],
