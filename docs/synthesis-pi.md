@@ -17,7 +17,7 @@ in SciQuery** (`.env`, database, logs). Auth lives only in pi's local cache
 SCIQUERY_LLM_PROVIDER=pi
 SCIQUERY_PI_PATH=pi                # or an absolute path, e.g. /opt/homebrew/bin/pi
 SCIQUERY_PI_PROVIDER=openai-codex  # pi provider name
-SCIQUERY_PI_MODEL=gpt-5.6-sol      # any id from `pi --list-models`
+SCIQUERY_PI_MODEL=gpt-5.6-luna     # any id from `pi --list-models`
 SCIQUERY_PI_TIMEOUT_SECONDS=120
 ```
 

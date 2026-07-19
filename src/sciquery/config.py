@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     # ChatGPT/Codex-authenticated pi install; no API key lives in SciQuery.
     pi_path: str = "pi"
     pi_provider: str = "openai-codex"
-    pi_model: str = "gpt-5.6-sol"
+    pi_model: str = "gpt-5.6-luna"
     pi_timeout_seconds: float = 120.0
 
     # Synthesis evidence budget (SYNTHESIS-ARCHITECTURE.md defaults).

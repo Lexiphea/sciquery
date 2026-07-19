@@ -66,7 +66,7 @@ class PiSynthesisProvider(BaseLLMProvider):
     def __init__(
         self,
         *,
-        model: str = "gpt-5.6-sol",
+        model: str = "gpt-5.6-luna",
         provider: str = "openai-codex",
         timeout_seconds: float = 120.0,
         pi_path: str = "pi",
