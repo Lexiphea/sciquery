@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import Annotated
 
+import networkx as nx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
@@ -28,6 +31,32 @@ _EDGE_LABEL: dict[str, str] = {CITES: "citation", SEMANTICALLY_SIMILAR_TO: "sema
 # Per-node fan-out bound for ego expansion; keeps a hub from flooding the view
 # before the node cap applies.
 _EGO_FAN_OUT = 40
+
+_TITLE_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "based",
+    "by",
+    "for",
+    "from",
+    "in",
+    "is",
+    "learning",
+    "model",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+    "towards",
+    "using",
+    "via",
+    "with",
+}
 
 
 @router.post("/rebuild")
@@ -86,7 +115,13 @@ def explore_graph(
     graph = state.active_graph
     if graph is None:
         node_ids = [seed] if seed is not None else []
-        return {"nodes": _hydrate_nodes(state, node_ids, None), "edges": [], "truncated": False}
+        nodes = _hydrate_nodes(state, node_ids, None)
+        return {
+            "nodes": nodes,
+            "edges": [],
+            "clusters": _cluster_nodes(nodes, []),
+            "truncated": False,
+        }
 
     if seed is not None:
         node_ids, truncated = _ego_nodes(graph, seed, keys, depth, min_confidence, limit)
@@ -94,9 +129,11 @@ def explore_graph(
         node_ids, truncated = _overview_nodes(graph, keys, min_confidence, limit)
 
     edges = _collect_edges(graph, node_ids, keys, min_confidence)
+    nodes = _hydrate_nodes(state, node_ids, graph)
     return {
-        "nodes": _hydrate_nodes(state, node_ids, graph),
+        "nodes": nodes,
         "edges": edges,
+        "clusters": _cluster_nodes(nodes, edges),
         "truncated": truncated,
     }
 
@@ -219,3 +256,63 @@ def _edge_confidence(attrs: dict[str, object]) -> float:
         if isinstance(value, int | float):
             return float(value)
     return 1.0
+
+
+def _cluster_nodes(
+    nodes: list[dict[str, object]],
+    edges: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    community_graph = nx.Graph()
+    community_graph.add_nodes_from(sorted(str(node["paper_id"]) for node in nodes))
+    for edge in sorted(
+        edges,
+        key=lambda item: (str(item["source"]), str(item["target"]), str(item["type"])),
+    ):
+        community_graph.add_edge(
+            str(edge["source"]),
+            str(edge["target"]),
+            weight=float(edge["confidence"]),
+        )
+
+    connected = [node for node, degree in community_graph.degree if degree > 0]
+    communities = (
+        list(
+            nx.algorithms.community.greedy_modularity_communities(
+                community_graph.subgraph(connected),
+                weight="weight",
+            )
+        )
+        if connected
+        else []
+    )
+    communities.extend(frozenset({node}) for node in nx.isolates(community_graph))
+    communities.sort(key=lambda members: (-len(members), tuple(sorted(members))))
+
+    node_by_id = {str(node["paper_id"]): node for node in nodes}
+    clusters: list[dict[str, object]] = []
+    for cluster_id, members in enumerate(communities):
+        member_ids = sorted(members)
+        for paper_id in member_ids:
+            node_by_id[paper_id]["cluster"] = cluster_id
+        clusters.append(
+            {
+                "id": cluster_id,
+                "size": len(member_ids),
+                "label": _cluster_label([node_by_id[paper_id] for paper_id in member_ids]),
+            }
+        )
+    return clusters
+
+
+def _cluster_label(nodes: list[dict[str, object]]) -> str:
+    counts: Counter[str] = Counter()
+    for node in nodes:
+        title = node.get("title")
+        if isinstance(title, str):
+            counts.update(
+                word
+                for word in re.findall(r"[a-z0-9]+", title.lower())
+                if word not in _TITLE_STOPWORDS and len(word) > 1
+            )
+    words = sorted(counts, key=lambda word: (-counts[word], word))[:3]
+    return " · ".join(words) if words else "uncategorized"

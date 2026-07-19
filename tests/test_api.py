@@ -1464,7 +1464,7 @@ def test_graph_explore_returns_empty_when_graph_has_no_nodes(api_world: ApiWorld
     client = TestClient(create_app(empty_state))
 
     overview = client.get("/graph/explore").json()
-    assert overview == {"nodes": [], "edges": [], "truncated": False}
+    assert overview == {"nodes": [], "edges": [], "clusters": [], "truncated": False}
 
     with_seed = client.get("/graph/explore", params={"seed": "p1"}).json()
     assert with_seed["nodes"][0]["paper_id"] == "p1"
@@ -2908,12 +2908,13 @@ _NODE_KEYS = {
     "doi",
     "in_citations",
     "out_citations",
+    "cluster",
 }
 
 
 def test_graph_explore_overview_shape(api_world: ApiWorld) -> None:
     data = api_world.client.get("/graph/explore").json()
-    assert set(data.keys()) == {"nodes", "edges", "truncated"}
+    assert set(data.keys()) == {"nodes", "edges", "clusters", "truncated"}
     assert data["truncated"] is False
 
     ids = {n["paper_id"] for n in data["nodes"]}
@@ -2921,6 +2922,12 @@ def test_graph_explore_overview_shape(api_world: ApiWorld) -> None:
     assert ids == {"p1", "p2", "p3"}
     for node in data["nodes"]:
         assert _NODE_KEYS <= set(node.keys())
+
+    assert sum(cluster["size"] for cluster in data["clusters"]) == len(data["nodes"])
+    assert {cluster["id"] for cluster in data["clusters"]} == {
+        node["cluster"] for node in data["nodes"]
+    }
+    assert all(cluster["label"] for cluster in data["clusters"])
 
     p1 = next(n for n in data["nodes"] if n["paper_id"] == "p1")
     assert p1["in_citations"] == 1  # cited by p3
@@ -2933,6 +2940,14 @@ def test_graph_explore_overview_shape(api_world: ApiWorld) -> None:
     assert len(semantic) == 1
     assert all(e["direction"] == "cites" for e in citation)
     assert "direction" not in semantic[0]
+
+
+def test_graph_explore_clusters_are_deterministic(api_world: ApiWorld) -> None:
+    first = api_world.client.get("/graph/explore").json()
+    second = api_world.client.get("/graph/explore").json()
+
+    assert first["nodes"] == second["nodes"]
+    assert first["clusters"] == second["clusters"]
 
 
 def test_graph_explore_ego_shape(api_world: ApiWorld) -> None:
