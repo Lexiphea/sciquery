@@ -22,7 +22,7 @@ from sciquery.api.middleware import (
     RequestLoggingMiddleware,
     get_correlation_id,
 )
-from sciquery.api.routes import evaluate, graph, ingest, papers, search, status
+from sciquery.api.routes import chat, evaluate, graph, ingest, papers, search, status
 from sciquery.db import init_db
 from sciquery.errors import (
     PROBLEM_CONTENT_TYPE,
@@ -36,7 +36,7 @@ from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.logging import configure_logging
 
 # Routers mounted under both the unversioned legacy paths and the /v1 prefix.
-_VERSIONED_ROUTERS = (papers, search, graph, ingest, evaluate)
+_VERSIONED_ROUTERS = (papers, search, graph, ingest, evaluate, chat)
 
 
 def create_app(state: AppState | None = None) -> FastAPI:
@@ -75,9 +75,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
 
 def _correlation_id(request: Request) -> str:
     return (
-        getattr(request.state, "correlation_id", None)
-        or get_correlation_id()
-        or uuid.uuid4().hex
+        getattr(request.state, "correlation_id", None) or get_correlation_id() or uuid.uuid4().hex
     )
 
 
@@ -117,9 +115,7 @@ def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ComponentUnavailable)
     async def _component_unavailable(request: Request, exc: ComponentUnavailable) -> JSONResponse:
         # Preserve the historical 503 status while adopting the problem scheme.
-        return _problem_response(
-            request, "DEPENDENCY_UNAVAILABLE", status=503, detail=str(exc)
-        )
+        return _problem_response(request, "DEPENDENCY_UNAVAILABLE", status=503, detail=str(exc))
 
     @app.exception_handler(SciQueryError)
     async def _sciquery_error(request: Request, exc: SciQueryError) -> JSONResponse:
@@ -190,5 +186,6 @@ def _lifespan(app_state: AppState):
                     await task
 
     return lifespan
+
 
 app = create_app()

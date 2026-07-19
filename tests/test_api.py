@@ -37,10 +37,12 @@ from sciquery.models import (
     Base,
     Chunk,
     Citation,
+    EvidencePackageRecord,
     GraphEdge,
     IdempotencyRecord,
     Paper,
     ParserRun,
+    SearchRun,
     SynthesisJob,
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
@@ -246,6 +248,162 @@ def test_paper_pdf_returns_404_without_hash_or_for_dangling_hash(api_world: ApiW
     assert missing_hash.status_code == 404
     assert dangling_hash.status_code == 404
     assert invalid_hash.status_code == 404
+
+
+def test_search_api_accepts_paper_id_filter(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/search",
+        json={"query": "citation graph", "top_k": 4, "filters": {"paper_id": "p2"}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"]
+    assert {item["paper_id"] for item in response.json()["results"]} == {"p2"}
+
+
+def test_chat_stream_searches_paper_then_answers_with_page_citations(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.get(Chunk, "c1").page_start = 3
+        session.get(Chunk, "c1").page_end = 3
+        session.get(Chunk, "c2").page_start = 7
+        session.get(Chunk, "c2").page_end = 7
+        session.commit()
+    api_world.state._llm_provider = MockLLMProvider(  # noqa: SLF001
+        [
+            '{"action":"search_paper","query":"ablation results"}',
+            '{"action":"answer","text":"The paper reports gains [S1].",'
+            '"citations":[{"marker":"S1","chunk_id":"c1",'
+            '"page_start":3,"quote":"Neural retrieval improves"}]}',
+        ]
+    )
+
+    with api_world.client.stream(
+        "POST",
+        "/chat/stream",
+        json={
+            "paper_id": "p1",
+            "messages": [{"role": "user", "content": "What were the ablation results?"}],
+            "top_k": 2,
+        },
+    ) as response:
+        events = _read_sse(response.iter_lines())
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["x-accel-buffering"] == "no"
+
+    names = [name for name, _payload in events]
+    assert names.index("tool_start") < names.index("tool_result") < names.index("answer")
+    assert names[0] == "status"
+    assert names[-1] == "done"
+    tool_result = next(payload for name, payload in events if name == "tool_result")
+    assert tool_result["tool"] == "search_paper"
+    assert tool_result["items"][0].keys() == {
+        "chunk_id",
+        "section",
+        "page_start",
+        "page_end",
+        "snippet",
+    }
+    answer = next(payload for name, payload in events if name == "answer")
+    assert answer["citations"] == [
+        {
+            "marker": "S1",
+            "chunk_id": "c1",
+            "paper_id": "p1",
+            "page_start": 3,
+            "page_end": 3,
+            "quote": "Neural retrieval improves",
+        }
+    ]
+
+
+def test_chat_stream_drops_citations_to_unretrieved_chunks(api_world: ApiWorld) -> None:
+    api_world.state._llm_provider = MockLLMProvider(  # noqa: SLF001
+        [
+            '{"action":"search_paper","query":"ablation results"}',
+            '{"action":"answer","text":"Gains [S1], losses [S9].",'
+            '"citations":[{"marker":"S1","chunk_id":"c1","quote":"Neural retrieval improves"},'
+            '{"marker":"S9","chunk_id":"deadbeef","page_start":42,"quote":"fabricated"}]}',
+        ]
+    )
+
+    with api_world.client.stream(
+        "POST",
+        "/chat/stream",
+        json={
+            "paper_id": "p1",
+            "messages": [{"role": "user", "content": "What were the ablation results?"}],
+            "top_k": 2,
+        },
+    ) as response:
+        events = _read_sse(response.iter_lines())
+
+    assert response.status_code == 200
+    answer = next(payload for name, payload in events if name == "answer")
+    assert [citation["chunk_id"] for citation in answer["citations"]] == ["c1"]
+
+
+def test_chat_stream_unknown_paper_is_404(api_world: ApiWorld) -> None:
+    payload = {
+        "paper_id": "missing",
+        "messages": [{"role": "user", "content": "Summarize it"}],
+    }
+
+    assert api_world.client.post("/chat/stream", json=payload).status_code == 404
+    assert api_world.client.post("/v1/chat/stream", json=payload).status_code == 404
+
+
+def test_chat_stream_provider_error_is_an_event(api_world: ApiWorld) -> None:
+    api_world.state._llm_provider = MockLLMProvider()  # noqa: SLF001
+
+    with api_world.client.stream(
+        "POST",
+        "/chat/stream",
+        json={
+            "paper_id": "p1",
+            "messages": [{"role": "user", "content": "What is the result?"}],
+        },
+    ) as response:
+        events = _read_sse(response.iter_lines())
+
+    assert response.status_code == 200
+    assert [name for name, _payload in events] == ["status", "error", "done"]
+    assert "no scripted responses" in events[1][1]["message"]
+
+
+def test_chat_stream_unparseable_output_falls_back_to_raw_text(api_world: ApiWorld) -> None:
+    api_world.state._llm_provider = MockLLMProvider(  # noqa: SLF001
+        ["not valid JSON", "A plain-text fallback answer."]
+    )
+
+    with api_world.client.stream(
+        "POST",
+        "/chat/stream",
+        json={
+            "paper_id": "p1",
+            "messages": [{"role": "user", "content": "Explain the method"}],
+        },
+    ) as response:
+        events = _read_sse(response.iter_lines())
+
+    assert response.status_code == 200
+    assert events[-1] == ("done", {})
+    answer = next(payload for name, payload in events if name == "answer")
+    assert answer == {"text": "A plain-text fallback answer.", "citations": []}
+
+
+def _read_sse(lines: object) -> list[tuple[str, dict[str, object]]]:
+    events: list[tuple[str, dict[str, object]]] = []
+    event_name: str | None = None
+    for line in lines:
+        if line.startswith("event: "):
+            event_name = line.removeprefix("event: ")
+        elif line.startswith("data: ") and event_name is not None:
+            events.append((event_name, json.loads(line.removeprefix("data: "))))
+            event_name = None
+    return events
 
 
 def test_citations_endpoint_joins_titles_and_reports_resolution(api_world: ApiWorld) -> None:
@@ -825,8 +983,16 @@ def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:
     assert synthesized["claims"]
     assert synthesized["sources"][0]["paper_id"] == "p1"
     assert synthesized["hallucination_rate"] == 0.0
+    assert synthesized["search_run_id"]
     assert synthesized["retrieval_debug"]["retrieval_ms"] >= 0.0
     assert synthesized["retrieval_debug"]["synthesis_ms"] >= 0.0
+    with api_world.session_factory() as session:
+        synthesis_run = session.get(SearchRun, synthesized["search_run_id"])
+        evidence = session.get(EvidencePackageRecord, synthesized["evidence_package_id"])
+    assert synthesis_run is not None
+    assert synthesis_run.query_hash == hashlib.sha256(b"neural retrieval").hexdigest()
+    assert evidence is not None
+    assert evidence.search_run_id == synthesized["search_run_id"]
 
     metrics = api_world.client.get("/metrics").json()["routes"]
     assert metrics["POST /search"]["requests"] == 1
@@ -2244,6 +2410,8 @@ def _chunk(factory: sessionmaker[Session], chunk_id: str) -> dict[str, object] |
         return {
             "paper_id": chunk.paper_id,
             "section_name": chunk.section_name,
+            "page_start": chunk.page_start,
+            "page_end": chunk.page_end,
             "text": chunk.text,
         }
 
@@ -2302,7 +2470,13 @@ def test_synthesis_job_create_poll_completed(api_world: ApiWorld) -> None:
     assert job["status"] == "completed"
     assert job["result"]["answer"].endswith("[S1].")
     assert job["result"]["sources"][0]["paper_id"] == "p1"
+    assert job["result"]["search_run_id"]
+    assert job["result"]["evidence_package_id"]
     assert job["result"]["retrieval_debug"]["synthesis_ms"] >= 0.0
+    with api_world.session_factory() as session:
+        evidence = session.get(EvidencePackageRecord, job["result"]["evidence_package_id"])
+    assert evidence is not None
+    assert evidence.search_run_id == job["result"]["search_run_id"]
 
     # Privacy: the query text is not retained on the durable record; the hash is.
     with api_world.session_factory() as session:

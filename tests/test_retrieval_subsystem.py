@@ -242,6 +242,25 @@ def test_baseline_bm25(world: RetrievalWorld) -> None:
     assert results[0].explanation == "keyword match on primer"
 
 
+@pytest.mark.parametrize(
+    "mode",
+    [RetrievalMode.semantic_only, RetrievalMode.baseline_bm25, RetrievalMode.hybrid],
+)
+def test_paper_id_filter_scopes_every_retrieval_channel(
+    world: RetrievalWorld,
+    mode: RetrievalMode,
+) -> None:
+    results = world.retriever.retrieve(
+        "citation graph expansion",
+        mode,
+        top_k=4,
+        filters={"paper_id": "p2"},
+    )
+
+    assert results
+    assert {item.paper_id for item in results} == {"p2"}
+
+
 def test_baseline_tfidf(world: RetrievalWorld) -> None:
     results = world.retriever.retrieve(
         "bayesian statistics",
@@ -632,9 +651,7 @@ def test_reranker_top_k_non_positive_or_empty_items_returns_empty() -> None:
 def test_reranker_without_scorer_uses_stubbed_model() -> None:
     class FakeCrossEncoderModel:
         def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
-            return [
-                float(len(set(query.split()) & set(text.split()))) for query, text in pairs
-            ]
+            return [float(len(set(query.split()) & set(text.split()))) for query, text in pairs]
 
     reranker = CrossEncoderReranker("fake-model")
     reranker._model = FakeCrossEncoderModel()  # avoid loading a real model
@@ -1018,9 +1035,7 @@ def _year_filtered_paper_retriever(
         **{f"old-{i}": {"title": f"old {i}", "year": 2000} for i in range(n_old)},
         **{f"recent-{j}": {"title": f"recent {j}", "year": 2025} for j in range(n_recent)},
     }
-    manager = IndexManager(
-        dim=dim, metadata_lookup=papers.get, initial_capacity=8, ef_search=32
-    )
+    manager = IndexManager(dim=dim, metadata_lookup=papers.get, initial_capacity=8, ef_search=32)
     manager.add_papers([f"old-{i}" for i in range(n_old)], old)
     manager.add_papers([f"recent-{j}" for j in range(n_recent)], recent)
     retriever = Retriever(
@@ -1038,8 +1053,7 @@ def test_filtered_dense_query_full_recall_with_few_matches() -> None:
     retriever, _query, recent_ids = _year_filtered_paper_retriever(n_recent=15)
 
     unfiltered = {
-        item.paper_id
-        for item in retriever.retrieve("q", RetrievalMode.semantic_only, top_k=10)
+        item.paper_id for item in retriever.retrieve("q", RetrievalMode.semantic_only, top_k=10)
     }
     assert unfiltered.isdisjoint(recent_ids)  # matches buried outside unfiltered top-k
 

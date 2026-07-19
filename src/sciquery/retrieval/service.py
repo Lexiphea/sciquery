@@ -133,18 +133,36 @@ class Retriever(BaseRetriever):
             items = self._rerank_if_enabled(query, items, resolved, report)
         elif mode == RetrievalMode.ablation_no_graph:
             items = self._hybrid_items(
-                query, fetch_k, resolved, report, filters,
-                include_graph=False, rerank=True, max_hops=hops,
+                query,
+                fetch_k,
+                resolved,
+                report,
+                filters,
+                include_graph=False,
+                rerank=True,
+                max_hops=hops,
             )
         elif mode == RetrievalMode.ablation_no_reranker:
             items = self._hybrid_items(
-                query, fetch_k, resolved, report, filters,
-                include_graph=True, rerank=False, max_hops=hops,
+                query,
+                fetch_k,
+                resolved,
+                report,
+                filters,
+                include_graph=True,
+                rerank=False,
+                max_hops=hops,
             )
         else:
             items = self._hybrid_items(
-                query, fetch_k, resolved, report, filters,
-                include_graph=True, rerank=True, max_hops=hops,
+                query,
+                fetch_k,
+                resolved,
+                report,
+                filters,
+                include_graph=True,
+                rerank=True,
+                max_hops=hops,
             )
 
         report.candidate_counts["fused"] = len(items)
@@ -184,9 +202,7 @@ class Retriever(BaseRetriever):
             for paper_id, score in paper_results
         ]
 
-    def _bm25_items(
-        self, query: str, k: int, filters: dict | None = None
-    ) -> list[RetrievedItem]:
+    def _bm25_items(self, query: str, k: int, filters: dict | None = None) -> list[RetrievedItem]:
         if self.bm25 is None:
             return []
         # BM25 scores the whole corpus, so it has no ANN candidate-exploration
@@ -198,9 +214,7 @@ class Retriever(BaseRetriever):
             for doc_id, score in self.bm25.search(query, fetch)
         ]
 
-    def _tfidf_items(
-        self, query: str, k: int, filters: dict | None = None
-    ) -> list[RetrievedItem]:
+    def _tfidf_items(self, query: str, k: int, filters: dict | None = None) -> list[RetrievedItem]:
         if self.tfidf is None:
             raise ComponentUnavailable("TF-IDF baseline index is not available.")
         if _keyword_index_is_empty(self.tfidf):
@@ -417,9 +431,7 @@ class Retriever(BaseRetriever):
     def _filter_candidates(self, candidates: list[str], filters: dict | None) -> list[str]:
         if not filters:
             return candidates
-        return [
-            paper_id for paper_id in candidates if self._matches_filters(paper_id, filters)
-        ]
+        return [paper_id for paper_id in candidates if self._matches_filters(paper_id, filters)]
 
     def _rerank_if_enabled(
         self,
@@ -465,9 +477,7 @@ class Retriever(BaseRetriever):
             if relevance.get(paper_id, 0.0) >= policy.min_textual_relevance
         }
         return [
-            paper_id
-            for paper_id in candidates
-            if paper_id in semantic_scores or paper_id in kept
+            paper_id for paper_id in candidates if paper_id in semantic_scores or paper_id in kept
         ]
 
     def _textual_relevance(self, query: str, paper_ids: list[str]) -> dict[str, float]:
@@ -624,6 +634,8 @@ class Retriever(BaseRetriever):
     def _matches_filters(self, paper_id: str, filters: dict | None) -> bool:
         if not filters:
             return True
+        if filters.get("paper_id") is not None and paper_id != filters["paper_id"]:
+            return False
         metadata = self.metadata_lookup(paper_id) or {}
         year = metadata.get("year")
         if filters.get("year_min") is not None and (
@@ -650,9 +662,7 @@ class Retriever(BaseRetriever):
             score = item.score_breakdown.get("semantic", item.score)
             if np.isfinite(score):
                 by_paper.setdefault(item.paper_id, []).append(float(score))
-        return {
-            paper_id: aggregate_paper_score(scores) for paper_id, scores in by_paper.items()
-        }
+        return {paper_id: aggregate_paper_score(scores) for paper_id, scores in by_paper.items()}
 
     def _citation_candidates(
         self,
@@ -809,9 +819,7 @@ def _timed_call(
 
 
 def _record_stage(report: RetrievalReport, name: str, elapsed_ms: float) -> None:
-    report.stage_timings_ms[name] = round(
-        report.stage_timings_ms.get(name, 0.0) + elapsed_ms, 3
-    )
+    report.stage_timings_ms[name] = round(report.stage_timings_ms.get(name, 0.0) + elapsed_ms, 3)
 
 
 def _matches_categories(metadata: Mapping[str, Any], categories: list[str]) -> bool:
