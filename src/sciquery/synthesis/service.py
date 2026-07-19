@@ -72,7 +72,12 @@ class Synthesizer(BaseSynthesizer):
         self.nli_partial_threshold = nli_partial_threshold
 
     def synthesize(
-        self, query: str, items: list[RetrievedItem], output_format: str
+        self,
+        query: str,
+        items: list[RetrievedItem],
+        output_format: str,
+        *,
+        search_run_id: str | None = None,
     ) -> SynthesisResult:
         if not items:
             return _empty_refusal(input_items=0)
@@ -87,6 +92,7 @@ class Synthesizer(BaseSynthesizer):
             query,
             groups,
             intent=output_format,
+            search_run_id=search_run_id,
             max_sources=self.max_sources,
             max_spans_per_source=self.max_spans_per_source,
             max_evidence_tokens=self.max_evidence_tokens,

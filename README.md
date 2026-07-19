@@ -92,7 +92,7 @@ The image runs `uvicorn sciquery.api.app:app` on `0.0.0.0:8000`. See
 | GET | `/graph/co-citing` | Papers with directed `CITES` edges to every id in `papers=id1,id2` |
 | POST | `/search` | Ranked retrieval results with mode selection and filters |
 | POST | `/retrieve` | Ranked `RetrievedItem` list for a query |
-| POST | `/synthesize` | Grounded, cited answer with claims and sources |
+| POST | `/synthesize` | Grounded, cited answer with claims, sources, and persisted retrieval/evidence provenance IDs |
 | POST | `/graph/rebuild` | Rebuild citation and semantic-similarity graph edges from indexed papers |
 | POST | `/ingest/upload` | Upload a PDF, parse it, store chunks/citations, and index paper/chunk/context vectors |
 | POST | `/ingest/source` | Start a background ingestion job; downloaded PDFs are parsed and metadata-only papers are indexed |

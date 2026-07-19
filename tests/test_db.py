@@ -99,6 +99,23 @@ def test_add_missing_sqlite_columns_adds_column_to_existing_table(tmp_path: Path
     assert "license" in columns
 
 
+def test_add_missing_sqlite_columns_links_legacy_evidence_packages(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-evidence.db"
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text("CREATE TABLE evidence_packages (evidence_package_id VARCHAR PRIMARY KEY)")
+        )
+
+    db_module._add_missing_sqlite_columns(engine)
+
+    with engine.connect() as conn:
+        columns = {
+            row[1] for row in conn.execute(text("PRAGMA table_info(evidence_packages)")).all()
+        }
+    assert "search_run_id" in columns
+
+
 def test_init_db_is_idempotent_across_calls(fresh_db: Settings) -> None:
     engine1 = db_module.init_db(fresh_db)
     engine2 = db_module.init_db(fresh_db)

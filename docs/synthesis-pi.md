@@ -108,7 +108,7 @@ true`, with `verification_mode = "nli"`). Setting
 `SCIQUERY_SYNTHESIS_NLI_ENABLED=false` uses the lexical path directly. Tests
 inject a fake scorer and never download a model.
 
-## One-command smoke test
+## Smoke tests
 
 With `pi` installed and authenticated:
 
@@ -117,5 +117,37 @@ SCIQUERY_LLM_PROVIDER=pi uv run python -c "from sciquery.synthesis import get_pr
 print(get_provider().complete('Reply with exactly: pong', 'ping', 64, 0.0))"
 ```
 
-This performs a single live `pi` call and prints the assistant text. Do not run
-it in CI — CI uses fakes and never requires a live login.
+This is the smallest auth/provider check: it performs one isolated live `pi`
+call and prints the assistant text.
+
+For the full application path, run:
+
+```
+# Deterministic and offline; suitable for local/CI regression checks.
+uv run python scripts/smoke_synthesis_e2e.py --provider mock
+
+# Live subscription-auth path; no API key is read or stored.
+uv run python scripts/smoke_synthesis_e2e.py --provider pi
+```
+
+The full smoke command creates a disposable PDF and temporary workspace, then
+exercises `/v1/ingest/upload`, immediate indexing, `/v1/retrieve`, and
+`/v1/synthesize`. It fails unless the answer has structured citations and both
+provenance records are durable:
+
+- `search_run_id` identifies the retrieval run that selected the evidence;
+- `evidence_package_id` identifies the immutable source/span package;
+- the evidence-package row is linked to that search run before the provider
+  call, so even a failed Pi call leaves an auditable input package.
+
+The temporary PDF, database, and indexes are deleted when the command exits.
+Do not run the live Pi variant in CI; CI uses the mock variant and never
+requires a local login.
+
+## API response provenance
+
+Both synchronous `POST /v1/synthesize` responses and completed asynchronous
+`POST /v1/synthesize/jobs` results include `search_run_id` and
+`evidence_package_id`. Existing SQLite databases receive the nullable
+`evidence_packages.search_run_id` column automatically during application
+startup.

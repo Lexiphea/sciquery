@@ -86,6 +86,7 @@ class EvidencePackage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     evidence_package_id: str = Field(default_factory=lambda: str(uuid4()))
+    search_run_id: str | None = None
     schema_version: str = "1.0"
     question: str
     intent: str
@@ -99,8 +100,7 @@ class EvidencePackage(BaseModel):
         """Map ``source_id -> {span_id, ...}`` for referential-integrity checks."""
 
         return {
-            source.source_id: {span.span_id for span in source.spans}
-            for source in self.sources
+            source.source_id: {span.span_id for span in source.spans} for source in self.sources
         }
 
     def span_text(self, source_id: str, span_id: str) -> str | None:
@@ -152,6 +152,7 @@ def build_evidence_package(
     groups: list[_Group],
     *,
     intent: str,
+    search_run_id: str | None = None,
     max_sources: int,
     max_spans_per_source: int,
     max_evidence_tokens: int,
@@ -216,6 +217,7 @@ def build_evidence_package(
     )
     manifest_payload = json.dumps(
         {
+            "search_run_id": search_run_id,
             "question": question,
             "intent": intent,
             "budget": budget,
@@ -225,6 +227,7 @@ def build_evidence_package(
         separators=(",", ":"),
     )
     return EvidencePackage(
+        search_run_id=search_run_id,
         question=question,
         intent=intent,
         sources=tuple(sources),

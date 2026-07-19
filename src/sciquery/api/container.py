@@ -290,6 +290,7 @@ class AppState:
 
         record = EvidencePackageRecord(
             evidence_package_id=package.evidence_package_id,
+            search_run_id=package.search_run_id,
             schema_version=package.schema_version,
             question=package.question,
             intent=package.intent,

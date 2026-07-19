@@ -98,9 +98,7 @@ def _valid_document(
             {
                 "claim_id": "C1",
                 "text": text,
-                "citations": [
-                    {"source_id": source_id, "span_ids": [span_id], "support": support}
-                ],
+                "citations": [{"source_id": source_id, "span_ids": [span_id], "support": support}],
                 "confidence": "high",
             }
         ],
@@ -165,9 +163,9 @@ def test_evidence_package_freezes_stable_ids_hashes_and_manifest() -> None:
     assert [s.source_id for s in package.sources] == ["S1", "S2"]
     assert package.sources[0].spans[0].span_id == "S1-C1"
     assert package.sources[0].spans[0].chunk_id == "c1"
-    assert package.sources[0].spans[0].text_sha256 == hashlib.sha256(
-        b"First paper text."
-    ).hexdigest()
+    assert (
+        package.sources[0].spans[0].text_sha256 == hashlib.sha256(b"First paper text.").hexdigest()
+    )
     assert package.manifest_sha256
     assert package.retrieval_configuration_hash
     assert package.evidence_package_id
@@ -189,9 +187,7 @@ def test_evidence_package_is_immutable_after_freeze() -> None:
 
 def test_max_sources_cap_bounds_evidence() -> None:
     assembler = ContextAssembler(_metadata_lookup)
-    groups = assembler.prepare(
-        [_item("p1", "c1", "one", 0.9), _item("p2", "c2", "two", 0.8)]
-    )
+    groups = assembler.prepare([_item("p1", "c1", "one", 0.9), _item("p2", "c2", "two", 0.8)])
     package = build_evidence_package(
         "q",
         groups,
@@ -1078,9 +1074,7 @@ def test_lexical_support_returns_cited_unverified_when_claim_has_no_content_word
 
 def test_lexical_support_skips_empty_span_text_and_still_finds_overlap() -> None:
     support = LexicalSupport(threshold=0.1)
-    status = support.classify(
-        "graph retrieval helps citation", ["", "graph retrieval helps a lot"]
-    )
+    status = support.classify("graph retrieval helps citation", ["", "graph retrieval helps a lot"])
     assert status == "direct"
 
 
