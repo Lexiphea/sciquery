@@ -237,6 +237,8 @@ def test_run_beir_evals_reuses_prepared_indexes_for_multiple_modes(
         "beir_trec-covid_semantic_only.md",
         "beir_trec-covid_baseline_bm25.md",
     ]
+    assert (tmp_path / "reports" / "beir_trec-covid_semantic_only.html").is_file()
+    assert (tmp_path / "reports" / "raw" / "beir_trec-covid_semantic_only.json").is_file()
 
 
 def test_main_converts_runtime_error_into_argparse_exit(
@@ -282,7 +284,7 @@ def test_main_parses_args_and_prints_report_path(
         "name": "trec-covid",
         "modes": [RetrievalMode.baseline_bm25],
         "k": 5,
-        "reports_dir": Path("reports"),
+        "reports_dir": Path("evals"),
         "reuse": True,
         "workdir": None,
     }

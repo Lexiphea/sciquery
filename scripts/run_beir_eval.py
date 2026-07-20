@@ -240,6 +240,8 @@ def run_beir_evals(
         dataset_dir, id_mapper=beir_id_mapper(state.session_factory), ci_seed=seed
     )
     reports_dir.mkdir(parents=True, exist_ok=True)
+    raw_dir = reports_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
     output_paths: list[Path] = []
     for position, mode in enumerate(modes, start=1):
         _status(f"[eval {position}/{len(modes)}] Running {mode}...")
@@ -254,9 +256,13 @@ def run_beir_evals(
                 random_seed=seed,
             )
             session.commit()
-        output_path = reports_dir / f"beir_{name}_{mode}.md"
-        output_path.write_text(render_report({str(mode): result}), encoding="utf-8")
-        export_html({str(mode): result}, reports_dir / f"beir_{name}_{mode}.html")
+        result_name = f"beir_{name}_{mode}"
+        output_path = reports_dir / f"{result_name}.md"
+        output_path.write_text(render_report({str(mode): result}) + "\n", encoding="utf-8")
+        export_html({str(mode): result}, reports_dir / f"{result_name}.html")
+        (raw_dir / f"{result_name}.json").write_text(
+            result.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
         output_paths.append(output_path)
         _status(f"[eval {position}/{len(modes)}] Wrote {output_path}")
     return output_paths
@@ -294,7 +300,11 @@ def main() -> None:
         help="Retrieval mode to evaluate; repeat to evaluate several modes after one index build.",
     )
     parser.add_argument("--k", type=int, default=10)
-    parser.add_argument("--reports-dir", default="reports")
+    parser.add_argument(
+        "--reports-dir",
+        default="evals",
+        help="Output directory for readable reports (raw JSON is saved under <dir>/raw).",
+    )
     parser.add_argument(
         "--workdir",
         type=Path,
