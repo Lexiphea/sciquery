@@ -15,6 +15,13 @@ data/index/
 data/*.pdf
 data/blobs/
 data/backups/
+
+# Downloaded benchmark corpora and archives
+# Keep curated benchmark metadata such as citation_gold tracked.
+data/benchmarks/*.zip
+data/benchmarks/scifact/
+data/benchmarks/trec-covid/
+
 reports/*
 !reports/.gitkeep
 !reports/feature_gap_matrix.csv
@@ -27,3 +34,4 @@ reports/*
 .claude/
 .codex
 .coverage
+.pi-subagents/
