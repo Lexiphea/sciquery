@@ -1,7 +1,13 @@
-// Graph — force-directed citation + similarity explorer. Nodes are colored
-// by cluster (muted print palette), soft hulls gather each cluster, and a
-// plain-words legend explains every mark. Clicking a node opens a detail
-// panel (Cites / Cited by / Similar) instead of mystery-expanding.
+// Graph — force-directed citation + similarity explorer. Nodes are coloured
+// by cluster (muted print palette), soft hulls gather each cluster, and the
+// view is legible at every altitude: at low zoom the clusters read (labelled
+// hulls, only hubs named), at high zoom every paper that fits is named. Single-click a
+// node to focus its 1-hop neighbourhood; double-click to travel there.
+//
+// Edge-type and confidence filtering happen client-side (we always fetch the
+// full `both` / min_confidence=0 slice) so toggles, the confidence histogram,
+// edge fade-outs and the unconnected tray all react instantly without a
+// round-trip. Depth and seed still refetch.
 
 /* global d3 */
 
@@ -13,29 +19,63 @@ import { on, emit } from "./bus.js";
 const G = {
   inited: false,
   loaded: false,
-  edgeTypes: "both",
+  cites: true,        // citation edges visible
+  semantic: true,     // semantic edges visible
   depth: 1,
   minConf: 0,
   seed: null,
   pendingTitle: null,
-  nodes: [],
-  links: [],
+  nodes: [],          // every hydrated node from the slice
+  links: [],          // every edge from the slice (unfiltered)
+  active: [],         // nodes with >=1 visible edge — these enter the sim
+  activeIds: new Set(),
+  activeLinks: [],    // edges passing the current toggle/threshold filters
+  unconnected: [],    // nodes with 0 visible edges — the bottom tray
   byId: new Map(),
   linkIds: new Set(),
   clusters: [],
-  selected: null,
+  clusterLabelMap: new Map(),
+  activeClusters: new Set(),
+  selected: null,     // paper shown in the detail panel
+  focusId: null,      // node whose 1-hop neighbourhood is emphasised
+  neighbors: new Set(),
+  isolateCluster: null,
+  hoverCluster: null,
   maxDeg: 1,
-  labelCut: 1,
+  k: 1,               // current zoom scale
+  __lastZoom: 0,
   w: 800,
   h: 600,
-  svg: null, sim: null, zoomLayer: null, hullG: null, linkG: null, nodeG: null,
+  svg: null, sim: null, zoomLayer: null, hullG: null, hullLabelG: null, linkG: null, nodeG: null,
   linkSel: null, nodeSel: null,
+  zoom: null, fitPending: false,
 };
+
+const SCALE_EXTENT = [0.2, 4];
+// Altitude breakpoints on the zoom scale k. Below LOW: clusters lead, only
+// hubs named. Between LOW and HIGH: node labels fade in by degree rank. Above
+// HIGH: everything that fits named, hull labels shrink to tags.
+const K_LOW = 0.75;
+const K_HIGH = 1.5;
+const HUB_LABELS = 6; // hubs always named at overview altitude
+// Mid altitude ramps toward a density-derived label budget, not n — the
+// screen-space declutter pass decides what actually fits.
+const MID_LABEL_FRAC = 0.3;
+// Node-label screen size in px — held constant across k by the --ls
+// counter-scale (see updateAltitude / .gnode text in app.css).
+const LABEL_FS = 10.5;
+const LABEL_EM = 0.58; // avg glyph width in em — cheap width estimate, no getBBox
 
 const deg = (d) => (d.in_citations || 0) + (d.out_citations || 0);
 const radius = (d) => 6 + (Math.sqrt(deg(d)) / Math.sqrt(G.maxDeg || 1)) * 14;
 const clusterOf = (d) => (typeof d.cluster === "number" ? d.cluster : 0);
-const clusterClass = (d) => "cl-" + (((clusterOf(d)) % 8) + 8) % 8;
+const clIdx = (c) => (((c) % 8) + 8) % 8;
+const clusterClass = (d) => "cl-" + clIdx(clusterOf(d));
+const srcId = (l) => (typeof l.source === "object" ? l.source.paper_id : l.source);
+const tgtId = (l) => (typeof l.target === "object" ? l.target.paper_id : l.target);
+const clOf = (id) => { const m = G.byId.get(id); return m ? clusterOf(m) : -1; };
+
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function labelFor(d) {
   const t = d.title || d.paper_id;
@@ -60,20 +100,52 @@ function initGraph() {
   G.hullG = G.zoomLayer.append("g");
   G.linkG = G.zoomLayer.append("g");
   G.nodeG = G.zoomLayer.append("g");
+  // Hull labels ride above nodes: they carry the overview reading and must
+  // not drown under edges and node labels.
+  G.hullLabelG = G.zoomLayer.append("g").attr("class", "hull-labels k-mid");
   resize();
 
   G.sim = d3.forceSimulation()
     .force("link", d3.forceLink().id((d) => d.paper_id).distance(76).strength(0.3))
-    .force("charge", d3.forceManyBody().strength(-240))
+    // distanceMax keeps long-range repulsion from flinging disconnected
+    // components to the edges of the stage.
+    .force("charge", d3.forceManyBody().strength(-240).distanceMax(360))
     .force("center", d3.forceCenter(G.w / 2, G.h / 2))
+    // forceCenter only pins the centroid; x/y tether each node individually so
+    // linkless outliers settle near the main mass instead of drifting away.
+    .force("x", d3.forceX(G.w / 2).strength(0.05))
+    .force("y", d3.forceY(G.h / 2).strength(0.05))
     .force("collide", d3.forceCollide().radius((d) => (d.__r || 8) + 6))
     .force("cluster", forceCluster(0.06))
     .on("tick", ticked);
 
-  const zoom = d3.zoom().scaleExtent([0.2, 4]).on("zoom", (ev) => {
+  G.zoom = d3.zoom().scaleExtent(SCALE_EXTENT).on("zoom", (ev) => {
     G.zoomLayer.attr("transform", ev.transform);
+    G.k = ev.transform.k;
+    // Counter-scale synchronously so labels don't shimmer a frame behind the
+    // transform; the declutter pass itself is rAF-throttled.
+    G.zoomLayer.style("--ls", 1 / G.k);
+    if (ev.sourceEvent) G.__lastZoom = Date.now();
+    scheduleAltitude();
   });
-  G.svg.call(zoom).on("dblclick.zoom", null);
+  G.svg.call(G.zoom).on("dblclick.zoom", null);
+  // Double-click empty canvas fits; single-click clears focus. Node handlers
+  // stopPropagation so these never fire for a node. The clear is deferred and
+  // cancelled by dblclick, so a double-click never both closes the panel and fits.
+  let clickTimer = null;
+  G.svg.on("dblclick", () => {
+    if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+    zoomToFit();
+  });
+  G.svg.on("click", (ev) => {
+    if (ev.target.closest && ev.target.closest("g.gnode")) return;
+    if (Date.now() - G.__lastZoom < 250) return; // ignore the click that ends a pan
+    if (clickTimer) clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
+      if (G.selected != null || G.focusId != null) closePanel();
+    }, 260);
+  });
   G.inited = true;
 }
 
@@ -103,7 +175,54 @@ function forceCluster(strength) {
 function resize() {
   const r = $("graph-stage").getBoundingClientRect();
   if (r.width > 0) { G.w = r.width; G.h = r.height; }
-  if (G.sim) G.sim.force("center", d3.forceCenter(G.w / 2, G.h / 2));
+  if (G.sim) {
+    G.sim.force("center", d3.forceCenter(G.w / 2, G.h / 2));
+    G.sim.force("x", d3.forceX(G.w / 2).strength(0.05));
+    G.sim.force("y", d3.forceY(G.h / 2).strength(0.05));
+  }
+}
+
+// Frame the whole layout inside the (panel-aware) stage. Builds an absolute
+// transform from settled node positions — never composes with the current one,
+// so repeated reseeds can't drift the view. Cap the zoom-in at overview
+// altitude (just above K_LOW) so the default framing reads as clusters +
+// hubs, never a wall of labels — and a tiny graph can't balloon.
+function zoomToFit(padding = 48) {
+  if (!G.active.length || !G.svg || !G.zoom) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of G.active) {
+    if (n.x == null || n.y == null) continue;
+    const r = n.__r || 8;
+    minX = Math.min(minX, n.x - r); minY = Math.min(minY, n.y - r);
+    maxX = Math.max(maxX, n.x + r); maxY = Math.max(maxY, n.y + r);
+  }
+  if (!isFinite(minX)) return;
+  const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+  const availW = Math.max(1, G.w - padding * 2), availH = Math.max(1, G.h - padding * 2);
+  let k = Math.min(availW / bw, availH / bh, 0.9);
+  k = Math.max(SCALE_EXTENT[0], Math.min(SCALE_EXTENT[1], k));
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const t = d3.zoomIdentity.translate(G.w / 2, G.h / 2).scale(k).translate(-cx, -cy);
+  const sel = reducedMotion() ? G.svg : G.svg.transition().duration(400);
+  sel.call(G.zoom.transform, t);
+}
+
+// Translate-only pan (scale preserved) that carries a node to the visible
+// centre of the panel-aware stage. Never touches k.
+function panToNode(d, dur = 350) {
+  if (!G.zoom || !G.svg || d.x == null) return;
+  const t = d3.zoomTransform(G.svg.node());
+  const k = t.k;
+  const tx = G.w / 2 - k * d.x;
+  const ty = G.h / 2 - k * d.y;
+  const nt = d3.zoomIdentity.translate(tx, ty).scale(k);
+  const sel = reducedMotion() ? G.svg : G.svg.transition().duration(dur);
+  sel.call(G.zoom.transform, nt);
+}
+
+function zoomBy(factor) {
+  const sel = reducedMotion() ? G.svg : G.svg.transition().duration(200);
+  sel.call(G.zoom.scaleBy, factor);
 }
 
 // =====================================================================
@@ -111,7 +230,8 @@ function resize() {
 // =====================================================================
 
 function params(seed) {
-  const p = { edge_types: G.edgeTypes, depth: G.depth, min_confidence: G.minConf, limit: 150 };
+  // Fetch the full slice; edge-type + confidence filtering is client-side.
+  const p = { edge_types: "both", depth: G.depth, min_confidence: 0, limit: 150 };
   if (seed) p.seed = seed;
   return "?" + Object.entries(p).map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(v)).join("&");
 }
@@ -143,6 +263,9 @@ function ingest(data, replace) {
     G.nodes.forEach((n) => { if (typeof n.cluster !== "number") n.cluster = 0; });
     G.clusters = [{ id: 0, size: G.nodes.length, label: null }];
   }
+  G.clusterLabelMap = new Map(
+    (G.clusters || []).map((c) => [c.id, c.label || "cluster " + c.id])
+  );
 }
 
 let loadToken = 0; // monotonic; stale /graph/explore responses are discarded
@@ -171,8 +294,7 @@ async function loadGraph(opts = {}) {
   if (data.truncated) {
     $("graph-note").textContent = "showing " + G.nodes.length + " papers — narrow by edges or confidence";
   }
-  renderLegend();
-  if (!G.nodes.length || !G.links.length) renderEmpty();
+  if (!G.active.length) renderEmpty();
 }
 
 function setStageState(html) {
@@ -183,14 +305,14 @@ function setStageState(html) {
 }
 
 function renderEmpty() {
-  const msg = G.edgeTypes === "citation"
-    ? "No citation links resolved in this slice. Try semantic links, or grow the corpus so references resolve."
+  const msg = (G.cites && !G.semantic)
+    ? "No citation links resolved in this slice. Turn on semantic links, or grow the corpus so references resolve."
     : "No links to explore here. Loosen the confidence filter, seed from another paper, or grow the corpus.";
   setStageState('<span class="big">Nothing to connect yet.</span><p>' + esc(msg) + '</p><div class="actions"></div>');
   const actions = $("graph-state").querySelector(".actions");
-  if (G.edgeTypes !== "semantic") {
+  if (!G.semantic) {
     const b = el('<button type="button" class="btn primary">Show semantic links</button>');
-    b.addEventListener("click", () => setEdgeTypes("semantic"));
+    b.addEventListener("click", () => { if (!G.semantic) toggleEdge("semantic"); });
     actions.appendChild(b);
   }
   const grow = el('<button type="button" class="btn ghost">Grow the corpus</button>');
@@ -202,19 +324,94 @@ function renderEmpty() {
 // Rendering
 // =====================================================================
 
-function render() {
+function linkVisible(l) {
+  if (l.type === "citation") return G.cites;
+  if (l.type === "semantic") return G.semantic && (l.confidence || 0) >= G.minConf;
+  return true;
+}
+
+// Split the slice into the connected mass (enters the sim) and the tray of
+// papers with no visible edge under the current filters.
+function partition() {
+  G.activeLinks = G.links.filter(linkVisible);
+  const conn = new Set();
+  for (const l of G.activeLinks) { conn.add(srcId(l)); conn.add(tgtId(l)); }
+  if (G.seed) conn.add(G.seed);
+  G.active = []; G.unconnected = []; G.activeIds = new Set();
+  for (const n of G.nodes) {
+    if (conn.has(n.paper_id)) { G.active.push(n); G.activeIds.add(n.paper_id); }
+    else G.unconnected.push(n);
+  }
+  G.activeClusters = new Set(G.active.map(clusterOf));
+  // Keep emphasis anchors consistent with the freshly filtered link set:
+  if (G.focusId != null) {
+    if (!G.activeIds.has(G.focusId)) { G.focusId = null; G.neighbors = new Set(); }
+    // A surviving focus must recompute its neighbours from the new links, or
+    // node emphasis (stale set) and edge emphasis (live) would disagree.
+    else { G.neighbors = neighborIds(G.focusId); }
+  }
+  // A cluster isolate/hover whose members all dropped to the tray would dim the
+  // whole graph with no on-screen chip to undo it — clear it automatically.
+  if (G.isolateCluster != null && !G.activeClusters.has(G.isolateCluster)) G.isolateCluster = null;
+  if (G.hoverCluster != null && !G.activeClusters.has(G.hoverCluster)) G.hoverCluster = null;
+}
+
+// One place that (re)binds selections and steps the sim. `refit` arms the
+// settle-time zoomToFit; `fade` animates removed edges out.
+function paint({ refit = false, alpha = 0.6, fade = false } = {}) {
+  partition();
   G.maxDeg = 1;
-  for (const d of G.nodes) G.maxDeg = Math.max(G.maxDeg, deg(d));
-  const degs = G.nodes.map(deg).sort((a, b) => b - a);
-  G.labelCut = degs.length ? Math.max(1, degs[Math.min(degs.length - 1, 11)]) : 1;
+  for (const d of G.active) G.maxDeg = Math.max(G.maxDeg, deg(d));
+  // Degree rank drives which labels appear at mid altitude (hubs first).
+  [...G.active].sort((a, b) => deg(b) - deg(a)).forEach((d, i) => { d.__labRank = i; });
 
-  const link = G.linkG.selectAll("line").data(G.links, (d) => d._id);
-  link.exit().remove();
+  bindLinks(fade);
+  bindNodes();
+  G.sim.nodes(G.active);
+  G.sim.force("link").links(G.activeLinks);
+  if (refit) G.fitPending = true;
+  G.sim.alpha(alpha).restart();
+
+  refreshEmphasis();
+  updateAltitude();
+  renderTray();
+}
+
+function render() {
+  paint({ refit: true, alpha: 0.9 });
+  renderLegend();
+  renderHistogram();
+  $("graph-depth").hidden = !G.seed;
+}
+
+// Filter-only update (toggle / threshold): rebind, gently reheat so nodes that
+// gained or lost edges resettle, but never refit the view.
+function applyFilters(fade) {
+  paint({ refit: false, alpha: 0.4, fade });
+  renderLegend();
+}
+
+function bindLinks(fade) {
+  const link = G.linkG.selectAll("line").data(G.activeLinks, (d) => d._id);
+  const exit = link.exit();
+  if (fade && !reducedMotion()) {
+    exit.style("pointer-events", "none").transition().duration(220).style("opacity", 0).remove();
+  } else {
+    exit.remove();
+  }
   G.linkSel = link.enter().append("line").merge(link)
+    // A link that re-enters mid-fade rejoins the update selection while its
+    // exit transition (and pending .remove()) is still queued — interrupt it so
+    // a now-active line isn't deleted out from under us, and reset its style.
+    .interrupt()
     .attr("class", (d) => "glink " + d.type)
-    .attr("marker-end", (d) => (d.type === "citation" ? "url(#graph-arrow)" : null));
+    .attr("marker-end", (d) => (d.type === "citation" ? "url(#graph-arrow)" : null))
+    .style("opacity", null)
+    .style("pointer-events", null);
+}
 
-  const node = G.nodeG.selectAll("g.gnode").data(G.nodes, (d) => d.paper_id);
+function bindNodes() {
+  const node = G.nodeG.selectAll("g.gnode").data(G.active, (d) => d.paper_id);
   node.exit().remove();
   const enter = node.enter().append("g").attr("class", "gnode").call(drag());
   enter.append("circle");
@@ -222,16 +419,16 @@ function render() {
   enter.append("text").attr("y", 4);
   enter
     .on("click", (ev, d) => {
+      ev.stopPropagation();
       if (d.__dragged) { d.__dragged = false; return; }
       selectNode(d);
     })
     .on("dblclick", (ev, d) => {
       ev.stopPropagation();
-      seedFrom(d.paper_id, d.title);
+      reseedAnimated(d.paper_id, d.title);
     });
   G.nodeSel = enter.merge(node);
   G.nodeSel.classed("seed", (d) => d.paper_id === G.seed);
-  G.nodeSel.classed("selected", (d) => G.selected === d.paper_id);
   G.nodeSel.select("circle")
     .attr("r", (d) => { d.__r = radius(d); return d.__r; })
     .attr("class", (d) => clusterClass(d));
@@ -240,12 +437,9 @@ function render() {
     "\n" + (d.in_citations || 0) + " cited-by · " + (d.out_citations || 0) + " references");
   G.nodeSel.select("text")
     .attr("x", (d) => (d.__r || 8) + 4)
-    .text(labelFor)
-    .attr("display", (d) => (d.paper_id === G.seed || deg(d) >= G.labelCut ? null : "none"));
-
-  G.sim.nodes(G.nodes);
-  G.sim.force("link").links(G.links);
-  G.sim.alpha(0.9).restart();
+    // Cache char count for the declutter width estimate — once per paint,
+    // never getBBox in the zoom path.
+    .text((d) => { const s = labelFor(d); d.__labChars = s.length; return s; });
 }
 
 function drag() {
@@ -266,7 +460,7 @@ const hullLine = () => d3.line().curve(d3.curveCatmullRomClosed.alpha(0.8));
 
 function drawHulls() {
   const groups = new Map();
-  for (const n of G.nodes) {
+  for (const n of G.active) {
     const c = clusterOf(n);
     if (!groups.has(c)) groups.set(c, []);
     groups.get(c).push(n);
@@ -276,17 +470,33 @@ function drawHulls() {
     if (members.length < 3 || groups.size < 2) continue;
     const pad = 26;
     const pts = [];
+    let cx = 0, cy = 0;
     for (const m of members) {
       pts.push([m.x - pad, m.y], [m.x + pad, m.y], [m.x, m.y - pad], [m.x, m.y + pad]);
+      cx += m.x; cy += m.y;
     }
     const hull = d3.polygonHull(pts);
-    if (hull) hulls.push({ cluster: c, hull });
+    if (hull) hulls.push({ cluster: c, hull, cx: cx / members.length, cy: cy / members.length, n: members.length });
   }
   const sel = G.hullG.selectAll("path").data(hulls, (d) => d.cluster);
   sel.exit().remove();
   sel.enter().append("path").merge(sel)
-    .attr("class", (d) => "cluster-hull cl-" + ((d.cluster % 8) + 8) % 8)
+    .attr("class", (d) => "cluster-hull cl-" + clIdx(d.cluster))
     .attr("d", (d) => hullLine()(d.hull));
+
+  // Hull labels: cluster terms + paper count, rendered near the centroid.
+  const lab = G.hullLabelG.selectAll("g.hlab").data(hulls, (d) => d.cluster);
+  lab.exit().remove();
+  const le = lab.enter().append("g").attr("class", "hlab");
+  le.append("text").attr("class", "hull-label terms");
+  le.append("text").attr("class", "hull-label count").attr("dy", "1.2em");
+  const merged = le.merge(lab);
+  merged.attr("transform", (d) => "translate(" + d.cx + "," + d.cy + ")");
+  merged.select("text.terms").text((d) => G.clusterLabelMap.get(d.cluster) || "");
+  merged.select("text.count").text((d) => d.n + " paper" + (d.n === 1 ? "" : "s"));
+  // Keep dim state in sync with the current cluster hover/isolate.
+  const hv = G.isolateCluster != null ? G.isolateCluster : G.hoverCluster;
+  merged.classed("dim", (d) => hv != null && d.cluster !== hv);
 }
 
 function ticked() {
@@ -298,80 +508,206 @@ function ticked() {
   }
   if (G.nodeSel) G.nodeSel.attr("transform", (d) => "translate(" + d.x + "," + d.y + ")");
   drawHulls();
+  // Once the layout has cooled, frame it. A drag/panel nudge uses alphaTarget
+  // 0.3 without setting fitPending, so it won't retrigger a fit.
+  if (G.fitPending && G.sim.alpha() < 0.06) { G.fitPending = false; zoomToFit(); }
+  // Re-declutter as the layout cools — labels were placed from warmer positions.
+  if (G.sim.alpha() < 0.08) scheduleAltitude();
 }
 
 // =====================================================================
-// Legend
+// Semantic zoom — labels as a function of altitude, degree + screen space
 // =====================================================================
 
-function renderLegend() {
-  const lg = $("graph-legend");
-  if (!G.nodes.length) { lg.hidden = true; return; }
-  lg.hidden = false;
-  lg.innerHTML = "";
+let altPending = false;
+function scheduleAltitude() {
+  if (altPending) return;
+  altPending = true;
+  requestAnimationFrame(() => { altPending = false; updateAltitude(); });
+}
 
-  lg.appendChild(el('<div class="lg-head">Links</div>'));
-  if (G.links.some((l) => l.type === "citation")) {
-    lg.appendChild(el(
-      '<div class="lg-row"><svg class="lg-edge" viewBox="0 0 22 8" aria-hidden="true">' +
-      '<line x1="0" y1="4" x2="16" y2="4" stroke="currentColor" stroke-width="1.4"></line>' +
-      '<path d="M15,1 L21,4 L15,7 z" fill="currentColor"></path></svg>A cites B</div>'
-    ));
-  }
-  if (G.links.some((l) => l.type === "semantic")) {
-    lg.appendChild(el(
-      '<div class="lg-row"><svg class="lg-edge" viewBox="0 0 22 8" aria-hidden="true">' +
-      '<line x1="0" y1="4" x2="22" y2="4" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 3"></line>' +
-      "</svg>semantically similar (embedding cosine)</div>"
-    ));
-  }
+// Placement priority when labels compete for screen space.
+const labPrio = (d) =>
+  d.paper_id === G.seed ? 0
+    : d.paper_id === G.selected ? 1
+      : (G.focusId != null && G.neighbors.has(d.paper_id)) ? 2
+        : 3;
 
-  const clusters = (G.clusters || []).filter((c) => c && typeof c.id === "number");
-  if (clusters.length > 1 || (clusters.length === 1 && clusters[0].label)) {
-    lg.appendChild(el('<div class="lg-head">Clusters</div>'));
-    for (const c of clusters.slice(0, 8)) {
-      lg.appendChild(el(
-        '<div class="lg-row"><span class="lg-swatch" style="background:var(--cluster-' + (((c.id % 8) + 8) % 8) +
-        ')"></span>' + esc(c.label || "cluster " + c.id) +
-        '<span class="lg-count">' + esc(c.size != null ? c.size : "") + "</span></div>"
-      ));
+function updateAltitude() {
+  if (!G.nodeSel) return;
+  const k = G.k || 1;
+  G.zoomLayer.style("--ls", 1 / k); // counter-scale before any zoom event fires
+  const n = G.active.length;
+  let cutoff;
+  if (k < K_LOW) cutoff = Math.min(HUB_LABELS, n);        // overview: hubs only
+  else if (k < K_HIGH) {                                   // mid: fade in by rank
+    const f = (k - K_LOW) / (K_HIGH - K_LOW);
+    const cap = Math.max(HUB_LABELS, Math.round(n * MID_LABEL_FRAC));
+    cutoff = Math.round(HUB_LABELS + f * (cap - HUB_LABELS));
+  } else cutoff = n;                                        // high: all may compete
+  const wants = (d) =>
+    d.paper_id === G.seed ||
+    d.paper_id === G.selected ||
+    (G.focusId != null && G.neighbors.has(d.paper_id)) ||
+    (d.__labRank != null && d.__labRank < cutoff);
+
+  // Greedy screen-space declutter: place candidates in priority order and
+  // drop any whose estimated label rect overlaps one already placed. Rects
+  // come from cached char counts — labels hold LABEL_FS screen px under the
+  // --ls counter-scale, so no getBBox and no layout thrash.
+  const t = d3.zoomTransform(G.svg.node());
+  const cands = [];
+  for (const d of G.active) { if (d.x != null && wants(d)) cands.push(d); }
+  cands.sort((a, b) => labPrio(a) - labPrio(b) || (a.__labRank || 0) - (b.__labRank || 0));
+  const placed = [];
+  const vis = new Set();
+  for (const d of cands) {
+    const w = (d.__labChars || 12) * LABEL_EM * LABEL_FS;
+    const h = LABEL_FS * 1.25;
+    const x = t.applyX(d.x) + ((d.__r || 8) + 4) * k;
+    const y = t.applyY(d.y) + 4 * k - LABEL_FS; // baseline sits 4 layer-px below centre
+    let hit = false;
+    for (const r of placed) {
+      if (x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y) { hit = true; break; }
     }
+    if (hit) continue;
+    placed.push({ x, y, w, h });
+    vis.add(d.paper_id);
+  }
+  G.nodeSel.classed("lab-on", (d) => vis.has(d.paper_id));
+  if (G.hullLabelG) {
+    G.hullLabelG.attr("class", "hull-labels " + (k < K_LOW ? "k-low" : k < K_HIGH ? "k-mid" : "k-high"));
   }
 }
 
 // =====================================================================
-// Detail panel
+// Emphasis — focus, cluster hover, cluster isolate
 // =====================================================================
 
+function neighborIds(id) {
+  const s = new Set([id]);
+  for (const l of G.activeLinks) {
+    const a = srcId(l), b = tgtId(l);
+    if (a === id) s.add(b);
+    else if (b === id) s.add(a);
+  }
+  return s;
+}
+
+// Recompute dim / focus classes from the current focus + cluster modes. Focus
+// wins over cluster hover/isolate when both are set.
+function refreshEmphasis() {
+  if (!G.nodeSel) return;
+  const foc = G.focusId, iso = G.isolateCluster, hov = G.hoverCluster;
+  const modeOn = foc != null || iso != null || hov != null;
+  const nodeEmp = (n) =>
+    foc != null ? (n.paper_id === foc || G.neighbors.has(n.paper_id))
+      : iso != null ? clusterOf(n) === iso
+        : hov != null ? clusterOf(n) === hov
+          : true;
+  const linkEmp = (l) => {
+    const a = srcId(l), b = tgtId(l);
+    return foc != null ? (a === foc || b === foc)
+      : iso != null ? (clOf(a) === iso && clOf(b) === iso)
+        : hov != null ? (clOf(a) === hov && clOf(b) === hov)
+          : true;
+  };
+
+  G.nodeSel
+    .classed("dim", modeOn ? (n) => !nodeEmp(n) : false)
+    .classed("selected", (n) => n.paper_id === G.selected)
+    .classed("focus-node", (n) => foc != null && n.paper_id === foc)
+    .classed("focus-neighbor", (n) => foc != null && n.paper_id !== foc && G.neighbors.has(n.paper_id));
+  if (G.linkSel) {
+    G.linkSel
+      .classed("dim", modeOn ? (l) => !linkEmp(l) : false)
+      .classed("focus-edge", (l) => foc != null && (srcId(l) === foc || tgtId(l) === foc));
+  }
+  if (G.hullG) {
+    const hv = iso != null ? iso : hov; // hulls dim for cluster modes only
+    G.hullG.selectAll("path").classed("dim", (d) => hv != null && d.cluster !== hv);
+    G.hullLabelG.selectAll("g.hlab").classed("dim", (d) => hv != null && d.cluster !== hv);
+  }
+  updateAltitude();
+}
+
+function clearFocus() {
+  G.focusId = null;
+  G.neighbors = new Set();
+  refreshEmphasis();
+}
+
+// =====================================================================
+// Selection + detail panel
+// =====================================================================
+
+// Map-node click: focus the 1-hop neighbourhood, pan it to centre, open panel.
 function selectNode(d) {
+  focusNode(d);
+}
+
+function focusNode(d) {
   G.selected = d.paper_id;
-  if (G.nodeSel) G.nodeSel.classed("selected", (n) => n.paper_id === G.selected);
-  openPanel(d);
+  G.focusId = d.paper_id;
+  G.neighbors = neighborIds(d.paper_id);
+  refreshEmphasis();
+  showPanel();
+  requestAnimationFrame(() => panToNode(d));
+  populatePanel(d);
+}
+
+// Tray-chip click: the paper isn't on the map, so just open its panel.
+function selectTrayNode(n) {
+  G.selected = n.paper_id;
+  clearFocus();
+  showPanel();
+  populatePanel(n);
+}
+
+// "Show in graph": focus the node if it's on the map, else reseed from it.
+function showInGraph(id, title) {
+  const n = G.byId.get(id);
+  if (n && G.activeIds.has(id)) focusNode(n);
+  else seedFrom(id, title);
+}
+
+function showPanel() {
+  $("graph-panel").hidden = false;
+  $("view-graph").classList.add("panel-open");
+  resize(); // stage shrank by the panel width — recompute centre for panToNode
 }
 
 function closePanel() {
+  const wasOpen = !$("graph-panel").hidden;
+  const hadIso = G.isolateCluster != null || G.hoverCluster != null;
   G.selected = null;
-  if (G.nodeSel) G.nodeSel.classed("selected", false);
+  G.isolateCluster = null;
+  G.hoverCluster = null;
+  clearFocus(); // clears focusId + repaints emphasis (now with isolate cleared)
+  if (hadIso) renderLegend(); // refresh chip aria-pressed state
   $("graph-panel").hidden = true;
   $("view-graph").classList.remove("panel-open");
   resize();
-  if (G.sim) G.sim.alpha(0.2).restart();
+  if (wasOpen) {
+    // Stage grew back to full width: re-frame in the reclaimed space.
+    G.fitPending = true;
+    if (G.sim) G.sim.alpha(0.2).restart();
+  }
 }
 
-async function openPanel(node) {
+async function populatePanel(node) {
   const panel = $("graph-panel");
-  panel.hidden = false;
-  $("view-graph").classList.add("panel-open");
-  resize();
-
+  const paperId = node.paper_id;
   panel.innerHTML =
-    '<div class="gp-head"><div class="gp-top"><h2 class="gp-title">' + esc(node.title || node.paper_id) +
+    '<div class="gp-head"><div class="gp-top"><h2 class="gp-title">' + esc(node.title || paperId) +
     '</h2><button type="button" class="tool-btn gp-close">Close</button></div>' +
-    '<div class="gp-sub mono" style="font-size:11px">fetching the record…</div></div>' +
+    '<div class="gp-sub">fetching the record…</div>' +
+    '<div class="gp-count mono"></div>' +
+    '<div class="gp-actions"></div></div>' +
+    '<div class="gp-tabs" role="tablist"></div>' +
     '<div class="gp-body"></div>';
   panel.querySelector(".gp-close").addEventListener("click", closePanel);
 
-  const paperId = node.paper_id;
   const [paper, citations, citedBy, neighbors] = await Promise.all([
     api("/papers/" + encodeURIComponent(paperId)).catch(() => null),
     api("/papers/" + encodeURIComponent(paperId) + "/citations").catch(() => []),
@@ -380,45 +716,43 @@ async function openPanel(node) {
   ]);
   if (G.selected !== paperId || panel.hidden) return;
 
-  const head = panel.querySelector(".gp-head");
-  const sub = head.querySelector(".gp-sub");
-  sub.className = "gp-sub";
+  // Sub-line: authors · year.
+  const sub = panel.querySelector(".gp-sub");
   const bits = [];
-  if (paper) {
-    const who = authorsLine(paper.authors, 4);
-    if (who) bits.push(esc(who));
-  }
+  if (paper) { const who = authorsLine(paper.authors, 4); if (who) bits.push(esc(who)); }
   if ((paper && paper.year) || node.year) bits.push(esc((paper && paper.year) || node.year));
-  bits.push('<span class="mono">' + (node.in_citations || 0) + " cited-by · " + (node.out_citations || 0) + " refs</span>");
-  sub.innerHTML = bits.join(" · ");
+  sub.innerHTML = bits.join(" · ") || "&nbsp;";
 
-  const actions = el('<div class="gp-actions"></div>');
+  // Build the three lists, keeping only rows with a usable title.
+  const cites = (citations || [])
+    .map((c) => ({ id: c.cited_paper_id, title: citeTitle(c), year: c.year, ctx: c.context_sentence }))
+    .filter((r) => r.title);
+  const citedby = (citedBy || [])
+    .map((c) => ({ id: c.citing_paper_id, title: c.citing_title || c.citing_paper_id, year: c.year }))
+    .filter((r) => r.title);
+  const similar = similarRows(paperId, neighbors);
+
+  // Count line derived from the same arrays the lists render — never the graph
+  // edge counts, so "0 refs but entries listed" can't happen.
+  panel.querySelector(".gp-count").textContent =
+    cites.length + " cites · " + citedby.length + " cited by · " + similar.length + " similar";
+
+  const actions = panel.querySelector(".gp-actions");
   const readBtn = el('<button type="button" class="btn primary">Open in reader</button>');
   readBtn.addEventListener("click", () => emit("open-reader", paperId));
   const detailBtn = el('<button type="button" class="btn ghost">Full record</button>');
   detailBtn.addEventListener("click", () => openPaperDrawer(paperId));
   actions.appendChild(readBtn);
   actions.appendChild(detailBtn);
-  head.appendChild(actions);
 
-  const body = panel.querySelector(".gp-body");
-  body.innerHTML = "";
+  renderTabs(panel, [
+    { key: "cites", label: "Cites", rows: cites, cite: true, empty: "This paper's references. None resolved into the corpus." },
+    { key: "citedby", label: "Cited by", rows: citedby, empty: "No corpus paper cites this one yet." },
+    { key: "similar", label: "Similar", rows: similar, empty: "No semantic neighbours in this slice." },
+  ]);
+}
 
-  // Cites: outgoing references (resolved ones link into the corpus).
-  body.appendChild(panelSection("Cites", (citations || []).map((c) => ({
-    id: c.cited_paper_id,
-    title: c.cited_title || c.normalized_title || c.raw_reference,
-    year: c.year,
-  })), "This paper's references. Unresolved ones are outside the corpus."));
-
-  body.appendChild(panelSection("Cited by", (citedBy || []).map((c) => ({
-    id: c.citing_paper_id,
-    title: c.citing_title || c.citing_paper_id,
-    year: c.year,
-  })), "No corpus paper cites this one yet."));
-
-  // Similar: the semantic neighbors endpoint when present, else the semantic
-  // edges already in the graph slice.
+function similarRows(paperId, neighbors) {
   let similar = [];
   if (Array.isArray(neighbors) && neighbors.length) {
     similar = neighbors.map((n) => ({
@@ -430,59 +764,253 @@ async function openPanel(node) {
   if (!similar.length) {
     for (const l of G.links) {
       if (l.type !== "semantic") continue;
-      const s = typeof l.source === "object" ? l.source.paper_id : l.source;
-      const t = typeof l.target === "object" ? l.target.paper_id : l.target;
+      const s = srcId(l), t = tgtId(l);
       const other = s === paperId ? t : (t === paperId ? s : null);
       if (!other) continue;
       const m = G.byId.get(other);
       similar.push({ id: other, title: (m && m.title) || other, year: m && m.year });
     }
   }
-  body.appendChild(panelSection("Similar", similar, "No semantic neighbors in this slice."));
+  return similar.filter((r) => r.title);
 }
 
-function panelSection(name, rows, emptyText) {
-  const sec = el('<div class="gp-section"><h3>' + esc(name) + "</h3></div>");
-  const usable = rows.filter((r) => r.title);
-  if (!usable.length) {
-    sec.appendChild(el('<div class="gp-none">' + esc(emptyText) + "</div>"));
-    return sec;
-  }
-  for (const r of usable.slice(0, 12)) {
-    const inCorpus = !!r.id;
-    const row = el(
-      '<button type="button" class="gp-row ' + (inCorpus ? "xref" : "plain") + '">' +
-      '<span class="gp-row-title">' + esc(r.title) + "</span>" +
-      (r.year ? ' <span class="gp-row-sub">' + esc(r.year) + "</span>" : "") +
-      "</button>"
+// Pick a display title for a citation row. Defense in depth against the
+// raw_reference fallback leaking garbage proof text: skip references that are
+// overlong or lack title-like alphabetic content, and truncate the rest to a
+// single tidy line. (Backend filtering now rejects this at ingest time, but
+// the guard stays load-bearing for legacy Citation rows already in the DB
+// from before the fix.)
+function citeTitle(c) {
+  const resolved = c.cited_title || c.normalized_title;
+  if (resolved) return resolved;
+  if (!c.raw_reference) return null;
+  const s = String(c.raw_reference).replace(/\s+/g, " ").trim();
+  if (s.length > 400 || !/[A-Za-z]{3,}/.test(s)) return null;
+  return s.length > 140 ? s.slice(0, 139) + "…" : s;
+}
+
+function renderTabs(panel, defs) {
+  const tabsEl = panel.querySelector(".gp-tabs");
+  const body = panel.querySelector(".gp-body");
+  tabsEl.innerHTML = "";
+  body.innerHTML = "";
+
+  const sections = new Map();
+  for (const d of defs) {
+    const btn = el(
+      '<button type="button" class="gp-tab" role="tab">' + esc(d.label) +
+      ' <span class="count mono">' + d.rows.length + "</span></button>"
     );
-    if (inCorpus) row.addEventListener("click", () => seedFrom(r.id, r.title));
-    else row.disabled = true;
-    sec.appendChild(row);
+    btn.addEventListener("click", () => activateTab(d.key));
+    tabsEl.appendChild(btn);
+    btn.dataset.tab = d.key;
+
+    const sec = el('<div class="gp-tabpanel" role="tabpanel" hidden></div>');
+    if (!d.rows.length) {
+      sec.appendChild(el('<div class="gp-none">' + esc(d.empty) + "</div>"));
+    } else {
+      for (const r of d.rows.slice(0, 40)) sec.appendChild(cardEl(r, !!d.cite));
+      if (d.rows.length > 40) sec.appendChild(el('<div class="gp-none">and ' + (d.rows.length - 40) + " more…</div>"));
+    }
+    body.appendChild(sec);
+    sec.dataset.tab = d.key;
+    sections.set(d.key, sec);
   }
-  if (usable.length > 12) {
-    sec.appendChild(el('<div class="gp-none">and ' + (usable.length - 12) + " more…</div>"));
+
+  function activateTab(key) {
+    tabsEl.querySelectorAll(".gp-tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === key)));
+    sections.forEach((sec, k) => { sec.hidden = k !== key; });
   }
-  return sec;
+  // Default to the first tab that has rows, else the first tab.
+  const first = defs.find((d) => d.rows.length) || defs[0];
+  activateTab(first.key);
+}
+
+function cardEl(r, isCite) {
+  const inCorpus = !!r.id;
+  const card = el('<div class="gp-card ' + (inCorpus ? "xref" : "plain") + '"></div>');
+  const main = el('<div class="gp-card-main"></div>');
+  const title = inCorpus
+    ? el('<button type="button" class="gp-card-title">' + esc(r.title) + "</button>")
+    : el('<span class="gp-card-title">' + esc(r.title) + "</span>");
+  main.appendChild(title);
+  if (r.year) main.appendChild(el('<span class="gp-card-year mono">' + esc(r.year) + "</span>"));
+  if (!inCorpus) main.appendChild(el('<span class="gp-tag">not in library</span>'));
+  card.appendChild(main);
+
+  if (inCorpus) {
+    title.addEventListener("click", () => showInGraph(r.id, r.title));
+    const acts = el('<div class="gp-card-actions"></div>');
+    const show = el('<button type="button" class="gp-mini">Show in graph</button>');
+    show.addEventListener("click", () => showInGraph(r.id, r.title));
+    const read = el('<button type="button" class="gp-mini">Reader</button>');
+    read.addEventListener("click", () => emit("open-reader", r.id));
+    acts.appendChild(show);
+    acts.appendChild(read);
+    card.appendChild(acts);
+  }
+
+  if (isCite && r.ctx) {
+    const chev = el('<button type="button" class="gp-card-expand" aria-expanded="false">' +
+      '<span class="chev" aria-hidden="true">▸</span> context</button>');
+    const ctx = el('<div class="gp-card-ctx" hidden>' + esc(r.ctx) + "</div>");
+    chev.addEventListener("click", () => {
+      const open = ctx.hidden;
+      ctx.hidden = !open;
+      chev.setAttribute("aria-expanded", String(open));
+    });
+    card.appendChild(chev);
+    card.appendChild(ctx);
+  }
+  return card;
+}
+
+// =====================================================================
+// Legend — links line + interactive cluster chips
+// =====================================================================
+
+function renderLegend() {
+  const lg = $("graph-legend");
+  if (!G.active.length) { lg.hidden = true; return; }
+  lg.hidden = false;
+  lg.innerHTML = "";
+
+  const hasCite = G.activeLinks.some((l) => l.type === "citation");
+  const hasSem = G.activeLinks.some((l) => l.type === "semantic");
+  if (hasCite || hasSem) {
+    const links = el('<div class="lg-links"></div>');
+    if (hasCite) {
+      links.appendChild(el(
+        '<span class="lg-link"><svg class="lg-edge" viewBox="0 0 22 8" aria-hidden="true">' +
+        '<line x1="0" y1="4" x2="16" y2="4" stroke="currentColor" stroke-width="1.4"></line>' +
+        '<path d="M15,1 L21,4 L15,7 z" fill="currentColor"></path></svg>cites</span>'
+      ));
+    }
+    if (hasSem) {
+      links.appendChild(el(
+        '<span class="lg-link"><svg class="lg-edge" viewBox="0 0 22 8" aria-hidden="true">' +
+        '<line x1="0" y1="4" x2="22" y2="4" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 3"></line>' +
+        "</svg>semantic</span>"
+      ));
+    }
+    lg.appendChild(links);
+  }
+
+  const clusters = (G.clusters || []).filter(
+    (c) => c && typeof c.id === "number" && G.activeClusters.has(c.id)
+  );
+  if (clusters.length > 1) {
+    const wrap = el('<div class="cl-chips"></div>');
+    for (const c of clusters.slice(0, 8)) {
+      const idx = clIdx(c.id);
+      const chip = el(
+        '<button type="button" class="cl-chip" aria-pressed="' + (G.isolateCluster === c.id) + '">' +
+        '<span class="dot" style="background:var(--cluster-' + idx + ')"></span>' +
+        '<span class="cl-terms">' + esc(c.label || "cluster " + c.id) + "</span>" +
+        '<span class="cl-count mono">' + esc(c.size != null ? c.size : "") + "</span></button>"
+      );
+      chip.addEventListener("mouseenter", () => { if (G.focusId != null) return; G.hoverCluster = c.id; refreshEmphasis(); });
+      chip.addEventListener("mouseleave", () => { if (G.focusId != null) return; G.hoverCluster = null; refreshEmphasis(); });
+      chip.addEventListener("click", () => {
+        G.isolateCluster = G.isolateCluster === c.id ? null : c.id;
+        G.hoverCluster = null;
+        renderLegend();
+        refreshEmphasis();
+      });
+      wrap.appendChild(chip);
+    }
+    lg.appendChild(wrap);
+  }
+}
+
+// =====================================================================
+// Unconnected tray
+// =====================================================================
+
+function renderTray() {
+  const tray = $("graph-tray");
+  const list = $("graph-tray-list");
+  const count = $("graph-tray-count");
+  const items = G.unconnected;
+  if (!items.length) { tray.hidden = true; return; }
+  tray.hidden = false;
+  count.textContent = items.length + " paper" + (items.length === 1 ? "" : "s") + " unconnected at this threshold";
+  list.innerHTML = "";
+  for (const n of items) {
+    const chip = el(
+      '<button type="button" class="tray-chip">' +
+      '<span class="tray-dot" style="background:var(--cluster-' + clIdx(clusterOf(n)) + ')"></span>' +
+      '<span class="tray-chip-title">' + esc(labelFor(n)) + "</span></button>"
+    );
+    chip.addEventListener("click", () => selectTrayNode(n));
+    list.appendChild(chip);
+  }
+}
+
+// =====================================================================
+// Confidence histogram
+// =====================================================================
+
+function renderHistogram() {
+  const host = $("graph-conf-hist");
+  const sem = G.links.filter((l) => l.type === "semantic");
+  host.innerHTML = "";
+  if (!sem.length) { host.hidden = true; return; }
+  host.hidden = false;
+  const B = 20;
+  const buckets = new Array(B).fill(0);
+  for (const l of sem) {
+    let b = Math.floor((l.confidence || 0) * B);
+    b = Math.max(0, Math.min(B - 1, b));
+    buckets[b] += 1;
+  }
+  const max = Math.max(1, ...buckets);
+  for (let i = 0; i < B; i++) {
+    const bar = el('<span class="conf-hist-bar"></span>');
+    bar.style.height = (buckets[i] / max * 100).toFixed(1) + "%";
+    bar.dataset.mid = ((i + 0.5) / B).toFixed(3);
+    host.appendChild(bar);
+  }
+  markHistogram();
+}
+
+function markHistogram() {
+  const host = $("graph-conf-hist");
+  host.querySelectorAll(".conf-hist-bar").forEach((b) => {
+    b.classList.toggle("under", parseFloat(b.dataset.mid) < G.minConf);
+  });
 }
 
 // =====================================================================
 // Controls
 // =====================================================================
 
-function setEdgeTypes(v) {
-  G.edgeTypes = v;
-  $("graph-edge-seg").querySelectorAll("button").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.edges === v));
-  });
-  loadGraph({});
+function toggleEdge(kind) {
+  // At least one edge type must stay on.
+  if (kind === "cites") { if (G.cites && !G.semantic) return; G.cites = !G.cites; }
+  else { if (G.semantic && !G.cites) return; G.semantic = !G.semantic; }
+  $("graph-cites-chip").setAttribute("aria-pressed", String(G.cites));
+  $("graph-sem-chip").setAttribute("aria-pressed", String(G.semantic));
+  applyFilters(true);
+  if (!G.active.length) renderEmpty(); else setStageState(null);
 }
 
 export function seedFrom(paperId, title) {
   G.pendingTitle = title || null;
   $("graph-seed-input").value = title || "";
+  G.isolateCluster = null;
   closePanel();
   loadGraph({ seed: paperId });
+}
+
+// Double-click reseed, with a brief fade so it reads as travelling. The
+// settle-time zoomToFit (armed by render) reframes the destination.
+function reseedAnimated(paperId, title) {
+  if (reducedMotion() || !G.zoomLayer) { seedFrom(paperId, title); return; }
+  G.zoomLayer.transition().duration(150).style("opacity", 0.25).on("end", () => {
+    seedFrom(paperId, title);
+    G.zoomLayer.transition().delay(60).duration(260).style("opacity", 1);
+  });
 }
 
 function wireTypeahead() {
@@ -527,34 +1055,75 @@ export function suggestOpen() {
   return false;
 }
 
+// Esc handler (app.js): clear focus and/or close the panel.
 export function panelOpen() {
-  if (!$("graph-panel").hidden) { closePanel(); return true; }
+  // Esc teardown: also unwinds a cluster isolate even with no panel/focus open.
+  if (!$("graph-panel").hidden || G.focusId != null || G.isolateCluster != null) {
+    closePanel();
+    return true;
+  }
   return false;
 }
 
 // =====================================================================
 
 export function init() {
-  $("graph-edge-seg").querySelectorAll("button").forEach((b) => {
-    b.addEventListener("click", () => setEdgeTypes(b.dataset.edges));
-  });
+  $("graph-cites-chip").addEventListener("click", () => toggleEdge("cites"));
+  $("graph-sem-chip").addEventListener("click", () => toggleEdge("semantic"));
+
   $("graph-depth").addEventListener("change", function () {
     G.depth = num(this.value) || 1;
     loadGraph({});
   });
+
+  const applyConf = debounce(() => applyFilters(true), 90);
   $("graph-conf").addEventListener("input", function () {
     G.minConf = parseFloat(this.value) || 0;
     $("graph-conf-val").textContent = G.minConf.toFixed(2);
+    markHistogram();
+    applyConf();
   });
-  $("graph-conf").addEventListener("change", () => loadGraph({}));
+
+  $("graph-zoom-in").addEventListener("click", () => zoomBy(1.4));
+  $("graph-zoom-out").addEventListener("click", () => zoomBy(0.7));
+  $("graph-zoom-fit").addEventListener("click", () => zoomToFit());
+
+  $("graph-tray-toggle").addEventListener("click", () => {
+    const list = $("graph-tray-list");
+    const open = list.hidden;
+    list.hidden = !open;
+    $("graph-tray-toggle").setAttribute("aria-expanded", String(open));
+  });
+
   $("graph-reset").addEventListener("click", () => {
     $("graph-seed-input").value = "";
     $("graph-suggest").hidden = true;
     G.pendingTitle = null;
+    G.isolateCluster = null;
+    // Full reset: both edge types on, confidence floor back to zero.
+    G.cites = true; G.semantic = true;
+    $("graph-cites-chip").setAttribute("aria-pressed", "true");
+    $("graph-sem-chip").setAttribute("aria-pressed", "true");
+    G.minConf = 0;
+    $("graph-conf").value = "0";
+    $("graph-conf-val").textContent = "0.00";
+    markHistogram();
     closePanel();
     loadGraph({ seed: null });
   });
+
   wireTypeahead();
+
+  // 'f' fits the view — but not while typing into the seed box.
+  document.addEventListener("keydown", (e) => {
+    if ($("view-graph").hidden) return;
+    if (e.key !== "f" && e.key !== "F") return;
+    const t = document.activeElement;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+    e.preventDefault();
+    zoomToFit();
+  });
+
   window.addEventListener("resize", debounce(() => {
     if (!$("view-graph").hidden) { resize(); if (G.sim) G.sim.alpha(0.3).restart(); }
   }, 200));
