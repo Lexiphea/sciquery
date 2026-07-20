@@ -211,7 +211,7 @@ src/sciquery/
   retrieval/  synthesis/ evaluation/ api/       # each has base.py + impls
 tests/        foundation + per-subpackage tests
 data/         SQLite DB, vector index, benchmarks (git-ignored contents)
-docs/         evaluation and deployment runbooks
+docs/         deployment and synthesis runbooks, Part 2 implementation plan
 reports/      evaluation outputs (e.g. feature_gap_matrix.csv)
 ```
 
