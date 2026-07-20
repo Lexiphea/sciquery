@@ -453,6 +453,48 @@ def test_hybrid_uses_rrf_fusion_and_handles_missing_bm25(world: RetrievalWorld) 
     assert no_bm25[0].score == pytest.approx(0.5 / 61)
 
 
+def test_hybrid_expands_semantic_edges_with_discounted_graph_score() -> None:
+    papers: dict[str, dict[str, object]] = {
+        "seed": {"title": "Modern Neural Retrieval", "year": 2024},
+        "citation": {"title": "Citation Neighbor", "year": 2023},
+        "semantic": {"title": "Semantic Neighbor", "year": 2023},
+    }
+    chunks = {
+        "seed-chunk": {
+            "paper_id": "seed",
+            "section_name": "abstract",
+            "text": "modern neural retrieval",
+        }
+    }
+    embedder = KeywordEmbedder()
+    manager = IndexManager(dim=len(TERMS), initial_capacity=3, ef_search=20)
+    manager.add_chunks(["seed-chunk"], embedder.embed_texts(["modern neural retrieval"]))
+    graph = NetworkXKnowledgeGraph()
+    for paper_id, metadata in papers.items():
+        graph.add_paper_node(paper_id, citation_count=0, **metadata)
+    graph.add_citation_edge("seed", "citation")
+    graph.add_semantic_edge("seed", "semantic", weight=0.9)
+    retriever = Retriever(
+        embedder=embedder,
+        index_manager=manager,
+        graph=graph,
+        metadata_lookup=papers.get,
+        chunk_lookup=chunks.get,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    results = retriever.retrieve(
+        "modern neural retrieval", RetrievalMode.hybrid, top_k=3, max_hops=1
+    )
+    by_paper = {item.paper_id: item for item in results}
+
+    assert {"citation", "semantic"} <= set(by_paper)
+    assert by_paper["semantic"].score_breakdown["graph"] == pytest.approx(
+        by_paper["citation"].score_breakdown["graph"] * 0.7
+    )
+
+
 def test_legacy_weighted_sum_fuse_still_available() -> None:
     assert fuse(
         {"semantic": 1.0, "graph": 0.0},
