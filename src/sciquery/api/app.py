@@ -22,7 +22,17 @@ from sciquery.api.middleware import (
     RequestLoggingMiddleware,
     get_correlation_id,
 )
-from sciquery.api.routes import chat, evaluate, graph, ingest, papers, search, status
+from sciquery.api.routes import (
+    chat,
+    chat_tools,
+    conversations,
+    evaluate,
+    graph,
+    ingest,
+    papers,
+    search,
+    status,
+)
 from sciquery.db import init_db
 from sciquery.errors import (
     PROBLEM_CONTENT_TYPE,
@@ -36,7 +46,7 @@ from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.logging import configure_logging
 
 # Routers mounted under both the unversioned legacy paths and the /v1 prefix.
-_VERSIONED_ROUTERS = (papers, search, graph, ingest, evaluate, chat)
+_VERSIONED_ROUTERS = (papers, search, graph, ingest, evaluate, chat, conversations)
 
 
 def create_app(state: AppState | None = None) -> FastAPI:
@@ -59,6 +69,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
     # routers are mounted at both the legacy paths and the /v1 prefix so old
     # clients keep working while new clients use the versioned contract.
     app.include_router(status.router)
+    app.include_router(chat_tools.router)
     for module in _VERSIONED_ROUTERS:
         app.include_router(module.router)
         app.include_router(module.router, prefix="/v1")
@@ -180,6 +191,7 @@ def _lifespan(app_state: AppState):
         try:
             yield
         finally:
+            await app_state.close_pi_rpc_chat()
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

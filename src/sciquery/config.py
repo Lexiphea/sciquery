@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,6 +15,7 @@ class Settings(BaseSettings):
     )
 
     db_url: str = "sqlite:///data/sciquery.db"
+    sqlite_journal_mode: str = "wal"
     data_dir: str = "data"
     index_dir: str = "data/index"
 
@@ -35,7 +37,12 @@ class Settings(BaseSettings):
     pi_path: str = "pi"
     pi_provider: str = "openai-codex"
     pi_model: str = "gpt-5.6-luna"
+    pi_thinking_level: str = "high"
     pi_timeout_seconds: float = 120.0
+    internal_port: int = 8000
+    pi_chat_extension_path: str = str(Path(__file__).parents[2] / "pi" / "sciquery-tools.ts")
+    pi_session_dir: str = "data/index/pi-sessions"
+    enable_pi_rpc_chat: bool = True
 
     # Synthesis evidence budget (SYNTHESIS-ARCHITECTURE.md defaults).
     synthesis_max_sources: int = 10
@@ -62,7 +69,7 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = 50
     embedding_target_dim: int | None = None
 
-    semantic_edge_threshold: float = 0.85
+    semantic_edge_threshold: float = 0.75
     semantic_edge_top_k: int = 5
     citation_confidence_threshold: float = 0.7
     enable_reference_resolution: bool = True

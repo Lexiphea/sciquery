@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import json
@@ -37,6 +38,8 @@ from sciquery.models import (
     Base,
     Chunk,
     Citation,
+    Conversation,
+    ConversationMessage,
     EvidencePackageRecord,
     GraphEdge,
     IdempotencyRecord,
@@ -47,10 +50,11 @@ from sciquery.models import (
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
-from sciquery.retrieval.base import RetrievalMode
+from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider
 from sciquery.synthesis.base import SynthesisResult
+from sciquery.synthesis.chat import conversation_chat_events
 
 TERMS = ("neural", "retrieval", "citation", "graph", "bayesian", "statistics", "search")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -392,6 +396,519 @@ def test_chat_stream_unparseable_output_falls_back_to_raw_text(api_world: ApiWor
     assert events[-1] == ("done", {})
     answer = next(payload for name, payload in events if name == "answer")
     assert answer == {"text": "A plain-text fallback answer.", "citations": []}
+
+
+def test_internal_chat_tools_register_sources(api_world: ApiWorld) -> None:
+    token = "tool-session"
+    api_world.state.chat_source_registry.create(token)
+    api_world.state.chat_source_registry.activate(token)
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    paper_response = api_world.client.post(
+        "/internal/chat-tools/search-paper",
+        json={"paper_id": "p1", "query": "neural retrieval"},
+        headers=headers,
+    )
+    corpus_response = api_world.client.post(
+        "/internal/chat-tools/search-corpus",
+        json={"query": "citation graph"},
+        headers=headers,
+    )
+    similar_response = api_world.client.post(
+        "/internal/chat-tools/similar-papers",
+        json={"paper_id": "p1"},
+        headers=headers,
+    )
+
+    assert paper_response.status_code == 200
+    passage = paper_response.json()["passages"][0]
+    assert passage["source_id"] == "S1"
+    assert passage["paper_id"] == "p1"
+    assert passage["text"]
+    assert corpus_response.status_code == 200
+    assert len(corpus_response.json()["papers"]) <= 5
+    assert all("source_id" in paper for paper in corpus_response.json()["papers"])
+    assert similar_response.status_code == 200
+    related = similar_response.json()["papers"]
+    assert {paper["paper_id"] for paper in related} >= {"p2", "p3"}
+    assert {paper["relation"] for paper in related} >= {"cites", "semantic"}
+    assert len(api_world.state.chat_source_registry.entries[token]) <= 64
+
+
+def test_internal_chat_tools_require_shared_secret(api_world: ApiWorld) -> None:
+    payload = {"paper_id": "p1", "query": "neural retrieval"}
+
+    missing = api_world.client.post("/internal/chat-tools/search-paper", json=payload)
+    wrong = api_world.client.post(
+        "/internal/chat-tools/search-paper",
+        json=payload,
+        headers={"X-Internal-Token": "wrong"},
+    )
+
+    assert missing.status_code == 403
+    assert wrong.status_code == 403
+
+
+def test_unknown_chat_source_token_never_falls_back_to_latest(api_world: ApiWorld) -> None:
+    registry = api_world.state.chat_source_registry
+    registry.create("first")
+    registry.create("latest")
+
+    result = registry.register("unknown", [{"paper_id": "p2", "title": "Injected"}])
+
+    assert result[0]["source_id"] == "S1"
+    assert registry.entries["first"] == []
+    assert registry.entries["latest"] == []
+
+
+def test_pi_chat_streams_deltas_tools_and_cited_sources(api_world: ApiWorld) -> None:
+    class CannedPiChat:
+        async def stream(self, prompt: str, *, on_acquired=None, on_released=None):
+            assert "Preloaded excerpts from the current paper" in prompt
+            assert "session_token=" not in prompt
+            if on_acquired is not None:
+                on_acquired()
+            try:
+                yield {
+                    "type": "tool_start",
+                    "tool": "search_paper",
+                    "args_summary": '{"query":"method"}',
+                }
+                yield {"type": "tool_result", "tool": "search_paper"}
+                yield {"type": "text_delta", "text": "A grounded "}
+                yield {"type": "text_delta", "text": "answer [S1]."}
+                yield {"type": "done", "text": "A grounded answer [S1]."}
+            finally:
+                if on_released is not None:
+                    on_released()
+
+        async def close(self) -> None:
+            return None
+
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = CannedPiChat()  # noqa: SLF001
+
+    with api_world.client.stream(
+        "POST",
+        "/chat/stream",
+        json={
+            "paper_id": "p1",
+            "messages": [{"role": "user", "content": "How does neural retrieval help?"}],
+        },
+    ) as response:
+        events = _read_sse(response.iter_lines())
+
+    names = [name for name, _payload in events]
+    assert names.index("tool_start") < names.index("answer_delta") < names.index("answer")
+    assert names.count("answer_delta") == 2
+    assert names[-1] == "done"
+    answer = next(payload for name, payload in events if name == "answer")
+    assert answer["text"] == "A grounded answer [S1]."
+    assert answer["sources"][0]["source_id"] == "S1"
+    assert answer["citations"][0]["marker"] == "S1"
+    assert not api_world.state.chat_source_registry.entries
+
+
+def test_conversation_crud_filters_and_archives(api_world: ApiWorld) -> None:
+    paper = api_world.client.post("/conversations", json={"paper_id": "p1"})
+    corpus = api_world.client.post("/v1/conversations", json={})
+
+    assert paper.status_code == 200
+    assert corpus.status_code == 200
+    paper_id = paper.json()["id"]
+    corpus_id = corpus.json()["id"]
+    assert {item["id"] for item in api_world.client.get("/conversations").json()} >= {
+        paper_id,
+        corpus_id,
+    }
+    assert [
+        item["id"]
+        for item in api_world.client.get("/conversations", params={"paper_id": "p1"}).json()
+    ] == [paper_id]
+    assert [
+        item["id"]
+        for item in api_world.client.get("/conversations", params={"paper_id": ""}).json()
+    ] == [corpus_id]
+    assert api_world.client.post("/conversations", json={"paper_id": "missing"}).status_code == 404
+
+    assert api_world.client.delete(f"/conversations/{paper_id}").json() == {
+        "status": "archived"
+    }
+    assert paper_id not in {
+        item["id"] for item in api_world.client.get("/conversations").json()
+    }
+
+
+def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiWorld) -> None:
+    class ConversationPiChat:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        async def stream(
+            self,
+            prompt: str,
+            *,
+            session_id=None,
+            recovery_prompt=None,
+            on_acquired=None,
+            on_released=None,
+        ):
+            if on_acquired is not None:
+                result = on_acquired()
+                if result is not None:
+                    await result
+            prompt = prompt() if callable(prompt) else prompt
+            session_id = session_id() if callable(session_id) else session_id
+            recovery_prompt = (
+                recovery_prompt() if callable(recovery_prompt) else recovery_prompt
+            )
+            self.calls.append(
+                {
+                    "prompt": prompt,
+                    "session_id": session_id,
+                    "recovery_prompt": recovery_prompt,
+                }
+            )
+            try:
+                if session_id is None:
+                    yield {"type": "session", "session_id": "pi-session-1"}
+                yield {
+                    "type": "tool_start",
+                    "tool": "search_paper",
+                    "args_summary": '{"query":"method"}',
+                }
+                yield {"type": "tool_result", "tool": "search_paper"}
+                answer = "First answer [S1]." if session_id is None else "Follow-up answer."
+                yield {"type": "text_delta", "text": answer}
+                yield {"type": "done", "text": answer}
+            finally:
+                if on_released is not None:
+                    on_released()
+
+        async def close(self) -> None:
+            return None
+
+    pi_chat = ConversationPiChat()
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_id": "p1"}
+    ).json()["id"]
+
+    first = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Explain the method"},
+    )
+    second = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "What follows from that?"},
+    )
+
+    assert second.status_code == 200
+    first_events = _read_sse(first.iter_lines())
+    assert [name for name, _payload in first_events][-3:] == [
+        "answer_delta",
+        "answer",
+        "done",
+    ]
+    assert "Preloaded excerpts from the current paper" in str(pi_chat.calls[0]["prompt"])
+    assert pi_chat.calls[1]["prompt"] == "What follows from that?"
+    assert pi_chat.calls[1]["session_id"] == "pi-session-1"
+    assert "Recovered conversation transcript" in str(pi_chat.calls[1]["recovery_prompt"])
+
+    messages = api_world.client.get(
+        f"/conversations/{conversation_id}/messages"
+    ).json()
+    assert [(item["role"], item["text"]) for item in messages] == [
+        ("user", "Explain the method"),
+        ("assistant", "First answer [S1]."),
+        ("user", "What follows from that?"),
+        ("assistant", "Follow-up answer."),
+    ]
+    assert messages[1]["sources"][0]["source_id"] == "S1"
+    assert [step["type"] for step in messages[1]["steps_summary"]] == [
+        "tool_start",
+        "tool_result",
+    ]
+    with api_world.session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation is not None
+        assert conversation.pi_session_id == "pi-session-1"
+        assert conversation.title == "Explain the method"
+        assert session.scalar(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id
+            )
+        ) is not None
+
+
+def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWorld) -> None:
+    class FourPassages:
+        def retrieve(self, *args, **kwargs):
+            del args, kwargs
+            return [
+                RetrievedItem(
+                    paper_id="p1",
+                    chunk_id=f"prefetch-{index}",
+                    text=f"Excerpt {index}",
+                    score=1.0 - index / 10,
+                )
+                for index in range(1, 5)
+            ]
+
+    class ContinuityPiChat:
+        def __init__(self) -> None:
+            self.turn = 0
+
+        async def stream(
+            self,
+            prompt,
+            *,
+            session_id=None,
+            recovery_prompt=None,
+            on_acquired=None,
+            on_released=None,
+        ):
+            del recovery_prompt, on_released
+            async with asyncio.Lock():
+                if on_acquired is not None:
+                    result = on_acquired()
+                    if result is not None:
+                        await result
+                prompt = prompt() if callable(prompt) else prompt
+                session_id = session_id() if callable(session_id) else session_id
+                self.turn += 1
+                if session_id is None:
+                    assert "Recovered conversation transcript" not in prompt
+                    yield {"type": "session", "session_id": "continuity-session"}
+                    answer = "Only the second excerpt [S2]."
+                else:
+                    assert prompt == "Follow up"
+                    registered = api_world.state.chat_source_registry.register_active(
+                        [{"paper_id": "p2", "chunk_id": "new-tool", "text": "New evidence"}]
+                    )
+                    assert registered[0]["source_id"] == "S5"
+                    answer = "Prior cited [S2], prior uncited [S3], new [S5]."
+                yield {"type": "text_delta", "text": answer}
+                yield {"type": "done", "text": answer}
+
+        async def close(self) -> None:
+            return None
+
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._retriever = FourPassages()  # noqa: SLF001
+    api_world.state._pi_rpc_chat = ContinuityPiChat()  # noqa: SLF001
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_id": "p1"}
+    ).json()["id"]
+
+    api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "First question"},
+    )
+    follow_up = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Follow up"},
+    )
+
+    answer = next(
+        payload for name, payload in _read_sse(follow_up.iter_lines()) if name == "answer"
+    )
+    assert [(source["source_id"], source["chunk_id"]) for source in answer["sources"]] == [
+        ("S2", "prefetch-2"),
+        ("S3", "prefetch-3"),
+        ("S5", "new-tool"),
+    ]
+    with api_world.session_factory() as session:
+        assistants = session.scalars(
+            select(ConversationMessage)
+            .where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.role == "assistant",
+            )
+            .order_by(ConversationMessage.created_at)
+        ).all()
+
+    first_sources = {source["source_id"]: source for source in assistants[0].sources}
+    assert set(first_sources) == {"S1", "S2", "S3", "S4"}
+    assert {marker: source["cited"] for marker, source in first_sources.items()} == {
+        "S1": False,
+        "S2": True,
+        "S3": False,
+        "S4": False,
+    }
+    second_sources = {source["source_id"]: source for source in assistants[1].sources}
+    assert set(second_sources) == {"S1", "S2", "S3", "S4", "S5"}
+    assert second_sources["S2"]["cited"] is True
+    assert second_sources["S3"]["cited"] is True
+    assert second_sources["S3"]["chunk_id"] == "prefetch-3"
+    assert second_sources["S1"]["cited"] is False
+    assert second_sources["S4"]["cited"] is False
+    assert second_sources["S5"]["cited"] is True
+
+
+async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld) -> None:
+    class LockedPiChat:
+        def __init__(self) -> None:
+            self.lock = asyncio.Lock()
+            self.turn = 0
+
+        async def stream(
+            self,
+            prompt,
+            *,
+            session_id=None,
+            recovery_prompt=None,
+            on_acquired=None,
+            on_released=None,
+        ):
+            del prompt, session_id, recovery_prompt, on_released
+            async with self.lock:
+                if on_acquired is not None:
+                    result = on_acquired()
+                    if result is not None:
+                        await result
+                self.turn += 1
+                chunk_id = f"tool-{self.turn}"
+                source = api_world.state.chat_source_registry.register_active(
+                    [{"paper_id": "p1", "chunk_id": chunk_id, "text": chunk_id}]
+                )[0]
+                await asyncio.sleep(0.01)
+                yield {"type": "session", "session_id": "serialized-session"}
+                yield {"type": "done", "text": f"Answer [{source['source_id']}]."}
+
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+
+    async def collect(question: str):
+        return [
+            event
+            async for event in conversation_chat_events(
+                conversation_id=conversation_id,
+                paper=None,
+                message=question,
+                retriever=api_world.state.retriever,
+                pi_chat=locked_pi,
+                source_registry=api_world.state.chat_source_registry,
+                session_factory=api_world.state.session_factory,
+            )
+        ]
+
+    locked_pi = LockedPiChat()
+    first, second = await asyncio.gather(collect("one"), collect("two"))
+    first_answer = next(payload for name, payload in first if name == "answer")
+    second_answer = next(payload for name, payload in second if name == "answer")
+    assert first_answer["sources"][0]["chunk_id"] == "tool-1"
+    assert second_answer["sources"][0]["chunk_id"] == "tool-2"
+    assert first_answer["sources"][0]["source_id"] == "S1"
+    assert second_answer["sources"][0]["source_id"] == "S2"
+    assert conversation_id not in api_world.state.chat_source_registry.entries
+
+
+def test_empty_conversation_with_session_still_gets_first_turn_context(
+    api_world: ApiWorld,
+) -> None:
+    class CapturingPiChat:
+        def __init__(self) -> None:
+            self.prompt = ""
+
+        async def stream(self, prompt, *, session_id=None, on_acquired=None, **kwargs):
+            del kwargs
+            if on_acquired is not None:
+                result = on_acquired()
+                if result is not None:
+                    await result
+            self.prompt = prompt() if callable(prompt) else prompt
+            session_id = session_id() if callable(session_id) else session_id
+            assert session_id == "stranded-session"
+            yield {"type": "done", "text": "Recovered first turn."}
+
+        async def close(self) -> None:
+            return None
+
+    api_world.state.settings.llm_provider = "pi"
+    pi_chat = CapturingPiChat()
+    api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_id": "p1"}
+    ).json()["id"]
+    with api_world.session_factory() as session:
+        session.get(Conversation, conversation_id).pi_session_id = "stranded-session"
+        session.commit()
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Retry first question"},
+    )
+
+    assert response.status_code == 200
+    assert "System instructions:" in pi_chat.prompt
+    assert "Preloaded excerpts from the current paper" in pi_chat.prompt
+    assert "Recovered conversation transcript" not in pi_chat.prompt
+
+
+def test_conversation_chat_route_errors(api_world: ApiWorld) -> None:
+    missing = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": "missing", "message": "Question"},
+    )
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+    api_world.client.delete(f"/conversations/{conversation_id}")
+    archived = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Question"},
+    )
+    active_id = api_world.client.post("/conversations", json={}).json()["id"]
+    non_pi = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": active_id, "message": "Question"},
+    )
+
+    assert missing.status_code == 404
+    assert archived.status_code == 404
+    assert non_pi.status_code == 400
+
+
+def test_conversation_mid_turn_error_persists_no_messages(api_world: ApiWorld) -> None:
+    class ErrorPiChat:
+        async def stream(self, prompt, *, session_id=None, on_acquired=None, **kwargs):
+            del prompt, session_id, kwargs
+            if on_acquired is not None:
+                result = on_acquired()
+                if result is not None:
+                    await result
+            yield {"type": "session", "session_id": "failed-session"}
+            yield {"type": "text_delta", "text": "Partial"}
+            yield {"type": "error", "message": "failed mid-turn"}
+
+        async def close(self) -> None:
+            return None
+
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = ErrorPiChat()  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+    with api_world.session_factory() as session:
+        before = session.get(Conversation, conversation_id)
+        created_at = before.created_at
+        updated_at = before.updated_at
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Do not persist this"},
+    )
+
+    events = _read_sse(response.iter_lines())
+    assert any(name == "error" for name, _payload in events)
+    with api_world.session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        messages = session.scalars(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id
+            )
+        ).all()
+        assert messages == []
+        assert conversation.title == "New conversation"
+        assert conversation.created_at == created_at
+        assert conversation.updated_at == updated_at
 
 
 def _read_sse(lines: object) -> list[tuple[str, dict[str, object]]]:

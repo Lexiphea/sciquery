@@ -1,15 +1,416 @@
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Callable, Generator
+import uuid
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import aclosing
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select, update
+
+from sciquery.models import Conversation, ConversationMessage
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.base import BaseLLMProvider
+from sciquery.synthesis.chat_sources import ChatSourceRegistry
 from sciquery.synthesis.schema import extract_json_object
 
 ChatEvent = tuple[str, dict[str, object]]
 MetadataLookup = Callable[[str], dict[str, Any] | None]
+
+
+async def conversation_chat_events(
+    *,
+    conversation_id: str,
+    paper: dict[str, object] | None,
+    message: str,
+    retriever: Any,
+    pi_chat: Any,
+    source_registry: ChatSourceRegistry,
+    session_factory: Any,
+) -> AsyncGenerator[ChatEvent, None]:
+    steps: list[dict[str, object]] = []
+    turn: dict[str, Any] = {}
+    try:
+        yield "status", {"stage": "thinking", "message": "Thinking about your question…"}
+
+        async def prepare_turn() -> None:
+            previous_messages, pi_session_id, prior_sources = await asyncio.to_thread(
+                _load_conversation_state,
+                session_factory,
+                conversation_id,
+            )
+            first_turn = not previous_messages
+            source_registry.create(conversation_id, prior_sources)
+            prefetched: list[dict[str, object]] = []
+            if first_turn and paper is not None:
+                prefetched = await _prefetch_paper_sources(
+                    source_registry, conversation_id, retriever, message, paper
+                )
+            static_context = _conversation_static_context(paper, prefetched)
+            turn.update(
+                first_turn=first_turn,
+                pi_session_id=pi_session_id,
+                prompt=(
+                    f"{static_context}\n\nNew user question:\n{message}"
+                    if first_turn
+                    else message
+                ),
+                recovery_prompt=(
+                    _recovery_prompt(static_context, previous_messages, message)
+                    if previous_messages
+                    else None
+                ),
+            )
+            source_registry.activate(conversation_id)
+
+        async def on_session(session_id: str) -> None:
+            await asyncio.to_thread(
+                _persist_pi_session, session_factory, conversation_id, session_id
+            )
+
+        async def resolve_done(text: str) -> list[dict[str, object]]:
+            registered_sources, sources = source_registry.snapshot_cited(conversation_id, text)
+            await asyncio.to_thread(
+                _persist_turn,
+                session_factory,
+                conversation_id,
+                message,
+                text,
+                registered_sources,
+                steps,
+                first_turn=bool(turn["first_turn"]),
+            )
+            return sources
+
+        def cleanup() -> None:
+            source_registry.clear_active(conversation_id)
+            source_registry.delete(conversation_id)
+
+        stream = pi_chat.stream(
+            lambda: str(turn["prompt"]),
+            session_id=lambda: turn.get("pi_session_id"),
+            recovery_prompt=lambda: turn.get("recovery_prompt"),
+            on_acquired=prepare_turn,
+        )
+        async with aclosing(
+            _dispatch_events(
+                stream,
+                resolve_done=resolve_done,
+                on_session=on_session,
+                on_step=steps.append,
+                on_close=cleanup,
+            )
+        ) as events:
+            async for out in events:
+                yield out
+    except GeneratorExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - errors after streaming become SSE events
+        yield "error", {"message": str(exc) or "Chat failed"}
+        yield "done", {}
+
+
+def _load_conversation_state(
+    session_factory: Any,
+    conversation_id: str,
+) -> tuple[list[dict[str, object]], str | None, list[dict[str, object]]]:
+    with session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is None or conversation.archived:
+            raise ValueError("Conversation not found")
+        messages = session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation_id)
+            .order_by(ConversationMessage.created_at, ConversationMessage.id)
+        ).all()
+        previous = [{"role": item.role, "text": item.text} for item in messages]
+        sources = [
+            dict(source)
+            for item in messages
+            for source in (item.sources or [])
+            if isinstance(source, dict)
+        ]
+        return previous, conversation.pi_session_id, sources
+
+
+def _conversation_static_context(
+    paper: dict[str, object] | None,
+    prefetched: list[dict[str, object]],
+) -> str:
+    instructions = (
+        "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
+        "with [S#] using source_id values from excerpts and tool results. Use search_paper "
+        "for details in the focused paper, search_corpus for other papers on a topic, and "
+        "similar_papers when asked about related or similar work."
+    )
+    if paper is None:
+        return instructions + "\n\nThis is a corpus-wide conversation; there is no focused paper."
+    return (
+        f"{instructions} Answer directly from the abstract or excerpts when sufficient.\n\n"
+        f"{_paper_context_block(paper, prefetched)}"
+    )
+
+
+def _paper_context_block(
+    paper: dict[str, object],
+    prefetched: list[dict[str, object]],
+) -> str:
+    authors = ", ".join(str(author) for author in paper.get("authors") or []) or "unknown"
+    excerpts = "\n\n".join(
+        f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched
+    ) or "No relevant excerpts were found."
+    return (
+        f"Focused paper id: {paper['paper_id']}\n"
+        f"Title: {paper.get('title') or 'Untitled'}\n"
+        f"Authors: {authors}\n"
+        f"Year: {paper.get('year') or 'unknown'}\n"
+        f"Abstract: {paper.get('abstract') or 'Not available'}\n\n"
+        "Preloaded excerpts from the current paper:\n"
+        f"{excerpts}"
+    )
+
+
+def _recovery_prompt(
+    static_context: str,
+    previous_messages: list[dict[str, object]],
+    message: str,
+) -> str:
+    transcript = "\n".join(
+        f"{item['role']}: {str(item['text'])[:2000]}" for item in previous_messages
+    )
+    return (
+        f"{static_context}\n\nRecovered conversation transcript:\n{transcript}\n\n"
+        f"New user question:\n{message}"
+    )
+
+
+def _persist_pi_session(session_factory: Any, conversation_id: str, session_id: str) -> None:
+    if not session_id:
+        return
+    with session_factory() as session:
+        session.execute(
+            update(Conversation)
+            .where(Conversation.id == conversation_id)
+            .values(pi_session_id=session_id, updated_at=Conversation.updated_at)
+        )
+        session.commit()
+
+
+def _persist_turn(
+    session_factory: Any,
+    conversation_id: str,
+    user_text: str,
+    assistant_text: str,
+    sources: list[dict[str, object]],
+    steps: list[dict[str, object]],
+    *,
+    first_turn: bool,
+) -> None:
+    now = datetime.now(UTC)
+    with session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is None:
+            return
+        session.add_all(
+            [
+                ConversationMessage(
+                    conversation_id=conversation_id,
+                    role="user",
+                    text=user_text,
+                    created_at=now,
+                ),
+                ConversationMessage(
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    text=assistant_text,
+                    sources=sources or None,
+                    steps_summary=steps or None,
+                    created_at=now + timedelta(microseconds=1),
+                ),
+            ]
+        )
+        if first_turn:
+            conversation.title = " ".join(user_text.split())[:80] or "New conversation"
+        conversation.updated_at = now
+        session.commit()
+
+
+async def pi_chat_events(
+    *,
+    paper: dict[str, object],
+    messages: list[dict[str, str]],
+    retriever: Any,
+    pi_chat: Any,
+    source_registry: ChatSourceRegistry,
+) -> AsyncGenerator[ChatEvent, None]:
+    token = uuid.uuid4().hex
+    source_registry.create(token)
+    try:
+        yield "status", {"stage": "searching_paper", "message": "Reading this paper…"}
+        prefetched = await _prefetch_paper_sources(
+            source_registry, token, retriever, messages[-1]["content"], paper
+        )
+        prompt = _pi_prompt(paper, messages, prefetched)
+        stream = pi_chat.stream(
+            prompt,
+            on_acquired=lambda: source_registry.activate(token),
+            on_released=lambda: source_registry.clear_active(token),
+        )
+
+        async def resolve_done(text: str) -> list[dict[str, object]]:
+            return source_registry.cited(token, text)
+
+        async with aclosing(_dispatch_events(stream, resolve_done=resolve_done)) as events:
+            async for out in events:
+                yield out
+    except GeneratorExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - errors after streaming become SSE events
+        yield "error", {"message": str(exc) or "Chat failed"}
+        yield "done", {}
+    finally:
+        source_registry.delete(token)
+
+
+async def _prefetch_paper_sources(
+    source_registry: ChatSourceRegistry,
+    token: str,
+    retriever: Any,
+    query: str,
+    paper: dict[str, object],
+) -> list[dict[str, object]]:
+    results = await asyncio.to_thread(
+        retriever.retrieve,
+        query,
+        mode=RetrievalMode.hybrid,
+        top_k=4,
+        filters={"paper_id": str(paper["paper_id"])},
+    )
+    return source_registry.register(
+        token,
+        [
+            {
+                "paper_id": item.paper_id,
+                "title": paper.get("title"),
+                "chunk_id": item.chunk_id,
+                "text": item.text[:1200],
+                "score": round(float(item.score), 6),
+                "page_start": item.page_start,
+                "page_end": item.page_end,
+            }
+            for item in results
+            if item.chunk_id is not None
+        ],
+    )
+
+
+async def _dispatch_events(
+    stream: Any,
+    *,
+    resolve_done: Callable[[str], Any],
+    on_session: Callable[[str], Any] | None = None,
+    on_step: Callable[[dict[str, object]], None] | None = None,
+    on_close: Callable[[], None] | None = None,
+) -> AsyncGenerator[ChatEvent, None]:
+    """Drive a pi chat stream into SSE-ready events.
+
+    Hooks capture the differences between the persistent and stateless callers:
+    ``on_session`` persists the pi session id, ``on_step`` records tool steps,
+    ``resolve_done`` yields the cited sources (and runs any persistence),
+    ``on_close`` runs registry cleanup while the stream is still open.
+    """
+    async with aclosing(stream):
+        try:
+            async for event in stream:
+                event_type = event.get("type")
+                if event_type == "session":
+                    if on_session is not None:
+                        await on_session(str(event.get("session_id") or ""))
+                elif event_type == "text_delta":
+                    yield "answer_delta", {"text": str(event.get("text") or "")}
+                elif event_type == "tool_start":
+                    args_summary = str(event.get("args_summary") or "{}")
+                    payload = {
+                        "tool": str(event.get("tool") or "tool"),
+                        "query": _tool_query(args_summary),
+                        "args_summary": args_summary,
+                    }
+                    if on_step is not None:
+                        on_step({"type": "tool_start", **payload})
+                    yield "tool_start", payload
+                elif event_type == "tool_result":
+                    payload = {
+                        "tool": str(event.get("tool") or "tool"),
+                        "summary": f"{event.get('tool') or 'tool'} completed",
+                        "items": [],
+                    }
+                    if on_step is not None:
+                        on_step({"type": "tool_result", **payload})
+                    yield "tool_result", payload
+                elif event_type == "done":
+                    text = str(event.get("text") or "")
+                    sources = await resolve_done(text)
+                    yield "answer", {
+                        "text": text,
+                        "sources": sources,
+                        "citations": [_citation_from_source(source) for source in sources],
+                    }
+                    yield "done", {}
+                    return
+                elif event_type == "error":
+                    yield "error", {"message": str(event.get("message") or "Chat failed")}
+                    yield "done", {}
+                    return
+        finally:
+            if on_close is not None:
+                on_close()
+    yield "error", {"message": "pi chat ended without an answer"}
+    yield "done", {}
+
+
+def _pi_prompt(
+    paper: dict[str, object],
+    messages: list[dict[str, str]],
+    prefetched: list[dict[str, object]],
+) -> str:
+    history = "\n".join(
+        f"{message['role']}: {message['content']}" for message in messages[:-1]
+    ) or "None"
+    return (
+        "System instructions:\n"
+        "Answer questions about the focused research paper using grounded evidence. "
+        "Cite claims with [S#] using the source_id values in preloaded excerpts and tool "
+        "results. Answer directly from the abstract or excerpts when sufficient. Use "
+        "search_paper for details in this paper, search_corpus for other papers on a topic, "
+        "and similar_papers when asked about related or similar work.\n\n"
+        f"{_paper_context_block(paper, prefetched)}\n\n"
+        "Prior conversation turns:\n"
+        f"{history}\n\n"
+        "New user question:\n"
+        f"{messages[-1]['content']}"
+    )
+
+
+def _tool_query(args_summary: str) -> str:
+    try:
+        args = json.loads(args_summary)
+    except json.JSONDecodeError:
+        return ""
+    return str(args.get("query") or "") if isinstance(args, dict) else ""
+
+
+def _citation_from_source(source: dict[str, object]) -> dict[str, object]:
+    text = str(source.get("text") or source.get("title") or "")
+    return {
+        "marker": source["source_id"],
+        "chunk_id": source.get("chunk_id"),
+        "paper_id": source.get("paper_id"),
+        "page_start": source.get("page_start"),
+        "page_end": source.get("page_end"),
+        "quote": _snippet(text),
+    }
 
 
 def chat_events(
@@ -256,11 +657,7 @@ def _search_corpus(
         top_k=max(top_k, 10),
     )
     items: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for result in results:
-        if result.paper_id in seen:
-            continue
-        seen.add(result.paper_id)
+    for result in deduplicate_corpus_results(results):
         metadata = metadata_lookup(result.paper_id) or {}
         items.append(
             {
@@ -271,8 +668,6 @@ def _search_corpus(
                 "score": round(float(result.score), 6),
             }
         )
-        if len(items) == 5:
-            break
     summary = f"{len(items)} related paper{'s' if len(items) != 1 else ''}"
     tool_history.append(
         {"tool": "search_corpus", "query": query, "summary": summary, "items": items}
@@ -286,6 +681,21 @@ def _search_corpus(
             "items": items,
         },
     )
+
+
+def deduplicate_corpus_results(
+    results: list[RetrievedItem], limit: int = 5
+) -> list[RetrievedItem]:
+    selected: list[RetrievedItem] = []
+    seen: set[str] = set()
+    for result in results:
+        if result.paper_id in seen:
+            continue
+        seen.add(result.paper_id)
+        selected.append(result)
+        if len(selected) == limit:
+            break
+    return selected
 
 
 def _source_record(item: RetrievedItem, marker: str) -> dict[str, object]:

@@ -63,7 +63,15 @@
       <aside id="chat" class="pane chat" aria-label="Chat about this paper">
         <div class="chat-head">
           <span class="pane-label">On this paper</span>
-          <button type="button" class="tool-btn" id="chat-clear" hidden>Clear</button>
+          <div class="chat-head-tools">
+            <div class="chat-history" id="chat-history-wrap">
+              <button type="button" class="tool-btn" id="chat-history"
+                      aria-haspopup="true" aria-expanded="false" hidden>History</button>
+              <div class="suggest chat-history-menu" id="chat-history-menu" role="menu" hidden></div>
+            </div>
+            <button type="button" class="tool-btn" id="chat-clear"
+                    title="Start a new conversation" hidden>New</button>
+          </div>
         </div>
         <div class="chat-log" id="chat-log" aria-live="polite"></div>
         <form class="chat-form" id="chat-form">

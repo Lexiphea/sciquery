@@ -598,7 +598,11 @@ def test_build_prompt_formats_known_and_unknown_output_formats() -> None:
 
 def test_pi_build_argv_carries_all_isolation_flags() -> None:
     provider = PiSynthesisProvider(
-        model="gpt-5.6-sol", provider="openai-codex", timeout_seconds=42.0, pi_path="pi"
+        model="gpt-5.6-sol",
+        provider="openai-codex",
+        thinking_level="high",
+        timeout_seconds=42.0,
+        pi_path="pi",
     )
     argv = provider.build_argv("SYSTEM", "PROMPT")
 
@@ -607,6 +611,7 @@ def test_pi_build_argv_carries_all_isolation_flags() -> None:
     assert argv[0] == "pi"
     assert argv[argv.index("--provider") + 1] == "openai-codex"
     assert argv[argv.index("--model") + 1] == "gpt-5.6-sol"
+    assert argv[argv.index("--thinking") + 1] == "high"
     assert argv[argv.index("--system-prompt") + 1] == "SYSTEM"
     assert argv[-1] == "PROMPT"
 
@@ -669,12 +674,14 @@ def test_get_provider_wires_pi() -> None:
         llm_provider="pi",
         pi_model="gpt-5.6-sol",
         pi_provider="openai-codex",
+        pi_thinking_level="high",
         pi_timeout_seconds=77.0,
         pi_path="/opt/homebrew/bin/pi",
     )
     provider = get_provider(settings)
     assert isinstance(provider, PiSynthesisProvider)
     assert provider.model == "gpt-5.6-sol"
+    assert provider.thinking_level == "high"
     assert provider.timeout_seconds == 77.0
     assert provider.pi_path == "/opt/homebrew/bin/pi"
 

@@ -127,7 +127,7 @@ def get_provider(
 ) -> BaseLLMProvider:
     settings = settings or get_settings()
     settings_any: Any = settings
-    provider_name = _normalize_provider_name(
+    provider_name = normalize_provider_name(
         llm_provider or str(getattr(settings_any, "llm_provider", "anthropic"))
     )
     if provider_name == "mock":
@@ -138,6 +138,7 @@ def get_provider(
         return PiSynthesisProvider(
             model=str(getattr(settings_any, "pi_model", "gpt-5.6-luna")),
             provider=str(getattr(settings_any, "pi_provider", "openai-codex")),
+            thinking_level=str(getattr(settings_any, "pi_thinking_level", "high")),
             timeout_seconds=float(getattr(settings_any, "pi_timeout_seconds", 120.0)),
             pi_path=str(getattr(settings_any, "pi_path", "pi")),
         )
@@ -174,8 +175,12 @@ def get_provider(
     raise ValueError(msg)
 
 
-def _normalize_provider_name(provider_name: str) -> str:
+def normalize_provider_name(provider_name: str) -> str:
     return provider_name.strip().lower().replace("-", "_")
+
+
+# Backwards-compatible alias for existing importers.
+_normalize_provider_name = normalize_provider_name
 
 
 def _content_to_text(content: object) -> str:

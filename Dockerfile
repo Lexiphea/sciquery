@@ -24,6 +24,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-dev --extra queue
 
 COPY src ./src
+COPY pi ./pi
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --extra queue
 
