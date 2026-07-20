@@ -33,6 +33,7 @@ from sciquery.ingestion.pipeline import paper_index_text, run_existing_source_jo
 from sciquery.models import Chunk, Citation, IngestionJob, Paper, ScheduledQuery
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.parsing.pipeline import record_parser_run
+from sciquery.parsing.references import MIN_UNRESOLVED_CITATION_CONFIDENCE
 from sciquery.parsing.resolve import (
     AMBIGUITY_MARGIN,
     CONFIDENCE_ARXIV,
@@ -599,6 +600,12 @@ def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> No
     for reference in parsed.references:
         context = _context_for_reference(contexts, reference)
         cited_paper_id, resolution_confidence, resolution_method = corpus.resolve(reference)
+        if (
+            cited_paper_id is None
+            and reference.extraction_confidence is not None
+            and reference.extraction_confidence < MIN_UNRESOLVED_CITATION_CONFIDENCE
+        ):
+            continue
         session.add(
             Citation(
                 citing_paper_id=paper_id,

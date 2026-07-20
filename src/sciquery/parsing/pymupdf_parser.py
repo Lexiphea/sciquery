@@ -96,6 +96,9 @@ ENGLISH_STOPWORDS = {
     "we",
     "with",
 }
+_APPENDIX_HEADING_RE = re.compile(r"^appendix(?:\s+(?P<label>[A-Z]))?\b", re.IGNORECASE)
+_NUMBERED_HEADING_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+(.+)$")
+_LETTERED_HEADING_RE = re.compile(r"^[A-Z](?:\.\d+)*\.?\s+(.+)$")
 
 
 class PyMuPdfParser(BasePdfParser):
@@ -183,17 +186,42 @@ def _heading_name(line: str) -> str | None:
     if len(stripped) > 90:
         return None
 
+    appendix = _APPENDIX_HEADING_RE.match(stripped)
+    if appendix:
+        label = appendix.group("label")
+        return f"Appendix {label.upper()}" if label else "Appendix"
+
     normalized = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", stripped).strip(" :").lower()
     if normalized in COMMON_HEADINGS:
         return _title_heading(normalized)
 
-    numbered = re.match(r"^\d+(?:\.\d+)*\.?\s+(.+)$", stripped)
+    numbered = _NUMBERED_HEADING_RE.match(stripped)
     if numbered:
+        lead = int(re.match(r"^\d+", stripped).group(0))
         candidate = numbered.group(1).strip(" :")
-        words = candidate.split()
-        if 1 <= len(words) <= 8 and not stripped.endswith("."):
+        # A plausible section number is small; a 4-digit "number" is a reference
+        # year ("2020. Evaluating models' ...") and must not truncate a section.
+        if lead < 100 and _is_section_title(candidate) and not stripped.endswith("."):
+            return _title_heading(candidate.lower())
+
+    lettered = _LETTERED_HEADING_RE.match(stripped)
+    if lettered:
+        candidate = lettered.group(1).strip(" :")
+        if _is_section_title(candidate) and candidate[0].isupper() and not stripped.endswith("."):
             return _title_heading(candidate.lower())
     return None
+
+
+def _is_section_title(candidate: str) -> bool:
+    """A heading title is 1-8 words, starts with a letter, and has no comma.
+
+    Reference and table lines that begin with a number ("1 (Long Papers), pages
+    1112-1122, ...", "0.187 0.331") otherwise masquerade as numbered/lettered
+    headings and prematurely truncate the References section; requiring a
+    comma-free, letter-initial title rejects them.
+    """
+    words = candidate.split()
+    return bool(1 <= len(words) <= 8 and candidate[:1].isalpha() and "," not in candidate)
 
 
 def _title_heading(name: str) -> str:

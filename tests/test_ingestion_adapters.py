@@ -11,6 +11,43 @@ from sciquery.ingestion import (
     OpenAlexAdapter,
     SemanticScholarAdapter,
 )
+from sciquery.parsing.base import ParsedPaper, RawReference
+
+
+def test_store_citations_skips_only_low_confidence_unresolved_references(monkeypatch) -> None:
+    from sciquery.api.routes import ingest
+
+    class ResolverCorpus:
+        def resolve(self, reference: RawReference):
+            if reference.raw_text == "resolved sparse reference":
+                return "cited-paper", 0.95, "doi"
+            return None, None, None
+
+    class RecordingSession:
+        def __init__(self) -> None:
+            self.added = []
+
+        def add(self, citation) -> None:
+            self.added.append(citation)
+
+    monkeypatch.setattr(
+        ingest, "_build_resolver_corpus", lambda session, paper_id: ResolverCorpus()
+    )
+    parsed = ParsedPaper(
+        references=[
+            RawReference(raw_text="garbage", extraction_confidence=0.2),
+            RawReference(raw_text="resolved sparse reference", extraction_confidence=0.2),
+            RawReference(raw_text="plausible external reference", extraction_confidence=0.4),
+        ]
+    )
+    session = RecordingSession()
+
+    ingest._store_citations(session, "citing-paper", parsed)
+
+    assert [citation.raw_reference for citation in session.added] == [
+        "resolved sparse reference",
+        "plausible external reference",
+    ]
 
 
 def test_arxiv_adapter_uses_https_query_endpoint() -> None:
