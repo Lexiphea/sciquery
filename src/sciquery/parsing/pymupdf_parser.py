@@ -4,6 +4,7 @@ import math
 import re
 import threading
 from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -99,6 +100,19 @@ ENGLISH_STOPWORDS = {
 _APPENDIX_HEADING_RE = re.compile(r"^appendix(?:\s+(?P<label>[A-Z]))?\b", re.IGNORECASE)
 _NUMBERED_HEADING_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+(.+)$")
 _LETTERED_HEADING_RE = re.compile(r"^[A-Z](?:\.\d+)*\.?\s+(.+)$")
+_POST_REFERENCES_HEADING_RE = re.compile(
+    r"^(?:[A-Z](?:\.\d+)*\.?\s+)?(?:proofs?|additional results|supplementary materials?)\b",
+    re.IGNORECASE,
+)
+_HANGING_INDENT_MIN = 5.0
+_HANGING_INDENT_MAX = 18.0
+_INDENT_CLUSTER_TOLERANCE = 1.5
+
+
+@dataclass(frozen=True)
+class _PageLine:
+    text: str
+    x0: float
 
 
 class PyMuPdfParser(BasePdfParser):
@@ -125,39 +139,76 @@ class PyMuPdfParser(BasePdfParser):
         )
 
 
-def _extract_page_lines(pdf_path: Path) -> list[list[str]]:
+def _extract_page_lines(pdf_path: Path) -> list[list[_PageLine]]:
     with fitz.open(pdf_path) as doc:
-        return [page.get_text("text").splitlines() for page in doc]
+        pages: list[list[_PageLine]] = []
+        for page in doc:
+            lines: list[_PageLine] = []
+            for block in page.get_text("dict")["blocks"]:
+                for line in block.get("lines", []):
+                    text = _join_spans(line["spans"])
+                    lines.append(_PageLine(text=text, x0=float(line["bbox"][0])))
+            pages.append(lines)
+        return pages
 
 
-def _clean_pages(pages: list[list[str]]) -> list[list[str]]:
+def _join_spans(spans: list[dict]) -> str:
+    # Small-caps and drop-cap fonts split words across spans ("R" + "EFERENCES");
+    # joining with an unconditional space corrupts headings and reference text.
+    # Only insert a space when there is a real horizontal gap between spans.
+    parts: list[str] = []
+    prev_end: float | None = None
+    for span in spans:
+        text = span["text"]
+        if not text:
+            continue
+        if prev_end is not None and not parts[-1].endswith(" ") and not text.startswith(" "):
+            size = float(span.get("size") or 10.0)
+            if float(span["bbox"][0]) - prev_end > 0.15 * size:
+                parts.append(" ")
+        parts.append(text)
+        prev_end = float(span["bbox"][2])
+    return "".join(parts)
+
+
+def _clean_pages(pages: list[list[str | _PageLine]]) -> list[list[str | _PageLine]]:
     repeated = _repeated_lines(pages)
-    cleaned: list[list[str]] = []
+    cleaned: list[list[str | _PageLine]] = []
     for page in pages:
-        lines = []
+        lines: list[str | _PageLine] = []
         for line in page:
-            normalized = _line_key(line)
+            text = _line_text(line)
+            normalized = _line_key(text)
             if not normalized or normalized in repeated or _is_page_number(normalized):
                 continue
-            lines.append(re.sub(r"\s+", " ", line).strip())
+            cleaned_text = re.sub(r"\s+", " ", text).strip()
+            cleaned_line = (
+                replace(line, text=cleaned_text) if isinstance(line, _PageLine) else cleaned_text
+            )
+            lines.append(cleaned_line)
         cleaned.append(_repair_hyphenation(lines))
     return cleaned
 
 
-def _detect_sections(pages: list[list[str]]) -> list[Section]:
+def _detect_sections(pages: list[list[str | _PageLine]]) -> list[Section]:
     sections: list[Section] = []
     current_name: str | None = None
-    current_lines: list[str] = []
+    current_lines: list[str | _PageLine] = []
     page_start: int | None = None
     page_end: int | None = None
 
     def flush() -> None:
         nonlocal current_name, current_lines, page_start, page_end
         if current_name and current_lines:
+            cleaner = (
+                _clean_reference_section_text
+                if current_name.lower() == "references"
+                else _clean_section_text
+            )
             sections.append(
                 Section(
                     name=current_name,
-                    text=_clean_section_text(current_lines),
+                    text=cleaner(current_lines),
                     page_start=page_start,
                     page_end=page_end,
                 )
@@ -166,7 +217,15 @@ def _detect_sections(pages: list[list[str]]) -> list[Section]:
 
     for page_index, lines in enumerate(pages, start=1):
         for line in lines:
-            heading = _heading_name(line)
+            text = _line_text(line)
+            heading = _heading_name(text)
+            if (
+                heading
+                and current_name
+                and current_name.lower() == "references"
+                and not _ends_references_section(text)
+            ):
+                heading = None
             if heading:
                 flush()
                 current_name = heading
@@ -229,20 +288,66 @@ def _title_heading(name: str) -> str:
     return " ".join(word if word in words else word.capitalize() for word in name.split())
 
 
-def _clean_section_text(lines: list[str]) -> str:
+def _clean_section_text(lines: list[str | _PageLine]) -> str:
     paragraphs: list[str] = []
     current: list[str] = []
     for line in lines:
-        if not line.strip():
+        text = _line_text(line)
+        if not text.strip():
             if current:
                 paragraphs.append(" ".join(current))
                 current = []
             continue
-        current.append(line.strip())
+        current.append(text.strip())
     if current:
         paragraphs.append(" ".join(current))
     text = "\n\n".join(re.sub(r"\s+", " ", paragraph).strip() for paragraph in paragraphs)
     return text.strip()
+
+
+def _clean_reference_section_text(lines: list[str | _PageLine]) -> str:
+    """Keep reference lines and turn hanging outdents into entry separators."""
+    entry_indents = _hanging_entry_indents(lines)
+    cleaned: list[str] = []
+    for line in lines:
+        text = _line_text(line).strip()
+        if not text:
+            continue
+        if (
+            cleaned
+            and isinstance(line, _PageLine)
+            and any(abs(line.x0 - indent) <= _INDENT_CLUSTER_TOLERANCE for indent in entry_indents)
+        ):
+            cleaned.append("")
+        cleaned.append(text)
+    return "\n".join(cleaned).strip()
+
+
+def _hanging_entry_indents(lines: list[str | _PageLine]) -> list[float]:
+    positions = sorted(line.x0 for line in lines if isinstance(line, _PageLine))
+    clusters: list[list[float]] = []
+    for position in positions:
+        if (
+            clusters
+            and position - (sum(clusters[-1]) / len(clusters[-1])) <= _INDENT_CLUSTER_TOLERANCE
+        ):
+            clusters[-1].append(position)
+        else:
+            clusters.append([position])
+    centers = [sum(cluster) / len(cluster) for cluster in clusters if len(cluster) >= 2]
+    return [
+        center
+        for center in centers
+        if any(_HANGING_INDENT_MIN <= other - center <= _HANGING_INDENT_MAX for other in centers)
+        and not any(
+            _HANGING_INDENT_MIN <= center - other <= _HANGING_INDENT_MAX for other in centers
+        )
+    ]
+
+
+def _ends_references_section(line: str) -> bool:
+    stripped = line.strip()
+    return bool(_APPENDIX_HEADING_RE.match(stripped) or _POST_REFERENCES_HEADING_RE.match(stripped))
 
 
 def _references_text(sections: list[Section]) -> str:
@@ -252,24 +357,35 @@ def _references_text(sections: list[Section]) -> str:
     return ""
 
 
-def _repeated_lines(pages: list[list[str]]) -> set[str]:
+def _repeated_lines(pages: list[list[str | _PageLine]]) -> set[str]:
     if len(pages) < 2:
         return set()
     counts: Counter[str] = Counter()
     for page in pages:
-        counts.update({_line_key(line) for line in page if _line_key(line)})
+        counts.update({_line_key(_line_text(line)) for line in page if _line_key(_line_text(line))})
     threshold = max(2, math.ceil(len(pages) * 0.6))
     return {line for line, count in counts.items() if count >= threshold}
 
 
-def _repair_hyphenation(lines: list[str]) -> list[str]:
-    repaired: list[str] = []
+def _repair_hyphenation(lines: list[str | _PageLine]) -> list[str | _PageLine]:
+    repaired: list[str | _PageLine] = []
     for line in lines:
-        if repaired and repaired[-1].endswith("-") and re.search(r"[A-Za-z]-$", repaired[-1]):
-            repaired[-1] = repaired[-1][:-1] + line.lstrip()
+        text = _line_text(line)
+        previous = _line_text(repaired[-1]) if repaired else ""
+        if repaired and previous.endswith("-") and re.search(r"[A-Za-z]-$", previous):
+            merged = previous[:-1] + text.lstrip()
+            repaired[-1] = (
+                replace(repaired[-1], text=merged)
+                if isinstance(repaired[-1], _PageLine)
+                else merged
+            )
         else:
             repaired.append(line)
     return repaired
+
+
+def _line_text(line: str | _PageLine) -> str:
+    return line.text if isinstance(line, _PageLine) else line
 
 
 def _line_key(line: str) -> str:

@@ -47,6 +47,10 @@ BRACKET_AUTHOR_YEAR_MARKER_RE = re.compile(r"\[(?P<body>[^\[\]]{0,60}?(?:19|20)\
 YEAR_AFTER_AUTHORS_RE = re.compile(
     r"\.\s+(?P<year>(?:19|20)\d{2})[a-z]?\.\s+(?=[A-Z“\"])(?![Aa]vailable\b|https?://)"
 )
+APA_YEAR_AFTER_AUTHORS_RE = re.compile(
+    r"^(?P<authors>[A-ZÀ-ÖØ-Þ][\w'’\-]+,\s+.+?)\s+"
+    r"\((?P<year>(?:19|20)\d{2})[a-z]?\)\.\s+(?P<rest>.+)$"
+)
 
 # A prose "sentence" boundary that ignores author initials: a period NOT
 # preceded by a single capital letter (so ``Bala, K.`` does not split, but
@@ -94,6 +98,40 @@ COLON_AUTHORS_RE = re.compile(
 # A quoted title (IEEE style: ``... , "Title," in Proc. ...``), straight or
 # curly quotes.
 QUOTED_TITLE_RE = re.compile(r"[“\"]\s*(?P<title>[^“”\"]{6,}?)\s*[,\.]?\s*[”\"]")
+
+# A physical-line author opening used only for unmarked bibliographies. This
+# covers initials-first, surname-first, and full-name author lists while leaving
+# the existing collapsed-text splitters as fallbacks.
+AUTHOR_LINE_START_RE = re.compile(
+    r"^(?:"
+    r"(?:[A-Z]\.(?:[-\s]*[A-Z]\.)*\s+)+(?:[A-Z][\w'’\-]+|(?:de|van|von)\s+[A-Z][\w'’\-]+)"
+    r"|[A-ZÀ-ÖØ-Þ][\w'’\-]+,\s+(?:[A-Z]\.|[A-ZÀ-ÖØ-Þ][\w'’\-]+)"
+    r"|[A-ZÀ-ÖØ-Þ][\w'’´\-]+(?:\s+[A-Z](?:\.|[\w'’´\-]+)){1,3}(?:,|\s+(?:and|&)\b)"
+    r")"
+)
+REFERENCE_LINE_END_RE = re.compile(
+    r"(?:\b(?:19|20)\d{2}[a-z]?\)?[.,;]?|\baccessed\b.+(?:19|20)\d{2}[.,;]?)\s*$",
+    re.IGNORECASE,
+)
+REFERENCE_URL_END_RE = re.compile(
+    r"(?:https?://|doi(?:\.org|:)|arxiv(?:\.org|:)|\bURL\b).*[\w)/.]+[.,;]?\s*$",
+    re.IGNORECASE,
+)
+
+_INITIALS_PERSON = (
+    r"(?:[A-Z]\.)+(?:\s*)"
+    r"(?:(?:de|del|van|von)\s+)?[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’\-]+"
+)
+COMMA_AUTHOR_PREFIX_RE = re.compile(
+    rf"^(?P<authors>{_INITIALS_PERSON}"
+    rf"(?:(?:,\s*|\s+(?:and|&)\s+){_INITIALS_PERSON})*)"
+    r",\s*(?P<rest>.+)$"
+)
+INITIALS_SENTENCE_AUTHORS_RE = re.compile(
+    rf"^(?P<authors>{_INITIALS_PERSON}"
+    rf"(?:(?:,\s*(?:and\s+)?|\s+(?:and|&)\s+){_INITIALS_PERSON})*"
+    r"(?:,\s*(?i:et\s+al))?\.)\s+(?P<rest>[A-Z].*)$"
+)
 
 _MAX_NUMERIC_REFERENCE_GAP = 3
 # Confidence advances in fifths across raw text, title, authors, year, and DOI.
@@ -353,6 +391,10 @@ def _split_author_year(text: str) -> list[str]:
     if len(paragraphs) > 1:
         return paragraphs
 
+    lines = _split_author_year_lines(normalized)
+    if len(lines) >= 2:
+        return lines
+
     collapsed = _collapse_lines(normalized)
     first = _split_author_year_first(collapsed)
     last = [match.group("entry") for match in AUTHOR_YEAR_LAST_ENTRY_RE.finditer(collapsed)]
@@ -365,6 +407,24 @@ def _split_author_year(text: str) -> list[str]:
         r"(?=(?:\n|$)\s*[A-Z][A-Za-z'’-]+,\s+.*?\b(?:19|20)\d{2}\b|\Z)"
     )
     return [_collapse_lines(match.group(0)) for match in pattern.finditer(normalized)]
+
+
+def _split_author_year_lines(text: str) -> list[str]:
+    """Split physical lines when a completed entry is followed by authors."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return []
+
+    entries: list[list[str]] = [[lines[0]]]
+    for line in lines[1:]:
+        previous = " ".join(entries[-1][-2:])
+        if AUTHOR_LINE_START_RE.match(line) and (
+            REFERENCE_LINE_END_RE.search(previous) or REFERENCE_URL_END_RE.search(previous)
+        ):
+            entries.append([line])
+        else:
+            entries[-1].append(line)
+    return [_collapse_lines(" ".join(entry)) for entry in entries] if len(entries) >= 2 else []
 
 
 def _parse_reference(raw_text: str) -> RawReference:
@@ -442,6 +502,13 @@ def _parse_fields(body: str) -> tuple[list[str], str | None, str | None, int | N
             title, venue = _title_and_venue(body[after_authors.end() :])
             return authors, title, venue, year
 
+    apa = APA_YEAR_AFTER_AUTHORS_RE.match(body)
+    if apa:
+        authors = _extract_authors(apa.group("authors"))
+        if _looks_like_authors(authors):
+            title, venue = _title_and_venue(apa.group("rest"))
+            return authors, title, venue, int(apa.group("year"))
+
     years = list(YEAR_RE.finditer(body))
     year = int(years[-1].group(0)) if years else None
 
@@ -458,6 +525,12 @@ def _parse_fields(body: str) -> tuple[list[str], str | None, str | None, int | N
         title, venue = _title_and_venue(colon.group("rest"))
         return authors, title, venue, year
 
+    initials_sentence = INITIALS_SENTENCE_AUTHORS_RE.match(body)
+    if initials_sentence:
+        authors = _extract_authors(initials_sentence.group("authors"))
+        title, venue = _title_and_venue(initials_sentence.group("rest"))
+        return authors, title, venue, year
+
     initials = INITIALS_AUTHORS_RE.match(body)
     if initials:
         authors = _extract_authors(initials.group("authors"))
@@ -467,6 +540,10 @@ def _parse_fields(body: str) -> tuple[list[str], str | None, str | None, int | N
     authors_text, rest = _split_authors_and_rest(body)
     authors = _extract_authors(authors_text)
     title, venue = _title_and_venue(rest)
+    if title is None:
+        fallback = _comma_delimited_fields(body)
+        if fallback:
+            authors, title, venue = fallback
     return authors, title, venue, year
 
 
@@ -504,6 +581,46 @@ def _comma_title_and_venue(rest: str) -> tuple[str | None, str | None]:
     if marker:
         return _clean_title(rest[: marker.start()]), _clean_venue(rest[marker.end() :])
     return _title_and_venue(rest)
+
+
+def _comma_delimited_fields(body: str) -> tuple[list[str], str, str | None] | None:
+    """Recover a title after an initials-first author list and comma."""
+    match = COMMA_AUTHOR_PREFIX_RE.match(body)
+    if match:
+        authors_text = match.group("authors")
+        segments = [segment.strip(" .,") for segment in match.group("rest").split(",")]
+    else:
+        segments = [segment.strip(" .,") for segment in body.split(",")]
+        authors_text = ""
+
+    title_index = next(
+        (index for index, segment in enumerate(segments) if _is_comma_title_segment(segment)),
+        None,
+    )
+    if title_index is None:
+        return None
+
+    title = _clean_title(segments[title_index])
+    if title is None:
+        return None
+    if not authors_text:
+        authors_text = ", ".join(segments[:title_index])
+    venue = next(
+        (
+            _clean_venue(segment)
+            for segment in segments[title_index + 1 :]
+            if segment and not YEAR_RE.search(segment)
+        ),
+        None,
+    )
+    return _extract_authors(authors_text), title, venue
+
+
+def _is_comma_title_segment(segment: str) -> bool:
+    if YEAR_RE.search(segment) or re.search(r"\b[A-Z]\.", segment):
+        return False
+    words = re.findall(r"[A-Za-z][A-Za-z'’-]+", segment)
+    return len(words) >= 2 and _is_title_like(segment)
 
 
 def _clean_title(title: str) -> str | None:

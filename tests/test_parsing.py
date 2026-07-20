@@ -184,6 +184,28 @@ def test_clean_section_text_collapses_blank_line_paragraph_breaks() -> None:
     assert text == "First sentence.\n\nSecond paragraph continues."
 
 
+def test_reference_section_preserves_lines_and_ignores_reference_like_headings() -> None:
+    sections = _detect_sections(
+        [
+            [
+                "References",
+                "J. Achiam et al. Gpt-4 technical report, 2023.",
+                "2. bair-climate-initiative:",
+                "scale-mae, https://example.test/scale-mae",
+                "Appendix A: Proofs",
+                "Proof body.",
+            ]
+        ]
+    )
+
+    assert sections[0].name == "References"
+    assert sections[0].text == (
+        "J. Achiam et al. Gpt-4 technical report, 2023.\n"
+        "2. bair-climate-initiative:\n"
+        "scale-mae, https://example.test/scale-mae"
+    )
+
+
 def test_reference_splitting_numbered_and_author_year_styles() -> None:
     numbered = extract_references(
         """
@@ -284,6 +306,24 @@ def test_reference_extraction_hanging_surname_initials_year_at_end() -> None:
     assert refs[0].authors[0].startswith("Bell")
 
 
+def test_reference_extraction_hanging_initials_first_uses_line_boundaries() -> None:
+    refs = extract_references(reference_snippets.HANGING_INITIALS_FIRST_LINES)
+    assert len(refs) == 3
+    assert refs[0].title == "Gpt-4 technical report"
+    assert refs[1].title == (
+        "On-policy distillation of language models: Learning from self-generated mistakes"
+    )
+    assert refs[2].arxiv_id == "2305.13245"
+
+
+def test_reference_extraction_hanging_apa_year_after_authors() -> None:
+    refs = extract_references(reference_snippets.HANGING_APA)
+    assert [ref.title for ref in refs] == [
+        "The TRAINS project: a case study in building a conversational planning agent",
+        "Medical diagnosis and treatment is NP-complete",
+    ]
+
+
 def test_reference_extraction_springer_colon_author_block() -> None:
     refs = extract_references(reference_snippets.NUMERIC_COLON_SPRINGER)
     assert [ref.marker for ref in refs] == ["[1]", "[2]"]
@@ -301,6 +341,15 @@ def test_reference_extraction_elsevier_comma_delimited() -> None:
     )
     assert refs[0].authors[0].startswith("T. Lin")
     assert refs[1].title == "Btm: Topic modeling over short texts"
+
+
+def test_reference_extraction_comma_delimited_title_fallback() -> None:
+    refs = extract_references(reference_snippets.COMMA_TITLE_FALLBACK)
+    assert [ref.title for ref in refs] == [
+        "Importance of ICD-10",
+        "Maximizing the value of hospital administrative datasets",
+        "A deep multimodal approach for cold-start music recommendation",
+    ]
 
 
 def test_reference_extraction_ieee_quoted_titles() -> None:
