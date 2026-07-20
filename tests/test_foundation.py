@@ -40,6 +40,7 @@ def test_settings_load() -> None:
     assert settings.chunk_size_tokens == 450
     assert settings.hnsw_m == 16
     assert settings.llm_provider in {"anthropic", "mock", "openai", "openai_compatible"}
+    assert Settings(_env_file=None).semantic_edge_threshold == 0.75
 
 
 def test_init_db_creates_tables(fresh_db: Settings) -> None:
@@ -269,6 +270,24 @@ def test_file_backed_sqlite_uses_wal(tmp_path) -> None:
             busy = conn.execute(text("PRAGMA busy_timeout")).scalar()
         assert str(mode).lower() == "wal"
         assert int(busy) == 5000
+    finally:
+        db_module._engine = None
+        db_module._SessionLocal = None
+
+
+def test_file_backed_sqlite_respects_configured_journal_mode(tmp_path) -> None:
+    db_module._engine = None
+    db_module._SessionLocal = None
+    try:
+        settings = Settings(
+            db_url=f"sqlite:///{tmp_path / 'delete.db'}",
+            sqlite_journal_mode="delete",
+            data_dir=str(tmp_path),
+        )
+        engine = db_module.init_db(settings)
+        with engine.connect() as conn:
+            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+        assert str(mode).lower() == "delete"
     finally:
         db_module._engine = None
         db_module._SessionLocal = None
