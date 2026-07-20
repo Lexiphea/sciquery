@@ -39,14 +39,10 @@ def list_conversations(
     statement = select(Conversation).where(Conversation.archived.is_(False))
     if "paper_id" in request.query_params:
         statement = statement.where(
-            Conversation.paper_id.is_(None)
-            if not paper_id
-            else Conversation.paper_id == paper_id
+            Conversation.paper_id.is_(None) if not paper_id else Conversation.paper_id == paper_id
         )
     with state.session_factory() as session:
-        conversations = session.scalars(
-            statement.order_by(Conversation.updated_at.desc())
-        ).all()
+        conversations = session.scalars(statement.order_by(Conversation.updated_at.desc())).all()
         return [
             {
                 "id": conversation.id,

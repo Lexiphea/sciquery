@@ -95,10 +95,13 @@ class ChatSourceRegistry:
         self, token: str, items: list[dict[str, object]]
     ) -> list[dict[str, object]]:
         sources = self.entries[token]
-        next_number = max(
-            (int(str(source["source_id"])[1:]) for source in sources),
-            default=0,
-        ) + 1
+        next_number = (
+            max(
+                (int(str(source["source_id"])[1:]) for source in sources),
+                default=0,
+            )
+            + 1
+        )
         registered: list[dict[str, object]] = []
         for item in items:
             existing = _find_source(sources, item)

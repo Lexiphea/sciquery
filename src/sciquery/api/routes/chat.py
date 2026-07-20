@@ -20,10 +20,7 @@ StateDep = Annotated[AppState, Depends(get_state)]
 
 
 def _pi_chat_enabled(settings: Settings) -> bool:
-    return (
-        normalize_provider_name(settings.llm_provider) == "pi"
-        and settings.enable_pi_rpc_chat
-    )
+    return normalize_provider_name(settings.llm_provider) == "pi" and settings.enable_pi_rpc_chat
 
 
 def _paper_dict(paper: Paper) -> dict[str, object]:

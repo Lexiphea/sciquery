@@ -755,9 +755,7 @@ class Retriever(BaseRetriever):
                 candidates.extend(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
         return [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
 
-    def _citation_reachable(
-        self, seed_ids: list[str], max_hops: int
-    ) -> frozenset[str]:
+    def _citation_reachable(self, seed_ids: list[str], max_hops: int) -> frozenset[str]:
         if self.graph is None:
             return frozenset()
         return frozenset(
@@ -794,8 +792,7 @@ class Retriever(BaseRetriever):
         if citation_reachable is None:
             return scores
         return {
-            paper_id: score
-            * (1.0 if paper_id in citation_reachable else SEMANTIC_EDGE_DISCOUNT)
+            paper_id: score * (1.0 if paper_id in citation_reachable else SEMANTIC_EDGE_DISCOUNT)
             for paper_id, score in scores.items()
         }
 

@@ -235,8 +235,7 @@ def _migrate_pdf_paths(engine: Engine, data_dir: Path) -> None:
     unresolved = [
         row
         for row in remaining
-        if not isinstance(row["pdf_hash"], str)
-        or not _blob_exists(blob_store, row["pdf_hash"])
+        if not isinstance(row["pdf_hash"], str) or not _blob_exists(blob_store, row["pdf_hash"])
     ]
     if unresolved:
         _logger.warning(
@@ -253,9 +252,7 @@ def _migrate_pdf_paths(engine: Engine, data_dir: Path) -> None:
 def _legacy_pdf_rows(engine: Engine) -> list[dict[str, object]] | None:
     try:
         with engine.connect() as conn:
-            columns = {
-                row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
-            }
+            columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()}
             if "pdf_path" not in columns:
                 return None
             rows = conn.execute(
@@ -275,9 +272,7 @@ def _legacy_pdf_rows(engine: Engine) -> list[dict[str, object]] | None:
 def _drop_legacy_pdf_path_column(engine: Engine) -> None:
     try:
         with engine.begin() as conn:
-            columns = {
-                row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
-            }
+            columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()}
             if "pdf_path" in columns:
                 conn.execute(text("ALTER TABLE papers DROP COLUMN pdf_path"))
     except OperationalError:

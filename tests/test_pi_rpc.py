@@ -230,7 +230,7 @@ async def test_pi_rpc_finds_session_file_after_restart(
     session_dir = tmp_path / "pi-sessions" / "nested"
     session_dir.mkdir(parents=True)
     session_file = session_dir / f"prefix-{session_id}-suffix.jsonl"
-    session_file.write_text('{}\n')
+    session_file.write_text("{}\n")
     log_path = tmp_path / "commands.jsonl"
     monkeypatch.setenv("FAKE_PI_LOG", str(log_path))
     chat = PiRpcChat(_settings(tmp_path), command=[sys.executable, str(FAKE_PI)])

@@ -46,9 +46,7 @@ def search_paper(
         filters={"paper_id": request.paper_id},
     )
     passages = [
-        _passage_source(result, metadata)
-        for result in results
-        if result.chunk_id is not None
+        _passage_source(result, metadata) for result in results if result.chunk_id is not None
     ]
     passages = state.chat_source_registry.register_active(passages)
     return {"passages": passages}
@@ -132,9 +130,7 @@ def similar_papers(
     return {"papers": papers}
 
 
-def _passage_source(
-    result: RetrievedItem, metadata: dict[str, object]
-) -> dict[str, object]:
+def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[str, object]:
     return {
         "paper_id": result.paper_id,
         "title": metadata.get("title"),
