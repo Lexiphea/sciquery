@@ -57,6 +57,11 @@ const SCALE_EXTENT = [0.2, 4];
 // HIGH: everything that fits named, hull labels shrink to tags.
 const K_LOW = 0.75;
 const K_HIGH = 1.5;
+// Alpha thresholds that gate the tick-path throttles below — keyed off the
+// sim's own cooling curve rather than a fixed tick count, so the behaviour
+// tracks however long a given layout actually takes to settle.
+const ALPHA_SETTLE = 0.08;  // below this the layout reads as settled: the label declutter reruns once, hulls recompute every tick
+const HULL_ALPHA_HOT = 0.1; // above this hulls are still churning fast: only recompute the polygon every 3rd tick
 const HUB_LABELS = 6; // hubs always named at overview altitude
 // Mid altitude ramps toward a density-derived label budget, not n — the
 // screen-space declutter pass decides what actually fits.
@@ -117,7 +122,10 @@ function initGraph() {
     .force("y", d3.forceY(G.h / 2).strength(0.05))
     .force("collide", d3.forceCollide().radius((d) => (d.__r || 8) + 6))
     .force("cluster", forceCluster(0.06))
-    .on("tick", ticked);
+    .on("tick", ticked)
+    // Guarantees the "once at sim end" declutter pass even if a run happens
+    // to cool without ever registering a downward crossing in ticked().
+    .on("end", () => scheduleAltitude());
 
   G.zoom = d3.zoom().scaleExtent(SCALE_EXTENT).on("zoom", (ev) => {
     G.zoomLayer.attr("transform", ev.transform);
@@ -126,7 +134,7 @@ function initGraph() {
     // transform; the declutter pass itself is rAF-throttled.
     G.zoomLayer.style("--ls", 1 / G.k);
     if (ev.sourceEvent) G.__lastZoom = Date.now();
-    scheduleAltitude();
+    scheduleAltitude(true);
   });
   G.svg.call(G.zoom).on("dblclick.zoom", null);
   // Double-click empty canvas fits; single-click clears focus. Node handlers
@@ -364,6 +372,9 @@ function paint({ refit = false, alpha = 0.6, fade = false } = {}) {
   for (const d of G.active) G.maxDeg = Math.max(G.maxDeg, deg(d));
   // Degree rank drives which labels appear at mid altitude (hubs first).
   [...G.active].sort((a, b) => deg(b) - deg(a)).forEach((d, i) => { d.__labRank = i; });
+  // Cluster membership is fixed for this paint cycle — regroup once here
+  // rather than every tick (see rebuildHullGroups / drawHulls).
+  rebuildHullGroups();
 
   bindLinks(fade);
   bindNodes();
@@ -456,63 +467,104 @@ function trimEnd(d) {
   return { x: d.target.x - (dx / dist) * pad, y: d.target.y - (dy / dist) * pad };
 }
 
-const hullLine = () => d3.line().curve(d3.curveCatmullRomClosed.alpha(0.8));
+const HULL_LINE = d3.line().curve(d3.curveCatmullRomClosed.alpha(0.8));
 
-function drawHulls() {
+// Cluster membership is fixed for the life of a paint() cycle — only member
+// positions move between ticks — so group once here and let drawHulls reuse
+// it every tick instead of re-partitioning G.active each frame.
+let hullFrame = [];   // [{cluster, members, hull, cx, cy, n}] — one entry per rendered hull
+let hullTick = 0;
+let hullDirty = true; // forces one full geometry pass the next time drawHulls runs
+
+function rebuildHullGroups() {
   const groups = new Map();
   for (const n of G.active) {
     const c = clusterOf(n);
     if (!groups.has(c)) groups.set(c, []);
     groups.get(c).push(n);
   }
-  const hulls = [];
+  hullFrame = [];
   for (const [c, members] of groups) {
     if (members.length < 3 || groups.size < 2) continue;
-    const pad = 26;
-    const pts = [];
-    let cx = 0, cy = 0;
-    for (const m of members) {
-      pts.push([m.x - pad, m.y], [m.x + pad, m.y], [m.x, m.y - pad], [m.x, m.y + pad]);
-      cx += m.x; cy += m.y;
-    }
-    const hull = d3.polygonHull(pts);
-    if (hull) hulls.push({ cluster: c, hull, cx: cx / members.length, cy: cy / members.length, n: members.length });
+    hullFrame.push({ cluster: c, members, hull: null, cx: 0, cy: 0, n: members.length });
   }
+  hullTick = 0;
+  hullDirty = true;
+}
+
+// Hulls and their labels track the sim every tick, but the two pieces cost
+// very differently: the centroid is a cheap sum over members, while the
+// polygon (pad four corners per member, then a convex hull) is the expensive
+// part profiling flagged. So the centroid — and therefore the label
+// transform — updates every tick; the polygon only gets recomputed every 3rd
+// tick while the sim is still hot, every tick once it cools below
+// HULL_ALPHA_HOT, and always on the first tick after a paint() (hullDirty)
+// so a freshly (re)bound hull never renders with stale or missing geometry.
+function drawHulls() {
+  const alpha = G.sim ? G.sim.alpha() : 1;
+  hullTick++;
+  const fullGeometry = hullDirty || alpha < HULL_ALPHA_HOT || hullTick % 3 === 0;
+  if (fullGeometry) hullDirty = false;
+
+  const pad = 26;
+  for (const h of hullFrame) {
+    let cx = 0, cy = 0;
+    for (const m of h.members) { cx += m.x; cy += m.y; }
+    h.cx = cx / h.n; h.cy = cy / h.n;
+    if (fullGeometry) {
+      const pts = [];
+      for (const m of h.members) pts.push([m.x - pad, m.y], [m.x + pad, m.y], [m.x, m.y - pad], [m.x, m.y + pad]);
+      h.hull = d3.polygonHull(pts);
+    }
+  }
+  const hulls = hullFrame.filter((h) => h.hull);
+
   const sel = G.hullG.selectAll("path").data(hulls, (d) => d.cluster);
   sel.exit().remove();
-  sel.enter().append("path").merge(sel)
+  const pathSel = sel.enter().append("path")
     .attr("class", (d) => "cluster-hull cl-" + clIdx(d.cluster))
-    .attr("d", (d) => hullLine()(d.hull));
+    .merge(sel);
+  if (fullGeometry) pathSel.attr("d", (d) => HULL_LINE(d.hull));
 
   // Hull labels: cluster terms + paper count, rendered near the centroid.
+  // Text and dim state are static per hull-set/emphasis-state, so they're
+  // only (re)bound on enter or a full-geometry pass — never every tick.
   const lab = G.hullLabelG.selectAll("g.hlab").data(hulls, (d) => d.cluster);
   lab.exit().remove();
   const le = lab.enter().append("g").attr("class", "hlab");
-  le.append("text").attr("class", "hull-label terms");
-  le.append("text").attr("class", "hull-label count").attr("dy", "1.2em");
+  le.append("text").attr("class", "hull-label terms").text((d) => G.clusterLabelMap.get(d.cluster) || "");
+  le.append("text").attr("class", "hull-label count").attr("dy", "1.2em").text((d) => d.n + " paper" + (d.n === 1 ? "" : "s"));
   const merged = le.merge(lab);
   merged.attr("transform", (d) => "translate(" + d.cx + "," + d.cy + ")");
-  merged.select("text.terms").text((d) => G.clusterLabelMap.get(d.cluster) || "");
-  merged.select("text.count").text((d) => d.n + " paper" + (d.n === 1 ? "" : "s"));
-  // Keep dim state in sync with the current cluster hover/isolate.
-  const hv = G.isolateCluster != null ? G.isolateCluster : G.hoverCluster;
-  merged.classed("dim", (d) => hv != null && d.cluster !== hv);
+  if (fullGeometry) {
+    // Keep dim state in sync with the current cluster hover/isolate.
+    const hv = G.isolateCluster != null ? G.isolateCluster : G.hoverCluster;
+    merged.classed("dim", (d) => hv != null && d.cluster !== hv);
+  }
 }
 
 function ticked() {
   if (G.linkSel) {
-    G.linkSel.each(function (d) {
-      const p = trimEnd(d);
-      d3.select(this).attr("x1", d.source.x).attr("y1", d.source.y).attr("x2", p.x).attr("y2", p.y);
-    });
+    G.linkSel
+      .attr("x1", (d) => d.source.x)
+      .attr("y1", (d) => d.source.y)
+      .attr("x2", (d) => trimEnd(d).x)
+      .attr("y2", (d) => trimEnd(d).y);
   }
   if (G.nodeSel) G.nodeSel.attr("transform", (d) => "translate(" + d.x + "," + d.y + ")");
   drawHulls();
   // Once the layout has cooled, frame it. A drag/panel nudge uses alphaTarget
   // 0.3 without setting fitPending, so it won't retrigger a fit.
   if (G.fitPending && G.sim.alpha() < 0.06) { G.fitPending = false; zoomToFit(); }
-  // Re-declutter as the layout cools — labels were placed from warmer positions.
-  if (G.sim.alpha() < 0.08) scheduleAltitude();
+  // Re-declutter once on the downward crossing into "settled" — not every
+  // frame below the threshold, which used to rearm an rAF-throttled pass on
+  // every tick through the whole cooling tail. The sim's "end" event covers
+  // the final pass if this crossing is ever missed.
+  if (G.sim.alpha() < ALPHA_SETTLE) {
+    if (!altSettled) { altSettled = true; scheduleAltitude(); }
+  } else {
+    altSettled = false;
+  }
 }
 
 // =====================================================================
@@ -520,10 +572,18 @@ function ticked() {
 // =====================================================================
 
 let altPending = false;
-function scheduleAltitude() {
+let altPendingFromZoom = false;
+let altSettled = false; // has ticked() already fired the settle-time declutter for this cooling run?
+function scheduleAltitude(fromZoom) {
+  if (fromZoom) altPendingFromZoom = true;
   if (altPending) return;
   altPending = true;
-  requestAnimationFrame(() => { altPending = false; updateAltitude(); });
+  requestAnimationFrame(() => {
+    altPending = false;
+    const fz = altPendingFromZoom;
+    altPendingFromZoom = false;
+    updateAltitude(fz);
+  });
 }
 
 // Placement priority when labels compete for screen space.
@@ -533,10 +593,19 @@ const labPrio = (d) =>
       : (G.focusId != null && G.neighbors.has(d.paper_id)) ? 2
         : 3;
 
-function updateAltitude() {
+let lastAltBand = null;
+
+function updateAltitude(fromZoom) {
   if (!G.nodeSel) return;
   const k = G.k || 1;
   G.zoomLayer.style("--ls", 1 / k); // counter-scale before any zoom event fires
+  const band = k < K_LOW ? 0 : k < K_HIGH ? 1 : 2;
+  // A pure zoom that stays inside the same altitude band while the sim is
+  // settled changes nothing this function would decide — the --ls
+  // counter-scale above already keeps existing labels crisp at the new
+  // scale. Skip the O(n log n) declutter re-place.
+  if (fromZoom && band === lastAltBand && G.sim.alpha() < ALPHA_SETTLE) return;
+  lastAltBand = band;
   const n = G.active.length;
   let cutoff;
   if (k < K_LOW) cutoff = Math.min(HUB_LABELS, n);        // overview: hubs only
@@ -595,8 +664,11 @@ function neighborIds(id) {
 }
 
 // Recompute dim / focus classes from the current focus + cluster modes. Focus
-// wins over cluster hover/isolate when both are set.
-function refreshEmphasis() {
+// wins over cluster hover/isolate when both are set. `skipAltitude` skips the
+// trailing label re-place: label placement depends on focus/selection, not
+// cluster dimming, so cluster-chip hover/isolate must not trigger the
+// O(n log n) declutter — only a focus change does.
+function refreshEmphasis(skipAltitude) {
   if (!G.nodeSel) return;
   const foc = G.focusId, iso = G.isolateCluster, hov = G.hoverCluster;
   const modeOn = foc != null || iso != null || hov != null;
@@ -628,7 +700,7 @@ function refreshEmphasis() {
     G.hullG.selectAll("path").classed("dim", (d) => hv != null && d.cluster !== hv);
     G.hullLabelG.selectAll("g.hlab").classed("dim", (d) => hv != null && d.cluster !== hv);
   }
-  updateAltitude();
+  if (!skipAltitude) updateAltitude();
 }
 
 function clearFocus() {
@@ -909,13 +981,13 @@ function renderLegend() {
         '<span class="cl-terms">' + esc(c.label || "cluster " + c.id) + "</span>" +
         '<span class="cl-count mono">' + esc(c.size != null ? c.size : "") + "</span></button>"
       );
-      chip.addEventListener("mouseenter", () => { if (G.focusId != null) return; G.hoverCluster = c.id; refreshEmphasis(); });
-      chip.addEventListener("mouseleave", () => { if (G.focusId != null) return; G.hoverCluster = null; refreshEmphasis(); });
+      chip.addEventListener("mouseenter", () => { if (G.focusId != null) return; G.hoverCluster = c.id; refreshEmphasis(true); });
+      chip.addEventListener("mouseleave", () => { if (G.focusId != null) return; G.hoverCluster = null; refreshEmphasis(true); });
       chip.addEventListener("click", () => {
         G.isolateCluster = G.isolateCluster === c.id ? null : c.id;
         G.hoverCluster = null;
         renderLegend();
-        refreshEmphasis();
+        refreshEmphasis(true);
       });
       wrap.appendChild(chip);
     }
