@@ -1,0 +1,2668 @@
+{
+  "papers": [
+    {
+      "paper_id": "002ae541-0d58-4797-a410-5be66a9f5d1c",
+      "pdf_path": "data/blobs/e1a113af5802981207c66c9991fd4f729c3f58693884eba3b331171910ac5327.pdf",
+      "references": [
+        {
+          "author": null,
+          "title": "Open archival information system OAIS",
+          "venue": "International Standards Organisation",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Baluja",
+          "title": "Waveprint: Efficient wavelet-based audio fingerprinting",
+          "venue": "Pattern Recognition",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Cao",
+          "title": "Submodular video hashing: a unified framework towards video pooling and indexing",
+          "venue": "Proc. ACM Multimedia",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Carlini",
+          "title": "The secret sharer: Measuring unintended neural network memorization & extracting secrets",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Chum",
+          "title": "Total recall: Automatic query expansion with a generative feature model for object retrieval",
+          "venue": "Proc. CVPR",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "Collomosse",
+          "title": "ARCHANGEL: Trusted archives of digital public documents",
+          "venue": "Proc. ACM DocEng",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Comaniciu",
+          "title": "Mean shift: A robust approach toward feature space analysis",
+          "venue": "IEEE Trans. PAMI",
+          "year": 2002,
+          "doi": null
+        },
+        {
+          "author": "Gilbert",
+          "title": "Security analysis of sha-256 and sisters",
+          "venue": "Proc. Selected Areas in Cryptography (SAC)",
+          "year": 2003,
+          "doi": null
+        },
+        {
+          "author": "Gipp",
+          "title": "Securing video integrity using decentralized trusted timestamping on the bitcoin blockchain",
+          "venue": "Proc. MCIS",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Gu",
+          "title": "Supervised recurrent hashing for large scale video retrieval",
+          "venue": "Proc. ACM Multimedia",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "He",
+          "title": "Deep residual learning for image recognition",
+          "venue": "Proc. CVPR",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Holmes",
+          "title": "Distributed ledger technologies for public good: leadership, collaboation and innovation",
+          "venue": "UK Government Office for Science",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Jegou",
+          "title": "Aggregating local descriptors into a compact image representation",
+          "venue": "Proc. CVPR",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Johnson",
+          "title": "Interfaces with the past...present and future? scale and scope: The implications of size and structure for the digital archive of tomorrow",
+          "venue": "Proc. Digital Heritage Conf.",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Khelifi",
+          "title": "Perceptual video hashing for content identification and authentication",
+          "venue": "IEEE Trans. Circuits and Systems for Video Tech.",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Kim",
+          "title": "Self-supervised video representation learning with space-time cubic puzzles",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Lemieux",
+          "title": "Blockchain technology for recordkeeping: Help or hype?",
+          "venue": "U. British Columbia",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "In ictu oculi: Exposing ai generated fake face videos by detecting eye blinking",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Liong",
+          "title": "Deep video hashing",
+          "venue": "IEEE Trans. Multimedia",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Unsupervised image-to-image translation networks",
+          "venue": "Proc. NeurIPS",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Messer",
+          "title": "Automatic sports classification",
+          "venue": "Object recognition supported by user interaction for service robots",
+          "year": 2002,
+          "doi": null
+        },
+        {
+          "author": "Nakamoto",
+          "title": "Bitcoin: A peer-to-peer electronic cash system",
+          "venue": "bitcoin.org",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Narayanan",
+          "title": "Bitcoin and Cryptocurrency Technologies: A Comprehensive Introduction",
+          "venue": "Princeton Univ. Press",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Richardson",
+          "title": "H. 264 and MPEG-4 video compression: video coding for next-generation multimedia",
+          "venue": "John Wiley & Sons",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Senoussaoui",
+          "title": "A study of the cosine distance-based mean shift for telephone speech diarization",
+          "venue": "IEEE Trans. Audio Speech and Language Processing",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Sharifi",
+          "title": "Patent US9367887: Multi-channel audio fingerprinting",
+          "venue": "Google Inc.",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Simonyan",
+          "title": "Very deep convolutional networks for large-scale image recognition",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Sivic",
+          "title": "Video google: A text retrieval approach to object matching in videos",
+          "venue": "Proc. ICCV",
+          "year": 2003,
+          "doi": null
+        },
+        {
+          "author": "Song",
+          "title": "Effective multiple feature hashing for large-scale near-duplicate video retrieval",
+          "venue": "IEEE Trans. Multimedia",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Song",
+          "title": "Self-supervised video hashing with hierarchical binary auto-encoder",
+          "venue": "IEEE Trans. Image Processing (TIP)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Szegedy",
+          "title": "Inception-v4, inception-resnet and the impact of residual connections on learning",
+          "venue": "Thirty-First AAAI Conference on Artificial Intelligence",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Walport",
+          "title": "Distributed ledger technologies: Beyond blockchain, the blackett review",
+          "venue": "UK Government Office for Science",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Wilson",
+          "title": "The marginal value of adaptive gradient methods in machine learning",
+          "venue": "Proc. NeurIPS",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Wood",
+          "title": "Ethereum: A secure decentralised generalised transaction ledger",
+          "venue": "Ethereum project yellow paper",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Unsupervised deep video hashing with balanced rotation",
+          "venue": "Proc. IJCAI",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "A discriminative cnn video representation for event detection",
+          "venue": "Proc. CVPR",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Ye",
+          "title": "Large-scale video hashing via structure learning",
+          "venue": "Proc. ICCV",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Play and rewind: Optimizing binary representations of videos by self-supervised temporal hashing",
+          "venue": "Proc. ACM Multimedia",
+          "year": 2016,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "00cc0abf-5cc7-49f2-91b1-213609255e45",
+      "pdf_path": "data/blobs/cf55add5c89650da6238463251bb87fb738a159959614e997ee8ffecba0b2422.pdf",
+      "references": [
+        {
+          "author": "Achterberg",
+          "title": "SCIP: solving constraint integer programs",
+          "venue": "Mathematical Programming Computation",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Anthony",
+          "title": "Neural Network Learning: Theoretical Foundations",
+          "venue": "Cambridge University Press",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Data-driven algorithm design",
+          "venue": "Beyond Worst Case Analysis of Algorithms, Cambridge University Press",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Learning-theoretic foundations of algorithm configuration for combinatorial partitioning problems",
+          "venue": "Conference on Learning Theory (COLT)",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Learning to branch",
+          "venue": "International Conference on Machine Learning (ICML)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Dispersion for data-driven algorithm design, online learning, and private optimization",
+          "venue": "Proceedings of the Annual Symposium on Foundations of Computer Science (FOCS)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Data-driven clustering via parameterized Lloyd's families",
+          "venue": "Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "How much data is sufficient to learn high-performing algorithms?",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Learning to link",
+          "venue": "Proceedings of the International Conference on Learning Representations (ICLR)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Learning to optimize computational resources: Frugal training with generalization guarantees",
+          "venue": "AAAI Conference on Artificial Intelligence (AAAI)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Balcan",
+          "title": "Refined bounds for algorithm configuration: The knife-edge of dual class approximability",
+          "venue": "International Conference on Machine Learning (ICML)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Beale",
+          "title": "Branch and bound methods for mathematical programming systems",
+          "venue": "Annals of Discrete Mathematics",
+          "year": 1979,
+          "doi": null
+        },
+        {
+          "author": "Bénichou",
+          "title": "Experiments in mixed-integer linear programming",
+          "venue": "Mathematical Programming",
+          "year": 1971,
+          "doi": null
+        },
+        {
+          "author": "Buck",
+          "title": "Partition of space",
+          "venue": "Amer. Math. Monthly",
+          "year": 1943,
+          "doi": null
+        },
+        {
+          "author": "Cenamor",
+          "title": "The IBaCoP planning system: Instance-based configured portfolios",
+          "venue": "Journal of Artificial Intelligence Research",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Garg",
+          "title": "Supervising unsupervised learning",
+          "venue": "Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Gauthier",
+          "title": "Experiments in mixed-integer linear programming using pseudo-costs",
+          "venue": "Mathematical Programming",
+          "year": 1977,
+          "doi": null
+        },
+        {
+          "author": "Gupta",
+          "title": "Hybrid models for learning to branch",
+          "venue": "Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Gupta",
+          "title": "A PAC approach to application-specific algorithm selection",
+          "venue": "SIAM Journal on Computing",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Haussler",
+          "title": "Decision theoretic generalizations of the PAC model for neural net and other learning applications",
+          "venue": "Information and computation",
+          "year": 1992,
+          "doi": null
+        },
+        {
+          "author": "Hutter",
+          "title": "Algorithm runtime prediction: Methods & evaluation",
+          "venue": "Artificial Intelligence",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Kadioglu",
+          "title": "ISAC—instance-specific algorithm configuration",
+          "venue": "Proceedings of the European Conference on Artificial Intelligence (ECAI)",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Leyton-Brown",
+          "title": "Resource allocation in competitive multiagent systems",
+          "venue": "PhD thesis, Stanford University",
+          "year": 2003,
+          "doi": null
+        },
+        {
+          "author": "Leyton-Brown",
+          "title": "Towards a universal test suite for combinatorial auction algorithms",
+          "venue": "Proceedings of the ACM Conference on Electronic Commerce (ACM-EC)",
+          "year": 2000,
+          "doi": null
+        },
+        {
+          "author": "Linderoth",
+          "title": "A computational study of search strategies for mixed integer programming",
+          "venue": "INFORMS Journal of Computing",
+          "year": 1999,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "On performance estimation in automatic algorithm configuration",
+          "venue": "AAAI Conference on Artificial Intelligence (AAAI)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Natarajan",
+          "title": "On learning sets and functions",
+          "venue": "Machine Learning",
+          "year": 1989,
+          "doi": null
+        },
+        {
+          "author": "Nemhauser",
+          "title": "Integer and Combinatorial Optimization",
+          "venue": "John Wiley & Sons",
+          "year": 1999,
+          "doi": null
+        },
+        {
+          "author": "Núñez",
+          "title": "Automatic construction of optimal static sequential portfolios for ai planning and beyond",
+          "venue": "Artificial Intelligence",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Pedregosa",
+          "title": "Scikit-learn: Machine learning in Python",
+          "venue": "Journal of Machine Learning Research",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Sandholm",
+          "title": "Algorithm for optimal winner determination in combinatorial auctions",
+          "venue": "Artificial Intelligence",
+          "year": 2002,
+          "doi": null
+        },
+        {
+          "author": "Sandholm",
+          "title": "Very-large-scale generalized combinatorial multi-attribute auctions: Lessons from conducting $60 billion of sourcing",
+          "venue": "Handbook of Market Design, Oxford University Press",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Sagay",
+          "title": "Combining multiple heuristics",
+          "venue": "Annual Symposium on Theoretical Aspects of Computer Science, Springer",
+          "year": 2006,
+          "doi": null
+        },
+        {
+          "author": "Shalev-Shwartz",
+          "title": "Understanding machine learning: From theory to algorithms",
+          "venue": "Cambridge University Press",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Streeter",
+          "title": "An online algorithm for maximizing submodular functions",
+          "venue": "Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS)",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Streeter",
+          "title": "Combining multiple heuristics online",
+          "venue": "AAAI Conference on Artificial Intelligence (AAAI)",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "Vapnik",
+          "title": "On the uniform convergence of relative frequencies of events to their probabilities",
+          "venue": "Theory of Probability and its Applications",
+          "year": 1971,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "Satzilla: portfolio-based algorithm selection for SAT",
+          "venue": "Journal of Artificial Intelligence Research",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "Hydra: Automatically configuring algorithms for portfolio-based selection",
+          "venue": "AAAI Conference on Artificial Intelligence (AAAI)",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Zarpellon",
+          "title": "Parameterizing branch-and-bound search trees to learn branching policies",
+          "venue": "arXiv",
+          "year": 2020,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "0559fdc6-8401-4e20-8fec-61c8daa3fb22",
+      "pdf_path": "data/blobs/e9fa2adebe2fcc783999b10bb5471fe08627abf6eeb907bc7b84e75b49912936.pdf",
+      "references": [
+        {
+          "author": "Ashby",
+          "title": "Monitoring student retention in the open university: definition, measurement, interpretation and action",
+          "venue": "Open Learning: The Journal of Open, Distance and e-Learning",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Blei",
+          "title": "Latent dirichlet allocation",
+          "venue": "Journal of machine Learning research",
+          "year": 2003,
+          "doi": null
+        },
+        {
+          "author": "Bosch",
+          "title": "It's written on your face: detecting affective states from facial expressions while learning computer programming",
+          "venue": "International Conference on Intelligent Tutoring Systems",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Botelho",
+          "title": "Improving sensor-free affect detection using deep learning",
+          "venue": "International Conference on Artificial Intelligence in Education",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Botelho",
+          "title": "Studying affect dynamics and chronometry using sensor-free detectors",
+          "venue": "EDM",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Calvert",
+          "title": "Developing a model and applications for probabilities of student success: a case study of predictive analytics",
+          "venue": "Open Learning: The Journal of Open, Distance and e-Learning",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Calvo",
+          "title": "Affect detection: An interdisciplinary review of models, methods, and their applications",
+          "venue": "IEEE Transactions on affective computing",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Cho",
+          "title": "On the properties of neural machine translation: Encoder-decoder approaches",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Craig",
+          "title": "Affect and learning: an exploratory look into the role of affect in learning with autotutor",
+          "venue": "Journal of educational media",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Dieng",
+          "title": "Topicrnn: A recurrent neural network with long-range semantic dependency",
+          "venue": "CoRR",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "D'mello",
+          "title": "Mind and body: Dialogue and posture for affect detection in learning environments",
+          "venue": "Frontiers in Artificial Intelligence and Applications",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "Eagle",
+          "title": "Predictive student modeling for interventions in online classes",
+          "venue": "EDM",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Fei",
+          "title": "Temporal models for predicting student dropout in massive open online courses",
+          "venue": "ICDMW",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Heffernan",
+          "title": "The assistments ecosystem: Building a platform that brings scientists and teachers together for minimally invasive research on human learning and teaching",
+          "venue": "International Journal of Artificial Intelligence in Education",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Hochreiter",
+          "title": "Long short-term memory",
+          "venue": "Neural computation",
+          "year": 1997,
+          "doi": null
+        },
+        {
+          "author": "Johnstone",
+          "title": "A competency alternative: Western governors university",
+          "venue": "Change: The Magazine of Higher Learning",
+          "year": 2005,
+          "doi": null
+        },
+        {
+          "author": "Kingma",
+          "title": "Adam: A method for stochastic optimization",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Kinser",
+          "title": "Taking wgu seriously: Implications of the western governors university",
+          "venue": "Innovative Higher Education",
+          "year": 2002,
+          "doi": null
+        },
+        {
+          "author": "Krizhevsky",
+          "title": "Imagenet classification with deep convolutional neural networks",
+          "venue": "Advances in neural information processing systems",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "An empirical study of machine learning techniques for affect recognition in human-robot interaction",
+          "venue": "2005 IEEE/RSJ International Conference on Intelligent Robots and Systems",
+          "year": 2005,
+          "doi": null
+        },
+        {
+          "author": "Matuga",
+          "title": "Self-regulation, goal orientation, and academic achievement of secondary students in online university courses",
+          "venue": "Journal of Educational Technology & Society",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Mcauliffe",
+          "title": "Supervised topic models",
+          "venue": "Advances in neural information processing systems",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Nicolaou",
+          "title": "Continuous prediction of spontaneous affect from multiple cues and modalities in valence-arousal space",
+          "venue": "IEEE Transactions on Affective computing",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Pardos",
+          "title": "Affective states and state tests: Investigating how affect and engagement during the school year predict end-of-year learning outcomes",
+          "venue": "Journal of Learning Analytics",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Rienties",
+          "title": "Analytics4action evaluation framework: A review of evidence-based learning analytics interventions at the open university uk",
+          "venue": "Journal of Interactive Media in Education",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Rodrigo",
+          "title": "Affective and behavioral predictors of novice programmer achievement",
+          "venue": "ACM SIGCSE Bulletin",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Sinha",
+          "title": "Your click decides your fate: Leveraging clickstream patterns in MOOC videos to infer students' information processing and attrition behavior",
+          "venue": "CoRR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Sinha",
+          "title": "Capturing \"attrition intensifying\" structural traits from didactic interaction sequences of mooc learners",
+          "venue": "EMNLP 2014, Workshop on Analysis of Large Scale Social Interaction in MOOCs",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Smith",
+          "title": "Predictive modeling to forecast student outcomes and drive effective interventions in online community college courses",
+          "venue": "Journal of Asynchronous Learning Networks",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Deep neural networks and how they apply to sequential education data",
+          "venue": "Proceedings of the Third (2016) ACM Conference on Learning@ Scale",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Deep model for dropout prediction in moocs",
+          "venue": "ICCSE 2017",
+          "year": 2017,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "057c88d2-5380-4a4d-b3c0-d28b2b41a404",
+      "pdf_path": "data/blobs/4cacb4483cb8b57426f283d9a3399fe675624306769e9ed26a5563be3c605504.pdf",
+      "references": [
+        {
+          "author": "Adler",
+          "title": "Limitations of proposed signatures of bayesian confidence.",
+          "venue": "Neural computation",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Bogacz",
+          "title": "The physics of optimal decision making: a formal analysis of models of performance in two-alternative forced-choice tasks.",
+          "venue": "Psychological review",
+          "year": 2006,
+          "doi": null
+        },
+        {
+          "author": "Fleming",
+          "title": "Self-evaluation of decision-making: A general bayesian framework for metacognitive computation.",
+          "venue": "Psychological review",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Guo",
+          "title": "On calibration of modern neural networks.",
+          "venue": "International conference on machine learning, PMLR",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Hangya",
+          "title": "A mathematical framework for statistical decision confidence.",
+          "venue": "Neural Computation",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Hirokawa",
+          "title": "Frontal cortex neuron types categorically encode single decision variables.",
+          "venue": "Nature",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Johnson",
+          "title": "CLEVR: A diagnostic dataset for compositional language and elementary visual reasoning.",
+          "venue": "Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)",
+          "year": 2017,
+          "doi": "10.1109/CVPR.2017.215"
+        },
+        {
+          "author": "Kadavath",
+          "title": "Language models (mostly) know what they know.",
+          "venue": "arXiv",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Kepecs",
+          "title": "A computational framework for the study of confidence in humans and animals.",
+          "venue": "Philosophical Transactions of the Royal Society B: Biological Sciences",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Kepecs",
+          "title": "Neural correlates, computation and behavioural impact of decision confidence.",
+          "venue": "Nature",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Kiani",
+          "title": "Representation of confidence associated with a decision by neurons in the parietal cortex.",
+          "venue": "science",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Kumaran",
+          "title": "Reported confidence in llms tracks commitment more than correctness.",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Kumaran",
+          "title": "How do llms compute verbal confidence?",
+          "venue": "Proceedings of the 43rd International Conference on Machine Learning (ICML)",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Kumaran",
+          "title": "Causal evidence that language models use confidence to drive behavior.",
+          "venue": "Nature Machine Intelligence",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Lak",
+          "title": "Orbitofrontal cortex is required for optimal waiting based on decision confidence.",
+          "venue": "Neuron",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Mamassian",
+          "title": "Visual confidence.",
+          "venue": "Annual Review of Vision Science",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Mamassian",
+          "title": "Modeling perceptual confidence and the confidence forced-choice paradigm.",
+          "venue": "Psychological review",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Masset",
+          "title": "Behavior-and modality-general representation of confidence in orbitofrontal cortex.",
+          "venue": "Cell",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Pouget",
+          "title": "Confidence and certainty: distinct probabilistic quantities for different goals.",
+          "venue": "Nature neuroscience",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Sanders",
+          "title": "Signatures of a statistical computation in the human sense of confidence.",
+          "venue": "Neuron",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Steyvers",
+          "title": "Metacognition and uncertainty communication in humans and large language models.",
+          "venue": "Current Directions in Psychological Science",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Tian",
+          "title": "Just ask for calibration: Strategies for eliciting calibrated confidence scores from language models fine-tuned with human feedback.",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Xiong",
+          "title": "Can llms express their uncertainty? an empirical evaluation of confidence elicitation in llms.",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Xue",
+          "title": "Challenging the Bayesian confidence hypothesis in perceptual decision-making.",
+          "venue": "Proceedings of the National Academy of Sciences",
+          "year": 2024,
+          "doi": "10.1073/pnas.2410487121"
+        }
+      ]
+    },
+    {
+      "paper_id": "05f18d00-3ad3-45c7-b6bc-7fe8b241fb6c",
+      "pdf_path": "data/blobs/6f1b1532d3606f6eeb3ef70f9139f35993572d275875af4da09b66963143c03e.pdf",
+      "references": [
+        {
+          "author": "Lin",
+          "title": "The dual-sparse topic model: mining focused topics and focused terms in short text",
+          "venue": "International Conference on World Wide Web",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Qiang",
+          "title": "Topic discovery from heterogeneous texts",
+          "venue": "Tools with Artificial Intelligence (ICTAI), 2016 IEEE 28th International Conference on, IEEE",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Shi",
+          "title": "Short-text topic modeling via non-negative matrix factorization enriched with local word-context correlations",
+          "venue": "Proceedings of the 2018 World Wide Web Conference on World Wide Web Conferences Steering Committee",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Mining correlated bursty topic patterns from coordinated text streams",
+          "venue": "Proceedings of the 13th ACM SIGKDD international conference on Knowledge discovery and data mining",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "Sriram",
+          "title": "Short text classification in twitter to improve information filtering",
+          "venue": "Proceedings of the 33rd international ACM SIGIR conference on Research and development in information retrieval, ACM",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Ma",
+          "title": "Topic-driven reader comments summarization",
+          "venue": "Proceedings of the 21st ACM international conference on Information and knowledge management",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Weng",
+          "title": "Twitterrank: finding topic-sensitive influential twitterers",
+          "venue": "Proceedings of the third ACM international conference on Web search and data mining",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Hofmann",
+          "title": "Probabilistic latent semantic indexing",
+          "venue": "Proceedings of the 22nd annual international ACM SIGIR conference on Research and development in information retrieval, ACM",
+          "year": 1999,
+          "doi": null
+        },
+        {
+          "author": "Blei",
+          "title": "Latent dirichlet allocation",
+          "venue": "the Journal of machine Learning research",
+          "year": 2003,
+          "doi": null
+        },
+        {
+          "author": "Blei",
+          "title": "Probabilistic topic models",
+          "venue": "Communications of the ACM",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Hoffman",
+          "title": "Online learning for latent dirichlet allocation",
+          "venue": "International Conference on Neural Information Processing Systems",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Xie",
+          "title": "Integrating document clustering and topic modeling",
+          "venue": "UAI",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Xie",
+          "title": "Incorporating word correlation knowledge into topic modeling",
+          "venue": "NACACL",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Cheng",
+          "title": "Btm: Topic modeling over short texts",
+          "venue": "Knowledge and Data Engineering, IEEE Transactions on",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Jin",
+          "title": "Transferring topical knowledge from auxiliary long texts for short text clustering",
+          "venue": "Proceedings of the 20th ACM international conference on Information and knowledge management, ACM",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Phan",
+          "title": "Learning to classify short and sparse text & web with hidden topics from large-scale data collections",
+          "venue": "Proceedings of the 17th international conference on World Wide Web, ACM",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Mehrotra",
+          "title": "Improving lda topic models for microblogs via tweet pooling and automatic labeling",
+          "venue": "Proceedings of the 36th international ACM SIGIR conference on Research and development in information retrieval, ACM",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Yin",
+          "title": "A dirichlet multinomial mixture model-based approach for short text clustering",
+          "venue": "Proceedings of the 20th ACM SIGKDD international conference on Knowledge discovery and data mining",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Zhao",
+          "title": "Comparing twitter and traditional media using topic models",
+          "venue": "Advances in Information Retrieval",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Quan",
+          "title": "Short and sparse text topic modeling via self-aggregation",
+          "venue": "Proceedings of the 24th International Conference on Artificial Intelligence",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Yan",
+          "title": "A probabilistic model for bursty topic discovery in microblogs",
+          "venue": "AAAI",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Nigam",
+          "title": "Text classification from labeled and unlabeled documents using em",
+          "venue": "Machine learning",
+          "year": 2000,
+          "doi": null
+        },
+        {
+          "author": "Yu",
+          "title": "Document clustering via dirichlet process mixture model with feature selection",
+          "venue": "SIGKDD, ACM",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Huang",
+          "title": "Dirichlet process mixture model for document clustering with feature partition",
+          "venue": "Knowledge and Data Engineering, IEEE Transactions on",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Qiang",
+          "title": "Short text clustering based on pitman-yor process mixture model",
+          "venue": "Applied Intelligence",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Yin",
+          "title": "A text clustering algorithm using an online learning scheme for initialization",
+          "venue": "Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, ACM",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Yin",
+          "title": "Model-based clustering of short text streams",
+          "venue": "Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, ACM",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Nguyen",
+          "title": "Improving topic models with latent feature word representations",
+          "venue": "Transactions of the Association for Computational Linguistics",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Topic modeling for short texts with auxiliary word embeddings",
+          "venue": "Proceedings of the 39th International ACM SIGIR conference on Research and Development in Information Retrieval",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Mikolov",
+          "title": "Distributed representations of words and phrases and their compositionality",
+          "venue": "Advances in neural information processing systems",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Enhancing topic modeling for short texts with auxiliary word embeddings",
+          "venue": "ACM Transactions on Information Systems (TOIS)",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Zuo",
+          "title": "Word network topic model: a simple but general solution for short and imbalanced texts",
+          "venue": "Knowledge and Information Systems",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "User based aggregation for biterm topic model",
+          "venue": "Proceedings of the 53rd Annual Meeting of the Association for Computational Linguistics and the 7th International Joint Conference on Natural Language Processing (Volume 2: Short Papers)",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Learning latent topics for the word co-occurrence network",
+          "venue": "National Conference of Theoretical Computer Science",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Zuo",
+          "title": "Topic modeling of short texts: A pseudo-document view",
+          "venue": "Proceedings of the 22nd ACM SIGKDD international conference on Knowledge discovery and data mining, ACM",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Qiang",
+          "title": "Topic modeling of short texts by incorporating word embeddings",
+          "venue": "Pacific-Asia Conference on Knowledge Discovery and Data Mining, Springer",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Bicalho",
+          "title": "A general framework to expand short text for topic modeling",
+          "venue": "Information Sciences",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Hong",
+          "title": "Empirical study of topic modeling in twitter",
+          "venue": "Proceedings of the first workshop on social media analytics, ACM",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "McCallum",
+          "title": "Mallet: A machine learning for language toolkit",
+          "venue": null,
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "On the limited memory bfgs method for large scale optimization",
+          "venue": "Mathematical programming",
+          "year": 1989,
+          "doi": null
+        },
+        {
+          "author": "Mahmoud",
+          "title": "Pólya urn models",
+          "venue": "Chapman and Hall/CRC",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Rosen-Zvi",
+          "title": "The author-topic model for authors and documents",
+          "venue": "uncertainty in artificial intelligence",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Ramage",
+          "title": "Characterizing microblogs with topic models",
+          "venue": "Fourth International AAAI Conference on Weblogs and Social Media",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Guy",
+          "title": "Social recommender systems",
+          "venue": "Recommender systems handbook, Springer",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Qian",
+          "title": "Personalized recommendation combining user interest and social circle",
+          "venue": "IEEE transactions on knowledge and data engineering",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Phelan",
+          "title": "Using twitter to recommend real-time topical news",
+          "venue": "Proceedings of the third ACM conference on Recommender systems",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Short and tweet: experiments on recommending content from information streams",
+          "venue": "Proceedings of the SIGCHI Conference on Human Factors in Computing Systems, ACM",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Short text classification improved by learning multi-granularity topics",
+          "venue": "IJCAI",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Vo",
+          "title": "Learning to classify short text from scientific documents using topic models with various types of knowledge",
+          "venue": "Expert Systems with Applications",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Dai",
+          "title": "Crest: Cluster-based representation enrichment for short text classification",
+          "venue": "Pacific-Asia Conference on Knowledge Discovery and Data Mining",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Razavi",
+          "title": "Text representation using multi-level latent dirichlet allocation",
+          "venue": "Canadian Conference on Artificial Intelligence, Springer",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Lin",
+          "title": "Pet: a statistical model for popular events tracking in social communities",
+          "venue": "Proceedings of the 16th ACM SIGKDD international conference on Knowledge discovery and data mining, ACM",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Aggarwal",
+          "title": "Event detection in social streams",
+          "venue": "Proceedings of the 2012 SIAM international conference on data mining, SIAM",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Ritter",
+          "title": "Open domain event extraction from twitter",
+          "venue": "Proceedings of the 18th ACM SIGKDD international conference on Knowledge discovery and data mining, ACM",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Lau",
+          "title": "On-line trend analysis with topic models: # twitter trends detection topic model online",
+          "venue": "Proceedings of COLING",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Pennington",
+          "title": "Glove: Global vectors for word representation",
+          "venue": "Proceedings of the 2014 conference on empirical methods in natural language processing (EMNLP)",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Rashtchian",
+          "title": "Collecting image annotations using amazon's mechanical turk",
+          "venue": "Proceedings of the NAACL HLT 2010 Workshop on Creating Speech and Language Data with Amazon's Mechanical Turk, Association for Computational Linguistics",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Finegan-Dollak",
+          "title": "Effects of creativity and cluster tightness on short text clustering performance",
+          "venue": "Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Newman",
+          "title": "Automatic evaluation of topic coherence",
+          "venue": "Human Language Technologies: The 2010 Annual Conference of the North American Chapter of the Association for Computational Linguistics",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Mimno",
+          "title": "Optimizing semantic coherence in topic models",
+          "venue": "Proceedings of the Conference on Empirical Methods in Natural Language Processing, Association for Computational Linguistics",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Chang",
+          "title": "Reading tea leaves: How humans interpret topic models",
+          "venue": "Advances in neural information processing systems",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Chuang",
+          "title": "Termite: Visualization techniques for assessing textual topic models",
+          "venue": "Proceedings of the international working conference on advanced visual interfaces, ACM",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Sievert",
+          "title": "Ldavis: A method for visualizing and interpreting topics",
+          "venue": "Proceedings of the workshop on interactive language learning, visualization, and interfaces",
+          "year": 2014,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "0cdc062d-30d6-4a70-b8ad-8a1b45cd8804",
+      "pdf_path": "data/blobs/c81a5aef3dd24249cc1e8bbef9c35dcebc5d1864952bb52c0041894101225106.pdf",
+      "references": [
+        {
+          "author": "Anthropic",
+          "title": "Claude Opus 4.8 model documentation",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Bai",
+          "title": "Intern-S1: A scientific multimodal foundation model",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Bansal",
+          "title": "HOList: An environment for machine learning of higher-order theorem proving",
+          "venue": "CoRR",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Rimo: An easy-to-evaluate, hard-to-solve olympiad benchmark for advanced mathematical reasoning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Chernyshev",
+          "title": "U-MATH: A university-level benchmark for evaluating mathematical skills in large language models",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Cobbe",
+          "title": "Training verifiers to solve math word problems",
+          "venue": "CoRR",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "DeepSeek-AI",
+          "title": "DeepSeek-V4: Towards highly efficient million-token context intelligence",
+          "venue": "CoRR",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Dekoninck",
+          "title": "Beyond benchmarks: Matharena as an evaluation platform for mathematics with LLMs",
+          "venue": "CoRR",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Fan",
+          "title": "HARDMath: A benchmark dataset for challenging problems in applied mathematics",
+          "venue": "CoRR",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Gao",
+          "title": "Omni-math: A universal olympiad level mathematical benchmark for large language models",
+          "venue": "CoRR",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Gao",
+          "title": "Long-horizon reasoning agent for olympiad-level mathematical problem solving",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Glazer",
+          "title": "Frontiermath: A benchmark for evaluating advanced mathematical reasoning in AI",
+          "venue": "CoRR",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Google",
+          "title": "Gemini API models: Gemini 3.1 Pro",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "He",
+          "title": "Olympiadbench: A challenging benchmark for promoting AGI with olympiad-level bilingual multimodal scientific problems",
+          "venue": "CoRR",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Hendrycks",
+          "title": "Measuring mathematical problem solving with the MATH dataset",
+          "venue": "CoRR",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Hua",
+          "title": "The imitation game: Turing Machine imitator is length generalizable reasoner",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Huang",
+          "title": "GamePad: A learning environment for theorem proving",
+          "venue": "CoRR",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Huang",
+          "title": "Pessimistic verification for open ended math questions",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "InternLM Team",
+          "title": "Intern-S2-Preview",
+          "venue": "Hugging Face",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "De Koninck",
+          "title": "The open proof corpus: A human-evaluated corpus of large language model proofs",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Lample",
+          "title": "HyperTree Proof Search for neural theorem proving",
+          "venue": "CoRR",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Verifybench: Benchmarking verifiers for expert-level reasoning",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Lightman",
+          "title": "Let's verify step by step",
+          "venue": "CoRR",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "ThoughtFold: Folding reasoning chains via introspective preference learning",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Luong",
+          "title": "Towards robust mathematical reasoning: Evaluating large language models on olympiad-level proofs and grading",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Moonshot AI",
+          "title": "Kimi-K2.6 model documentation",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "Update to GPT-5 system card: GPT-5.2",
+          "venue": null,
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "GPT-5.5 system card",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "gpt-oss-120b and gpt-oss-20b model card",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Pandit",
+          "title": "Hard2verify: A benchmark for step-level verification of hard mathematical reasoning",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Petrov",
+          "title": "Not all proofs are equal: Evaluating LLM proof quality beyond correctness",
+          "venue": "CoRR",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Qwen Team",
+          "title": "Qwen3.5-397B-A17B model repository",
+          "venue": "Hugging Face",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Shao",
+          "title": "Deepseekmath: Pushing the limits of mathematical reasoning in open language models",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Welleck",
+          "title": "Naturalproofs: Mathematical theorem proving in natural language",
+          "venue": "CoRR",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Welleck",
+          "title": "Naturalprover: Grounded mathematical proof generation with language models",
+          "venue": "CoRR",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "OPV-Bench: Outcome-based process verification for long chain-of-thought reasoning",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yosef",
+          "title": "Rethinking math reasoning evaluation",
+          "venue": "CoRR",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Deeptheorem: Advancing LLM reasoning for theorem proving through natural language and reinforcement learning",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zhao",
+          "title": "Achieving olympia-level geometry large language model agent via Complexity-Boosting Reinforcement Learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zheng",
+          "title": "Processbench: Identifying process errors in mathematical reasoning",
+          "venue": "CoRR",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Zheng",
+          "title": "Judging LLM-as-a-judge with MT-Bench and chatbot arena",
+          "venue": "CoRR",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Zhipu AI",
+          "title": "GLM-5.2 model documentation",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Zhou",
+          "title": "JETTS: Evaluating LLM-as-judge for test-time scaling",
+          "venue": "CoRR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zou",
+          "title": "Intern-S1-Pro: Scientific multimodal foundation model at trillion scale",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "0d69e8c4-3409-449f-abcf-8f2ff373af7e",
+      "pdf_path": "data/blobs/e58bc285a2557e64b54123625f82731596c79ffe4b21ea4fc9570df0633640e9.pdf",
+      "references": [
+        {
+          "author": "Amichi",
+          "title": "From movement purpose to perceptive spatial mobility prediction",
+          "venue": "Proc. of SIGSPATIAL",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Blei",
+          "title": "Distance dependent chinese restaurant processes",
+          "venue": "Journal of Machine Learning Research",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Bougie",
+          "title": "CitySim: Modeling urban behaviors and city dynamics with large-scale LLM-driven agent simulation",
+          "venue": "Proc. of EMNLP",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Bronka",
+          "title": "Simpaths: An open-source microsimulation model for life course analysis",
+          "venue": "International Journal of Microsimulation",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Chasse",
+          "title": "The netmob25 dataset: A high-resolution multi-layered view of individual mobility in greater paris region",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Dyer",
+          "title": "Population synthesis as scenario generation for simulation-based planning under uncertainty",
+          "venue": "Proc. of AAMAS",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Esper",
+          "title": "Beauty or beast: Human behavioral insights and learning power of federated mobility prediction",
+          "venue": "Proc. of SIGSPATIAL",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Geisberger",
+          "title": "Contraction hierarchies: Faster and simpler hierarchical routing in road networks",
+          "venue": "Experimental Algorithms",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "González",
+          "title": "Understanding individual human mobility patterns",
+          "venue": "Nature",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Gupta",
+          "title": "Handbook of Beta Distribution and Its Applications",
+          "venue": "Marcel Dekker",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "International Labour Organization",
+          "title": "Ilo modelled estimates database",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "IPUMS MTUS",
+          "title": "Ipums mtus",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Moore",
+          "title": "Generation of synthetic daily individual activity-travel patterns",
+          "venue": "Transportation Research Record",
+          "year": 1997,
+          "doi": null
+        },
+        {
+          "author": "Vaz de Melo",
+          "title": "RECAST: Telling Apart Social and Random Relationships in Dynamic Networks",
+          "venue": "Performance Evaluation",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Overture Maps Foundation",
+          "title": "Overture Maps Foundation Data Release",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Pappalardo",
+          "title": "Data-driven generation of spatio-temporal routines in human mobility",
+          "venue": "Data Mining and Knowledge Discovery",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Pappalardo",
+          "title": "scikit-mobility: A python library for the analysis, generation, and risk assessment of mobility data",
+          "venue": "Journal of Statistical Software",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Piao",
+          "title": "AgentSociety: Large-scale simulation of llm-driven generative agents advances understanding of human behaviors and society",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Santos",
+          "title": "When plausible is not realistic: Evaluating human mobility in llm-based urban simulation",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Schläpfer",
+          "title": "The universal visitation law of human mobility",
+          "venue": "Nature",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Schneider",
+          "title": "Unravelling daily human mobility motifs",
+          "venue": "Journal of The Royal Society Interface",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Senefonte",
+          "title": "Regional Influences on Tourists Mobility Through the Lens of Social Sensing",
+          "venue": "Proc. of SocInfo",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Song",
+          "title": "Modelling the scaling properties of human mobility",
+          "venue": "Nature physics",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Song",
+          "title": "Limits of predictability in human mobility",
+          "venue": "Science",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Strum",
+          "title": "Modeling the uncertainty of surgical procedure times",
+          "venue": "Anesthesiology",
+          "year": 2000,
+          "doi": null
+        },
+        {
+          "author": "Teixeira",
+          "title": "On estimating the predictability of human mobility: the role of routine",
+          "venue": "EPJ Data Science",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Large language models as urban residents: An llm agent framework for personal mobility generation",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Warner",
+          "title": "Smarter, better, faster, longer: A modern bidirectional encoder for fast, memory efficient, and long context finetuning and inference",
+          "venue": "Proc. of ACL (Volume 1: Long Papers)",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yabe",
+          "title": "Yjmob100k: City-scale and longitudinal dataset of anonymized human mobility trajectories",
+          "venue": "Scientific Data",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Ye",
+          "title": "MobileCity: An efficient framework for large-scale urban behavior simulation",
+          "venue": "Proc. of EACL (Volume 5: Industry Track)",
+          "year": 2026,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "0e2c7793-d262-4db3-a4f7-a0d9ab2572df",
+      "pdf_path": "data/blobs/2bfc816834bfe03ac35c377d3aaf4555e52837cfae1297d69bc0ff0a68dce652.pdf",
+      "references": [
+        {
+          "author": "Barthelemy",
+          "title": "Synthetic population generation without a sample",
+          "venue": "Transportation Science",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Beckman",
+          "title": "Creating synthetic baseline populations",
+          "venue": "Transportation Research Part A: Policy and Practice",
+          "year": 1996,
+          "doi": null
+        },
+        {
+          "author": "Clementi",
+          "title": "κ-generalized models of income and wealth distributions",
+          "venue": "Review Network Economics",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Council of European Union",
+          "title": "Council regulation (EU) no 269/2014",
+          "venue": null,
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Dobra",
+          "title": "Copula gaussian graphical models and their application to modeling functional disability data",
+          "venue": "The Annals of Applied Statistics",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Frees",
+          "title": "Understanding relationships using copulas",
+          "venue": "North American actuarial journal",
+          "year": 1998,
+          "doi": null
+        },
+        {
+          "author": "Huang",
+          "title": "A comparison of synthetic reconstruction and combinatorial optimisation approaches to the creation of small-area microdata",
+          "venue": "University of Liverpool",
+          "year": 2001,
+          "doi": null
+        },
+        {
+          "author": "Hull",
+          "title": "Valuing credit derivatives using an implied copula approach",
+          "venue": "The Journal of Derivatives",
+          "year": 2006,
+          "doi": null
+        },
+        {
+          "author": "Ireland",
+          "title": "Contingency tables with given marginals",
+          "venue": "Biometrika",
+          "year": 1968,
+          "doi": null
+        },
+        {
+          "author": "Jeong",
+          "title": "Copula-based approach to synthetic population generation",
+          "venue": "PloS one",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Kao",
+          "title": "Dependence-preserving approach to synthesizing household characteristics",
+          "venue": "Transportation Research Record",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Quantitative trait linkage analysis using gaussian copulas",
+          "venue": "Genetics",
+          "year": 2006,
+          "doi": null
+        },
+        {
+          "author": "Little",
+          "title": "Models for contingency tables with known margins when target and sampled populations differ",
+          "venue": "Journal of the American Statistical Association",
+          "year": 1991,
+          "doi": null
+        },
+        {
+          "author": "Lojowska",
+          "title": "Stochastic modeling of power demand due to evs using copula",
+          "venue": "IEEE Transactions on Power Systems",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Münnich",
+          "title": "On the simulation of complex universes in the case of applying the german microcensus",
+          "venue": "DACSEIS research paper series No. 4",
+          "year": 2003,
+          "doi": null
+        },
+        {
+          "author": "Nelsen",
+          "title": "An introduction to copulas",
+          "venue": "Springer Science & Business Media",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "Passow",
+          "title": "Adapting traffic simulation for traffic management: A neural network approach",
+          "venue": "International Conference on Intelligent Transportation Systems",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Rayana",
+          "title": "Less is more: Building selective anomaly ensembles",
+          "venue": "ACM Transactions on Knowledge Discovery from Data (TKDD)",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Salvadori",
+          "title": "Analytical calculation of storm volume statistics involving pareto-like intensity-duration marginals",
+          "venue": "Geophysical Research Letters",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Salvadori",
+          "title": "A multivariate copula-based framework for dealing with hazard scenarios and failure probabilities",
+          "venue": "Water Resources Research",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Sklar",
+          "title": "Fonctions de repartition an dimensions et leurs marges",
+          "venue": "Publ. inst. statist. univ. Paris",
+          "year": 1959,
+          "doi": null
+        },
+        {
+          "author": "Voas",
+          "title": "An evaluation of the combinatorial optimisation approach to the creation of synthetic microdata",
+          "venue": "International Journal of Population Geography",
+          "year": 2000,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "The analysis of bivariate truncated data using the clayton copula model",
+          "venue": "The international journal of biostatistics",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "Wong",
+          "title": "Optimizing marker planning in apparel production using evolutionary strategies and neural networks",
+          "venue": "Optimizing decision making in the apparel supply chain using artificial intelligence (AI): form production to retail. Woodhead Publishing Series in Textiles",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Wong",
+          "title": "A comparison between the gumbel-hougaard and distorted frank copulas for drought frequency analysis",
+          "venue": "International Journal of Hydrology Science and Technology",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Zhao",
+          "title": "Lscp: Locally selective combination in parallel outlier ensembles",
+          "venue": "Proceedings of the 2019 SIAM International Conference on Data Mining",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Zhao",
+          "title": "Pyod: A python toolbox for scalable outlier detection",
+          "venue": "Journal of Machine Learning Research",
+          "year": 2019,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "0f25c4a6-7aac-40d2-8284-2572fe6297f5",
+      "pdf_path": "data/blobs/5d2262f0e11b7f3ba7ee45915b1dcb1cf660f623601c4b1f4949520015deda13.pdf",
+      "references": [
+        {
+          "author": "Lewis",
+          "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+          "venue": "NeurIPS",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "TurboQuant: Online Vector Quantization with Near-optimal Distortion Rate",
+          "venue": "ICLR",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Shukla",
+          "title": "TurboVec: A Case Study in Cost-Efficient Private Retrieval for Enterprise RAG via Codebook-Oblivious Quantization",
+          "venue": "FLLM",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Shukla",
+          "title": "Building Multi-Tenant AI Chat Applications with Cortex REST API",
+          "venue": "Snowflake Developer Guide",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Kotte",
+          "title": "UCCI: Calibrated Uncertainty for Cost-Optimal LLM Cascade Routing",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "ProCut: LLM Prompt Compression via Attribution Estimation",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "RAG-Stack: Co-Optimizing RAG Quality and Performance From the Vector Database Perspective",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "RAGO: Systematic Performance Optimization for Retrieval-Augmented Generation Serving",
+          "venue": "ISCA",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Towards Hyper-Efficient RAG Systems in VecDBs: Distributed Parallel Multi-Resolution Vector Search",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Jégou",
+          "title": "Product Quantization for Nearest Neighbor Search",
+          "venue": "IEEE Trans. PAMI",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Ge",
+          "title": "Optimized Product Quantization for Approximate Nearest Neighbor Search",
+          "venue": "Proc. IEEE CVPR",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Gao",
+          "title": "RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search",
+          "venue": "SIGMOD",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Malkov",
+          "title": "Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs",
+          "venue": "IEEE Trans. PAMI",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "OptiLeak: Efficient Prompt Reconstruction via Reinforcement Learning in Multi-tenant LLM Services",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Aulbach",
+          "title": "Multi-Tenant Databases for Software as a Service: Schema-Mapping Techniques",
+          "venue": "Proc. ACM SIGMOD",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Kilian",
+          "title": "Langfuse: Open-Source LLM Engineering Platform",
+          "venue": null,
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "LangChain",
+          "title": "LangSmith: LLM Application Observability",
+          "venue": null,
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Helicone",
+          "title": "LLM Observability for Developers",
+          "venue": null,
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zaharia",
+          "title": "Accelerating the Machine Learning Lifecycle with MLflow",
+          "venue": "IEEE Data Eng. Bull.",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "FinOps Foundation",
+          "title": "FOCUS: FinOps Open Cost and Usage Specification",
+          "venue": null,
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Schwartz",
+          "title": "Green AI",
+          "venue": "Communications of the ACM",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "US EPA",
+          "title": "eGRID Summary Tables 2022",
+          "venue": null,
+          "year": 2024,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "13fdaa97-5870-4a61-864c-1e7f12a1d5c5",
+      "pdf_path": "data/blobs/5ca58f89b4f0fd1f2ae7895bbc88a84e7aa2ea9592389431150d7e321ef21b9d.pdf",
+      "references": [
+        {
+          "author": "Singhal",
+          "title": "Large language models encode clinical knowledge",
+          "venue": "Nature",
+          "year": 2023,
+          "doi": "10.1038/s41586-023-06291-2"
+        },
+        {
+          "author": "Price Per Token",
+          "title": "MedQA Leaderboard 2026 - Compare AI Model Scores",
+          "venue": "pricepertoken.com",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Multidisciplinary blinded randomized expert evaluation of large language models for clinical diagnosis and management",
+          "venue": "Communications Medicine",
+          "year": 2026,
+          "doi": "10.1038/s43856-026-01576-9"
+        },
+        {
+          "author": "Vishwanath",
+          "title": "General-purpose large language models outperform specialized clinical AI tools on medical benchmarks",
+          "venue": "Nature Medicine",
+          "year": 2026,
+          "doi": "10.1038/s41591-026-04431-5"
+        },
+        {
+          "author": "Feng",
+          "title": "Expert Evaluation of Clinical AI Tools on Real Point-of-Care Clinical Queries",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Sorin",
+          "title": "Large language model (ChatGPT) as a support tool for breast tumor board",
+          "venue": "npj Breast Cancer",
+          "year": 2023,
+          "doi": "10.1038/s41523-023-00557-8"
+        },
+        {
+          "author": "Lukac",
+          "title": "Evaluating ChatGPT as an adjunct for the multidisciplinary tumor board decision-making in primary breast cancer cases",
+          "venue": "Archives of Gynecology and Obstetrics",
+          "year": 2023,
+          "doi": "10.1007/s00404-023-07130-5"
+        },
+        {
+          "author": "Griewing",
+          "title": "Challenging ChatGPT 3.5 in Senology—An Assessment of Concordance with Breast Cancer Tumor Board Decision Making",
+          "venue": "Journal of Personalized Medicine",
+          "year": 2023,
+          "doi": "10.3390/jpm13101502"
+        },
+        {
+          "author": "Karabuğa",
+          "title": "Large Language Models as Decision-support Tools for Adjuvant Therapy Planning in Early-stage Hormone Receptor–positive Breast Cancer",
+          "venue": "Cancer Diagnosis & Prognosis",
+          "year": 2026,
+          "doi": "10.21873/cdp.10555"
+        },
+        {
+          "author": "Stalp",
+          "title": "Quality of ChatGPT-Generated Therapy Recommendations for Breast Cancer Treatment in Gynecology",
+          "venue": "Current Oncology",
+          "year": 2024,
+          "doi": "10.3390/curroncol31070284"
+        },
+        {
+          "author": "Cossu",
+          "title": "BREAST AI-PLAN: Prompt-Driven AI Assistance for Breast Surgery Planning – A Retrospective Single-center Study",
+          "venue": "In Vivo",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Rao",
+          "title": "Evaluating GPT as an Adjunct for Radiologic Decision Making: GPT-4 Versus GPT-3.5 in a Breast Imaging Pilot",
+          "venue": "Journal of the American College of Radiology",
+          "year": 2023,
+          "doi": "10.1016/j.jacr.2023.05.003"
+        },
+        {
+          "author": "Haver",
+          "title": "Appropriateness of Breast Cancer Prevention and Screening Recommendations Provided by ChatGPT",
+          "venue": "Radiology",
+          "year": 2023,
+          "doi": "10.1148/radiol.230424"
+        },
+        {
+          "author": "Shankar",
+          "title": "Performance of large language models for extracting clinical data from breast cancer pathology reports: a systematic review",
+          "venue": "npj Digital Medicine",
+          "year": 2026,
+          "doi": "10.1038/s41746-026-02789-x"
+        },
+        {
+          "author": "Kus",
+          "title": "Artificial Intelligence (ChatGPT-4o) in Adjuvant Treatment Decision-Making for Stage II Colon Cancer: A Comparative Analysis with Clinician Recommendations and NCCN/ESMO Guidelines",
+          "venue": "International Journal of Hematology and Oncology",
+          "year": 2025,
+          "doi": "10.4999/uhod.258149"
+        },
+        {
+          "author": "Tun",
+          "title": "Artificial Intelligence (AI)-based tools in the diagnosis and management of prostate cancer: a systematic review and meta-analysis",
+          "venue": "Prostate Cancer and Prostatic Diseases",
+          "year": 2025,
+          "doi": "10.1038/s41391-025-01060-w"
+        },
+        {
+          "author": "Lechien",
+          "title": "Accuracy of ChatGPT in head and neck oncological board decisions: preliminary findings",
+          "venue": "European Archives of Oto-Rhino-Laryngology",
+          "year": 2023,
+          "doi": "10.1007/s00405-023-08326-w"
+        },
+        {
+          "author": "Schmidl",
+          "title": "Assessing the role of advanced artificial intelligence as a tool in multidisciplinary tumor board decision-making for recurrent/metastatic head and neck cancer cases – the first study on ChatGPT 4o and a comparison to ChatGPT 4.0",
+          "venue": "Frontiers in Oncology",
+          "year": 2024,
+          "doi": "10.3389/fonc.2024.1455413"
+        },
+        {
+          "author": "Zabaleta",
+          "title": "Utility of Artificial Intelligence for Decision Making in Thoracic Multidisciplinary Tumor Boards",
+          "venue": "Journal of Clinical Medicine",
+          "year": 2025,
+          "doi": "10.3390/jcm14020399"
+        },
+        {
+          "author": "Griewing",
+          "title": "Evolution of publicly available large language models for complex decision-making in breast cancer care",
+          "venue": "Archives of Gynecology and Obstetrics",
+          "year": 2024,
+          "doi": "10.1007/s00404-024-07565-4"
+        },
+        {
+          "author": "Ah-thiane",
+          "title": "Large Language Models as Decision-Making Tools in Oncology: Comparing Artificial Intelligence Suggestions and Expert Recommendations",
+          "venue": "JCO Clinical Cancer Informatics",
+          "year": 2025,
+          "doi": "10.1200/CCI-24-00230"
+        },
+        {
+          "author": "Liu",
+          "title": "EvoMDT: a self-evolving multi-agent system for structured clinical decision-making in multi-cancer",
+          "venue": "npj Digital Medicine",
+          "year": 2026,
+          "doi": "10.1038/s41746-025-02304-8"
+        },
+        {
+          "author": "Ferber",
+          "title": "Development and validation of an autonomous artificial intelligence agent for clinical decision-making in oncology",
+          "venue": "Nature Cancer",
+          "year": 2025,
+          "doi": "10.1038/s43018-025-00991-6"
+        },
+        {
+          "author": "Goodell",
+          "title": "Large language model agents can use tools to perform clinical calculations",
+          "venue": "npj Digital Medicine",
+          "year": 2025,
+          "doi": "10.1038/s41746-025-01475-8"
+        },
+        {
+          "author": "Liu",
+          "title": "RiskAgent: Synergizing Language Models with Validated Tools for Evidence-Based Risk Prediction",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Ferber",
+          "title": "GPT-4 for Information Retrieval and Comparison of Medical Oncology Guidelines",
+          "venue": "NEJM AI",
+          "year": 2024,
+          "doi": "10.1056/AIcs2300235"
+        },
+        {
+          "author": "Arora",
+          "title": "HealthBench: Evaluating Large Language Models Towards Improved Human Health",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Hicks",
+          "title": "HealthBench Professional: Evaluating Large Language Models on Real Clinician Chats",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Parallel ai",
+          "title": "Parallel Web Systems — Infrastructure for intelligence on the web",
+          "venue": "parallel.ai",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "National Center for Biotechnology Information",
+          "title": "APIs - Develop - NCBI",
+          "venue": "ncbi.nlm.nih.gov",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": null,
+          "title": "Model Context Protocol",
+          "venue": "github.com",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Linux Foundation",
+          "title": "Linux Foundation - Decentralized innovation, built with trust",
+          "venue": "linuxfoundation.org",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "Web search — OpenAI API",
+          "venue": "developers.openai.com",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Google",
+          "title": "Gemini API — Google AI for Developers — Tools — Google search",
+          "venue": "ai.google.dev",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Exa Labs",
+          "title": "Exa",
+          "venue": "exa.ai",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Tavily",
+          "title": "Tavily",
+          "venue": "tavily.com",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Parallel ai",
+          "title": "Parallel Quality Benchmarks — Parallel Web Systems — Infrastructure for intelligence on the web",
+          "venue": "parallel.ai",
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "PubMed MCP Server - GitHub - aeghnnsw/pubmed-mcp",
+          "venue": "github.com",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Kim",
+          "title": "Prometheus: Inducing Fine-grained Evaluation Capability in Language Models",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Fan",
+          "title": "SedarEval: Automated Evaluation using Self-Adaptive Rubrics",
+          "venue": "Findings of the Association for Computational Linguistics: EMNLP 2024",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Automated Rubrics for Reliable Evaluation of Medical Dialogue Systems",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Dhole",
+          "title": "RubricRAG: Towards Interpretable and Reliable LLM Evaluation via Domain Knowledge Retrieval for Rubric Generation",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Generating and Refining Dynamic Evaluation Rubrics for LLM-as-a-Judge",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Yu",
+          "title": "Beyond Pointwise Scores: Decomposed Criteria-Based Evaluation of LLM Responses",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Bean",
+          "title": "Reliability of LLMs as medical assistants for the general public: a randomized preregistered study",
+          "venue": "Nature Medicine",
+          "year": 2026,
+          "doi": "10.1038/s41591-025-04074-y"
+        },
+        {
+          "author": "Draelos",
+          "title": "Large language models provide unsafe answers to patient-posed medical questions",
+          "venue": "npj Digital Medicine",
+          "year": 2026,
+          "doi": "10.1038/s41746-026-02428-5"
+        },
+        {
+          "author": "Jin",
+          "title": "Hidden flaws behind expert-level accuracy of multimodal GPT-4 vision in medicine",
+          "venue": "npj Digital Medicine",
+          "year": 2024,
+          "doi": "10.1038/s41746-024-01185-7"
+        },
+        {
+          "author": "Alkaeed",
+          "title": "Same Patient, Different Words, Different Diagnosis? Evaluating Semantic Stability in Clinical LLMs",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Gu",
+          "title": "Evaluating the robustness and readiness of large frontier models in health AI applications",
+          "venue": "Nature Medicine",
+          "year": 2026,
+          "doi": "10.1038/s41591-026-04501-8"
+        },
+        {
+          "author": "Kwa",
+          "title": "Measuring AI Ability to Complete Long Software Tasks",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "METR",
+          "title": "Task-Completion Time Horizons of Frontier AI Models",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Marro",
+          "title": "Benchmarking at the Edge of Comprehension",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        }
+      ]
+    }
+  ]
+}

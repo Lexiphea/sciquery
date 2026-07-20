@@ -1,0 +1,2486 @@
+{
+  "papers": [
+    {
+      "paper_id": "1465e7a1-1b01-4c5e-a985-142a29f53aab",
+      "pdf_path": "data/blobs/bce6a1161771a6f01b4c53d94a48e3fed368ad5338139fd973fc9290be8387d2.pdf",
+      "references": [
+        {
+          "author": "Balaneshin-kordan",
+          "title": "Embedding-based Query Expansion for Weighted Sequential Dependence Retrieval Model",
+          "venue": "SIGIR",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Ballesteros",
+          "title": "Dictionary methods for cross-lingual information retrieval",
+          "venue": "DEXA",
+          "year": 1996,
+          "doi": null
+        },
+        {
+          "author": "Bian",
+          "title": "Finding the right facts in the crowd: factoid question answering over social media",
+          "venue": "WWW",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Carmel",
+          "title": "Improving term weighting for community question answering search using syntactic analysis",
+          "venue": "CIKM",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Da San Martino",
+          "title": "Cross-Language Question Re-Ranking",
+          "venue": "SIGIR",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Diaz",
+          "title": "Query expansion with locally-trained word embeddings",
+          "venue": "arXiv",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Franco-Salvador",
+          "title": "UH-PRHLT at SemEval-2016 Task 3: Combining lexical and semantic-based features for community question answering",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Ji",
+          "title": "Question-answer topic model for question retrieval in community question answering",
+          "venue": "CIKM",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Kuzi",
+          "title": "Query expansion using word embeddings",
+          "venue": "CIKM",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Lavrenko",
+          "title": "Relevance-based language models",
+          "venue": "SIGIR Forum",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Learning Neural Representation for CLIR with Adversarial Framework",
+          "venue": "EMNLP",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Analyzing and predicting question quality in community question answering services",
+          "venue": "WWW",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Litschko",
+          "title": "Unsupervised Cross-Lingual Information Retrieval Using Monolingual Data Only",
+          "venue": "SIGIR",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Miller",
+          "title": "WordNet: a lexical database for English",
+          "venue": "Commun. ACM",
+          "year": 1995,
+          "doi": null
+        },
+        {
+          "author": "Nakov",
+          "title": "SemEval-2016 Task 3: Community Question Answering",
+          "venue": "Proceedings of SemEval",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Nie",
+          "title": "Cross-Language Information Retrieval",
+          "venue": "Morgan and Claypool Publishers",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Pennington",
+          "title": "GloVe: Global Vectors for Word Representation",
+          "venue": "EMNLP",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Seitner",
+          "title": "A Large DataBase of Hypernymy Relations Extracted from the Web",
+          "venue": "LREC",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Steinberger",
+          "title": "Cross-lingual document similarity calculation using the multilingual thesaurus eurovoc",
+          "venue": "CICLing",
+          "year": 2002,
+          "doi": null
+        },
+        {
+          "author": "Vulić",
+          "title": "Monolingual and Cross-Lingual Information Retrieval Models Based on (Bilingual) Word Embeddings",
+          "venue": "SIGIR",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Xiang",
+          "title": "Answer Selection in Community Question Answering via Attentive Neural Networks",
+          "venue": "Proceedings of Signal Processing Letters",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Xiong",
+          "title": "Query expansion with Freebase",
+          "venue": "ICTIR",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "Quary expansion using local and global document analysis",
+          "venue": "SIGIR forum",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Zhai",
+          "title": "Model-based feedback in the language modeling approach to information retrieval",
+          "venue": "CIKM",
+          "year": 2001,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Xknowsearch!: exploiting knowledge bases for entity-based cross-lingual information retrieval",
+          "venue": "CIKM",
+          "year": 2016,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "1535c01b-f375-4e7c-8ad2-f7a796f77456",
+      "pdf_path": "data/blobs/83728f9efc21081792902b4c17a4657022d1e4a92ec81655c2427f4ef0755e50.pdf",
+      "references": [
+        {
+          "author": "Bell",
+          "title": "Material recognition in the wild with the materials in context database",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Chatfield",
+          "title": "Return of the devil in the details: Delving deep into convolutional nets",
+          "venue": "BMVC",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Cimpoi",
+          "title": "Deep convolutional filter banks for texture recognition and segmentation",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Ciresan",
+          "title": "Flexible, high performance convolutional neural networks for image classification",
+          "venue": "IJCAI",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Dean",
+          "title": "Large scale distributed deep networks",
+          "venue": "NIPS",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Deng",
+          "title": "Imagenet: A large-scale hierarchical image database",
+          "venue": "CVPR",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Donahue",
+          "title": "Decaf: A deep convolutional activation feature for generic visual recognition",
+          "venue": "arXiv",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Everingham",
+          "title": "The Pascal visual object classes challenge: A retrospective",
+          "venue": "IJCV",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Fei-Fei",
+          "title": "Learning generative visual models from few training examples: An incremental bayesian approach tested on 101 object categories",
+          "venue": "IEEE CVPR Workshop of Generative Model Based Vision",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Girshick",
+          "title": "Rich feature hierarchies for accurate object detection and semantic segmentation",
+          "venue": "CVPR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Gkioxari",
+          "title": "Actions and attributes from whole and parts",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Glorot",
+          "title": "Understanding the difficulty of training deep feedforward neural networks",
+          "venue": "AISTATS",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Goodfellow",
+          "title": "Multi-digit number recognition from street view imagery using deep convolutional neural networks",
+          "venue": "ICLR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Griffin",
+          "title": "Caltech-256 object category dataset",
+          "venue": "California Institute of Technology (Technical Report)",
+          "year": 2007,
+          "doi": null
+        },
+        {
+          "author": "He",
+          "title": "Spatial pyramid pooling in deep convolutional networks for visual recognition",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Hoai",
+          "title": "Regularized max pooling for image categorization",
+          "venue": "BMVC",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Howard",
+          "title": "Some improvements on deep convolutional neural network based image classification",
+          "venue": "ICLR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Jia",
+          "title": "Caffe: An open source convolutional architecture for fast feature embedding",
+          "venue": null,
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Karpathy",
+          "title": "Deep visual-semantic alignments for generating image descriptions",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Kiros",
+          "title": "Unifying visual-semantic embeddings with multimodal neural language models",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Krizhevsky",
+          "title": "One weird trick for parallelizing convolutional neural networks",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Krizhevsky",
+          "title": "ImageNet classification with deep convolutional neural networks",
+          "venue": "NIPS",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "LeCun",
+          "title": "Backpropagation applied to handwritten zip code recognition",
+          "venue": "Neural Computation",
+          "year": 1989,
+          "doi": null
+        },
+        {
+          "author": "Lin",
+          "title": "Network in network",
+          "venue": "ICLR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Long",
+          "title": "Fully convolutional networks for semantic segmentation",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Oquab",
+          "title": "Learning and Transferring Mid-Level Image Representations using Convolutional Neural Networks",
+          "venue": "CVPR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Perronnin",
+          "title": "Improving the Fisher kernel for large-scale image classification",
+          "venue": "ECCV",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Razavian",
+          "title": "CNN Features off-the-shelf: an Astounding Baseline for Recognition",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Russakovsky",
+          "title": "ImageNet large scale visual recognition challenge",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Sermanet",
+          "title": "OverFeat: Integrated Recognition, Localization and Detection using Convolutional Networks",
+          "venue": "ICLR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Simonyan",
+          "title": "Two-stream convolutional networks for action recognition in videos",
+          "venue": "NIPS",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Szegedy",
+          "title": "Going deeper with convolutions",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Wei",
+          "title": "CNN: Single-label to multi-label",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Zeiler",
+          "title": "Visualizing and understanding convolutional networks",
+          "venue": "ECCV",
+          "year": 2013,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "155204ef-2eed-4f91-90fc-ae65298e957e",
+      "pdf_path": "data/blobs/e4d53d197b3a354d3853b5aa22b8910ff5a8c6add0deff3cb4c6aad43dad85ea.pdf",
+      "references": [
+        {
+          "author": "Abu-El-Haija",
+          "title": "Mixhop: Higher-order graph convolutional architectures via sparsified neighborhood mixing",
+          "venue": "ICML",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Atwood",
+          "title": "Diffusion-convolutional neural networks",
+          "venue": "NeurIPS",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Bordes",
+          "title": "Translating embeddings for modeling multi-relational data",
+          "venue": "NeurIPS",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Bronstein",
+          "title": "Geometric deep learning: going beyond euclidean data",
+          "venue": "IEEE Signal Processing Magazine",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Bruna",
+          "title": "Spectral networks and locally connected networks on graphs",
+          "venue": "ICLR",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Cho",
+          "title": "Learning phrase representations using rnn encoder-decoder for statistical machine translation",
+          "venue": "EMNLP",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Defferrard",
+          "title": "Convolutional neural networks on graphs with fast localized spectral filtering",
+          "venue": "NeurIPS",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Dong",
+          "title": "metapath2vec: Scalable representation learning for heterogeneous networks",
+          "venue": "SIGKDD",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Dong",
+          "title": "Heterogeneous network representation learning",
+          "venue": "IJCAI",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Hamilton",
+          "title": "Inductive representation learning on large graphs",
+          "venue": "NeurIPS",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Hornik",
+          "title": "Multilayer feedforward networks are universal approximators",
+          "venue": "Neural networks",
+          "year": 1989,
+          "doi": null
+        },
+        {
+          "author": "Kingma",
+          "title": "Adam: A method for stochastic optimization",
+          "venue": "ICLR",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Kipf",
+          "title": "Semi-supervised classification with graph convolutional networks",
+          "venue": "ICLR",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Klicpera",
+          "title": "Diffusion improves graph learning",
+          "venue": "NeurIPS",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Liao",
+          "title": "Graph partition neural networks for semi-supervised classification",
+          "venue": "ICLR workshop",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Lin",
+          "title": "Learning entity and relation embeddings for knowledge graph completion",
+          "venue": "Twenty-ninth AAAI conference on artificial intelligence",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Murphy",
+          "title": "Janossy pooling: Learning deep permutation-invariant functions for variable-size inputs",
+          "venue": "ICLR",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Nickel",
+          "title": "A three-way model for collective learning on multi-relational data",
+          "venue": "ICML",
+          "year": 2011,
+          "doi": null
+        },
+        {
+          "author": "Perozzi",
+          "title": "Deepwalk: Online learning of social representations",
+          "venue": "SIGKDD",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Schlichtkrull",
+          "title": "Modeling relational data with graph convolutional networks",
+          "venue": "ESWC",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Sen",
+          "title": "Collective classification in network data",
+          "venue": "AI magazine",
+          "year": 2008,
+          "doi": null
+        },
+        {
+          "author": "Yun",
+          "title": "Graph transformer networks",
+          "venue": "NeurIPS",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Shuman",
+          "title": "The emerging field of signal processing on graphs: Extending high-dimensional data analysis to networks and other irregular domains",
+          "venue": "IEEE Signal Processing Magazine",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Socher",
+          "title": "Reasoning with neural tensor networks for knowledge base completion",
+          "venue": "NeurIPS",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Sun",
+          "title": "Mining heterogeneous information networks: principles and methodologies",
+          "venue": "Synthesis Lectures on Data Mining and Knowledge Discovery",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Szegedy",
+          "title": "Going deeper with convolutions",
+          "venue": "Proceedings of the IEEE conference on computer vision and pattern recognition",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "van den Berg",
+          "title": "Graph convolutional matrix completion",
+          "venue": "arXiv",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Velickovic",
+          "title": "Graph attention networks",
+          "venue": "ICLR",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Knowledge graph embedding: A survey of approaches and applications",
+          "venue": "IEEE Transactions on Knowledge and Data Engineering",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Heterogeneous graph attention network",
+          "venue": "WWW",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Knowledge graph embedding by translating on hyperplanes",
+          "venue": "Twenty-Eighth AAAI conference on artificial intelligence",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Yang",
+          "title": "Embedding entities and relations for learning and inference in knowledge bases",
+          "venue": "arXiv",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Yang",
+          "title": "Heterogeneous network representation learning: Survey, benchmark, evaluation, and beyond",
+          "venue": "arXiv",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Ying",
+          "title": "Graph convolutional neural networks for web-scale recommender systems",
+          "venue": "SIGKDD",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Ying",
+          "title": "Gnn explainer: A tool for post-hoc explanation of graph neural networks",
+          "venue": "NeurIPS",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Heterogeneous graph neural network",
+          "venue": "SIGKDD",
+          "year": 2019,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "162d85a6-bcd9-485f-b4d3-64b417f3b379",
+      "pdf_path": "data/blobs/8028807e8c68a7e2434ab6ae7fdf303fa3af5f0fee6af4bb49efb0a331ec848a.pdf",
+      "references": [
+        {
+          "author": "Adiwardana",
+          "title": "Towards a human-like open-domain chatbot",
+          "venue": "arXiv",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Bang",
+          "title": "Example-based chat-oriented dialogue system with personalized long-term memory",
+          "venue": "2015 International Conference on Big Data and Smart Computing (BigComp)",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Baumgartner",
+          "title": "The pushshift reddit dataset",
+          "venue": "Proceedings of the International AAAI Conference on Web and Social Media",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Bowman",
+          "title": "A large annotated corpus for learning natural language inference",
+          "venue": "Proceedings of the 2015 Conference on Empirical Methods in Natural Language Processing",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Bradley",
+          "title": "The use of the area under the roc curve in the evaluation of machine learning algorithms",
+          "venue": "Pattern recognition",
+          "year": 1997,
+          "doi": null
+        },
+        {
+          "author": "Brown",
+          "title": "Language models are few-shot learners",
+          "venue": "arXiv",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Gunrock: Building a human-like social bot by leveraging large scale real user data",
+          "venue": "Alexa Prize Proceedings",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Clark",
+          "title": "Electra: Pre-training text encoders as discriminators rather than generators",
+          "venue": "International Conference on Learning Representations",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Dagan",
+          "title": "The pascal recognising textual entailment challenge",
+          "venue": "Machine Learning Challenges Workshop",
+          "year": 2005,
+          "doi": null
+        },
+        {
+          "author": "Devlin",
+          "title": "BERT: Pre-training of deep bidirectional transformers for language understanding",
+          "venue": "Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Dinan",
+          "title": "The second conversational intelligence challenge (convai2)",
+          "venue": "The NeurIPS'18 Competition",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Dinan",
+          "title": "Wizard of wikipedia: Knowledge-powered conversational agents",
+          "venue": "International Conference on Learning Representations",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Dziri",
+          "title": "Evaluating coherence in dialogue systems using entailment",
+          "venue": "Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Dziri",
+          "title": "Augmenting neural response generation with context-aware topical attention",
+          "venue": "Proceedings of the First Workshop on NLP for Conversational AI",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Fan",
+          "title": "Hierarchical neural story generation",
+          "venue": "Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Fang",
+          "title": "Sounding board–university of washington's alexa prize submission",
+          "venue": "Alexa prize proceedings",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Gardner",
+          "title": "Evaluating models' local decision boundaries via contrast sets",
+          "venue": "Findings of the Association for Computational Linguistics: EMNLP 2020",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Geva",
+          "title": "Are we modeling the task or the annotator? an investigation of annotator bias in natural language understanding datasets",
+          "venue": "Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Grice",
+          "title": "Logic and conversation",
+          "venue": "Speech acts",
+          "year": 1975,
+          "doi": null
+        },
+        {
+          "author": "Humeau",
+          "title": "Poly-encoders: Transformer architectures and pre-training strategies for fast and accurate multi-sentence scoring",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Lewis",
+          "title": "BART: Denoising sequence-to-sequence pre-training for natural language generation, translation, and comprehension",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "A persona-based neural conversation model",
+          "venue": "Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Don't say that! making inconsistent dialogue unlikely with unlikelihood training",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Don't say that! making inconsistent dialogue unlikely with unlikelihood training",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Acute-eval: Improved dialogue evaluation with optimized questions and multi-turn comparisons",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Roberta: A robustly optimized bert pretraining approach",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Lowe",
+          "title": "The Ubuntu dialogue corpus: A large dataset for research in unstructured multi-turn dialogue systems",
+          "venue": "Proceedings of the 16th Annual Meeting of the Special Interest Group on Discourse and Dialogue",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Marcus",
+          "title": "Deep learning: A critical appraisal",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Miller",
+          "title": "Parlai: A dialog research software platform",
+          "venue": "arXiv",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Nass",
+          "title": "Machines and mindlessness: Social responses to computers",
+          "venue": "Journal of social issues",
+          "year": 2000,
+          "doi": null
+        },
+        {
+          "author": "Nie",
+          "title": "Adversarial NLI: A new benchmark for natural language understanding",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Nie",
+          "title": "What can we learn from collective human opinions on natural language inference data?",
+          "venue": "Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Qian",
+          "title": "Assigning personality/profile to a chatting machine for coherent conversation generation",
+          "venue": "Proceedings of the 27th International Joint Conference on Artificial Intelligence",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Rashkin",
+          "title": "Towards empathetic open-domain conversation models: A new benchmark and dataset",
+          "venue": "Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Ribeiro",
+          "title": "Beyond accuracy: Behavioral testing of NLP models with CheckList",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Roller",
+          "title": "Recipes for building an open-domain chatbot",
+          "venue": "arXiv",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "See",
+          "title": "What makes a good conversation? how controllable attributes affect human judgments",
+          "venue": "Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Serban",
+          "title": "Building end-to-end dialogue systems using generative hierarchical neural network models",
+          "venue": "AAAI",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Serban",
+          "title": "A hierarchical latent variable encoder-decoder model for generating dialogues",
+          "venue": "AAAI",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Smith",
+          "title": "Can you put it all together: Evaluating conversational agents' ability to blend skills",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Smith",
+          "title": "Can you put it all together: Evaluating conversational agents' ability to blend skills",
+          "venue": "arXiv",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Vijayakumar",
+          "title": "Diverse beam search: Decoding diverse solutions from neural sequence models",
+          "venue": "arXiv",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Steering output style and topic in neural response generation",
+          "venue": "Proceedings of the 2017 Conference on Empirical Methods in Natural Language Processing",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Welleck",
+          "title": "Dialogue natural language inference",
+          "venue": "Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Weston",
+          "title": "Retrieve and refine: Improved sequence generation models for dialogue",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Williams",
+          "title": "A broad-coverage challenge corpus for sentence understanding through inference",
+          "venue": "Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Worsnick",
+          "title": "Mitsuku wins loebner prize 2018",
+          "venue": null,
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Personalizing dialogue agents: I have a dog, do you have pets too?",
+          "venue": "Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Neural personalized response generation as domain adaptation",
+          "venue": "World Wide Web",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Consistent dialogue generation with self-supervised feature learning",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "DIALOGPT: Large-scale generative pre-training for conversational response generation",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics: System Demonstrations",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Zhou",
+          "title": "The design and implementation of xiaoice, an empathetic social chatbot",
+          "venue": "Computational Linguistics",
+          "year": 2020,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "169ef6c4-9702-4b39-80d9-0eb53f9e7552",
+      "pdf_path": "data/blobs/fe49d1740550b607f5fb02b88325dc1d3a9ea4204443d7a451424fca2d111bb6.pdf",
+      "references": [
+        {
+          "author": null,
+          "title": "Readable: Get your readability score",
+          "venue": null,
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "Akerlof",
+          "title": "The market for “lemons”: Quality uncertainty and the market mechanism",
+          "venue": "Uncertainty in economics (Elsevier)",
+          "year": 1978,
+          "doi": null
+        },
+        {
+          "author": "Ammar",
+          "title": "Automatic categorization of privacy policies: A pilot study",
+          "venue": "School of Computer Science, Language Technology Institute, Technical Report CMU-LTI-12-019",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Anton",
+          "title": "Financial privacy policies and the need for standardization",
+          "venue": "IEEE Security & privacy",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Bartolini",
+          "title": "A legal validation of a formal representation of gdpr articles",
+          "venue": "Proceedings of the 2nd JURIX Workshop on Technologies for Regulatory Compliance (Terecom)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Bhatia",
+          "title": "Semantic incompleteness in privacy policy goals",
+          "venue": "2018 IEEE 26th International Requirements Engineering Conference (RE)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Contissa",
+          "title": "Claudette meets gdpr: Automating the evaluation of privacy policies using artificial intelligence",
+          "venue": "SSRN",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Degeling",
+          "title": "We value your privacy... now take some cookies: Measuring the gdpr's impact on web privacy",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Gopinath",
+          "title": "Supervised and unsupervised methods for robust separation of section titles and prose text in web documents",
+          "venue": "Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Habib",
+          "title": "An empirical analysis of data deletion and opt-out choices on 150 websites",
+          "venue": "Fifteenth Symposium on Usable Privacy and Security (SOUPS 2019)",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Lebanoff",
+          "title": "Automatic detection of vague words and sentences in privacy policies",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Litman-Navarro",
+          "title": "We read 150 privacy policies. they were an incomprehensible disaster",
+          "venue": "The New York Times",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Towards automatic classification of privacy policy text",
+          "venue": "School of Computer Science Carnegie Mellon University, Tech. Rep. CMU-ISR-17-118R and CMULTI-17-010",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Martin",
+          "title": "Data privacy: Effects on customer and firm performance",
+          "venue": "Journal of Marketing",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Palmirani",
+          "title": "Legal ontology for modelling gdpr concepts and norms",
+          "venue": "JURIX",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Ravichander",
+          "title": "Question answering for privacy policies: Combining computational and legal perspectives",
+          "venue": "arXiv",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Reidenberg",
+          "title": "Ambiguity in privacy policies and the impact of regulation",
+          "venue": "The Journal of Legal Studies",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Sadeh",
+          "title": "The usable privacy policy project: Combining crowdsourcing, Machine Learning and Natural Language Processing to Semi-Automatically Answer Those Privacy Questions Users Care About",
+          "venue": "Carnegie Mellon University Technical Report CMU-ISR-13-119",
+          "year": 2013,
+          "doi": null
+        },
+        {
+          "author": "Shvartzshnaider",
+          "title": "Analyzing privacy policies using contextual integrity annotations",
+          "venue": "arXiv",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Tesfay",
+          "title": "I read but don't agree: Privacy policy benchmarking using machine learning and the eu gdpr",
+          "venue": "Companion Proceedings of the The Web Conference 2018",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Stourm",
+          "title": "A framework for managers to evaluate and respond to privacy regulation",
+          "venue": null,
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Watanabe",
+          "title": "Understanding the inconsistencies between text descriptions and the use of privacy-sensitive resources of mobile apps",
+          "venue": "Eleventh Symposium On Usable Privacy and Security (SOUPS 2015)",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Wilson",
+          "title": "The creation and analysis of a website privacy policy corpus",
+          "venue": "Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+          "year": 2016,
+          "doi": null
+        },
+        {
+          "author": "Wilson",
+          "title": "Analyzing privacy policies at scale: From crowdsourcing to automated annotations",
+          "venue": "ACM Transactions on the Web (TWEB)",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Zimmeck",
+          "title": "Privee: An architecture for automatically analyzing web privacy policies",
+          "venue": "23rd USENIX Security Symposium",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Zimmeck",
+          "title": "Maps: Scaling privacy compliance analysis to a million apps",
+          "venue": "Proceedings on Privacy Enhancing Technologies",
+          "year": 2019,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "189947ec-4b18-4466-8830-80ad57a46c78",
+      "pdf_path": "data/blobs/be38dfde9e7f516495798b16f1137b0a1ea1669ca50f3bc3853973a454e92ffb.pdf",
+      "references": [
+        {
+          "author": "Achiam",
+          "title": "Gpt-4 technical report",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "An",
+          "title": "Hfm: A hybrid fusion method for underwater image enhancement",
+          "venue": "Engineering applications of artificial intelligence",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Mitigating perception bias: A training-free approach to enhance lmm for image quality assessment",
+          "venue": "Proceedings of the AAAI Conference on Artificial Intelligence",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Blip3-o: A family of fully open unified multimodal models-architecture, training and dataset",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "Grounding-iqa: Multimodal language grounding model for image quality assessment",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Fang",
+          "title": "Perceptual quality assessment of smartphone photography",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Fu",
+          "title": "Refocus: Visual editing as a chain of thought for structured image understanding",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Ghadiyaram",
+          "title": "Live in the wild image quality challenge database",
+          "venue": null,
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Guo",
+          "title": "Deepseek-r1: Incentivizing reasoning capability in llms via reinforcement learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "He",
+          "title": "Elic: Efficient learned image compression with unevenly grouped space-channel contextual adaptive coding",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Hosu",
+          "title": "Koniq-10k: An ecologically valid database for deep learning of blind image quality assessment",
+          "venue": "IEEE Transactions on Image Processing",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Jiang",
+          "title": "T2i-r1: Reinforcing image generation with collaborative semantic-level and token-level cot",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Jiang",
+          "title": "A survey on all-in-one image restoration: Taxonomy, evaluation and future trends",
+          "venue": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Jinjin",
+          "title": "Pipal: a large-scale image quality assessment dataset for perceptual image restoration",
+          "venue": "European conference on computer vision (Springer)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Ke",
+          "title": "Musiq: Multi-scale image quality transformer",
+          "venue": "Proceedings of the IEEE/CVF international conference on computer vision",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Larson",
+          "title": "Most apparent distortion: full-reference image quality assessment and the role of strategy",
+          "venue": "Journal of electronic imaging",
+          "year": 2010,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Mair: A locality-and continuity-preserving mamba for image restoration",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Imagine while reasoning in space: Multimodal visualization-of-thought",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Agiqa-3k: An open database for ai-generated image quality assessment",
+          "venue": "IEEE Transactions on Circuits and Systems for Video Technology",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Blip-2: Bootstrapping language-image pre-training with frozen image encoders and large language models",
+          "venue": "International conference on machine learning (PMLR)",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Q-insight: Understanding image quality via visual reinforcement learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Q-probe: Scaling image quality assessment to high resolution via context-aware agentic probing",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Investigate the low-level visual perception in vision-language based image quality assessment",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Liang",
+          "title": "Zoom-iqa: Image quality assessment with reliable region-aware reasoning",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Lin",
+          "title": "Kadid-10k: A large-scale artificially distorted iqa database",
+          "venue": "2019 Eleventh International Conference on Quality of Multimedia Experience (QoMEX)",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Lin",
+          "title": "Jarvisir: Elevating autonomous driving perception with intelligent image restoration",
+          "venue": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Thinking with visual abstract: Enhancing multimodal reasoning via visual abstraction",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Learned image compression with mixed transformer-cnn architectures",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Dog-iqa: Standard-guided zero-shot mllm for mix-grained image quality assessment",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Visual agentic reinforcement fine-tuning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Ma",
+          "title": "Learning a no-reference quality metric for single-image super-resolution",
+          "venue": "Computer Vision and Image Understanding",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Ma",
+          "title": "Bilevel fast scene adaptation for low-light image enhancement",
+          "venue": "International Journal of Computer Vision",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Mittal",
+          "title": "No-reference image quality assessment in the spatial domain",
+          "venue": "IEEE Transactions on image processing",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Mittal",
+          "title": "Making a \"completely blind\" image quality analyzer",
+          "venue": "IEEE Signal processing letters",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Su",
+          "title": "Blindly assess image quality in the wild guided by a self-adaptive hyper network",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Su",
+          "title": "Thinking with images for multimodal reasoning: Foundations, methods, and future frontiers",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Talebi",
+          "title": "Nima: Neural image assessment",
+          "venue": "IEEE transactions on image processing",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Robust-u1: Can mllms self-recover corrupted visual content for robust understanding?",
+          "venue": "Proceedings of the 43rd International Conference on Machine Learning (ICML)",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Hawk: Learning to understand open-world video anomalies",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Learning to remove wrinkled transparent film with polarized prior",
+          "venue": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Lpo: Towards accurate gui agent interaction via location preference optimization",
+          "venue": "Findings of the Association for Computational Linguistics: ACL 2026",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Intelligent remote sensing agents: A survey",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Touvron",
+          "title": "Llama: Open and efficient foundation language models",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Pixel reasoner: Incentivizing pixel-space reasoning with curiosity-driven reinforcement learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Exploring clip for assessing the look and feel of images",
+          "venue": "Proceedings of the AAAI conference on artificial intelligence",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Vrag-rl: Empower vision-perception-based rag for visually rich information understanding via iterative reasoning with reinforcement learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Visuothink: Empowering lvlm reasoning with multimodal tree search",
+          "venue": "Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Image quality assessment: from error visibility to structural similarity",
+          "venue": "IEEE transactions on image processing",
+          "year": 2004,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Q-instruct: Improving low-level visual abilities for multi-modality foundation models",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Q-align: Teaching lmms for visual scoring via discrete text-defined levels",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Visualquality-r1: Reasoning-induced image quality assessment via reinforcement learning to rank",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yan",
+          "title": "Hvi: A new color space for low-light image enhancement",
+          "venue": "Proceedings of the computer vision and pattern recognition conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yang",
+          "title": "Qwen3 technical report",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yang",
+          "title": "Lossy image compression with conditional diffusion models",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Yang",
+          "title": "Maniqa: Multi-dimension attention network for no-reference image quality assessment",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "You",
+          "title": "Teaching large language models to regress accurate image quality scores using score distribution",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "You",
+          "title": "Enhancing descriptive image quality assessment with a large-scale multi-modal dataset",
+          "venue": "IEEE Transactions on Image Processing",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "You",
+          "title": "Depicting beyond scores: Advancing image quality assessment through multi-modal language models",
+          "venue": "European Conference on Computer Vision (Springer)",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Cmmcot: Enhancing complex multi-image comprehension via multimodal chain-of-thought and memory augmentation",
+          "venue": "Proceedings of the AAAI Conference on Artificial Intelligence",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Blind image quality assessment using a deep bilinear convolutional neural network",
+          "venue": "IEEE Transactions on Circuits and Systems for Video Technology",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Zhao",
+          "title": "Cot-vla: Visual chain-of-thought reasoning for vision-language-action models",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zheng",
+          "title": "Deepeyes: Incentivizing \"thinking with images\" via reinforcement learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zhu",
+          "title": "Adaptive image quality assessment via teaching large multimodal model to compare",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2024,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "19363df4-0779-409e-bee7-6e21743c344d",
+      "pdf_path": "data/blobs/74e6689115c539db499f9d6153edecb364059926fd45402454f8210442444c5a.pdf",
+      "references": [
+        {
+          "author": "Buciluă",
+          "title": "Model compression",
+          "venue": "Proceedings of the 12th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, KDD '06",
+          "year": 2006,
+          "doi": null
+        },
+        {
+          "author": "Dean",
+          "title": "Large scale distributed deep networks",
+          "venue": "NIPS",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Dietterich",
+          "title": "Ensemble methods in machine learning",
+          "venue": "Multiple classifier systems (Springer)",
+          "year": 2000,
+          "doi": null
+        },
+        {
+          "author": "Hinton",
+          "title": "Deep neural networks for acoustic modeling in speech recognition: The shared views of four research groups",
+          "venue": "Signal Processing Magazine, IEEE",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Hinton",
+          "title": "Improving neural networks by preventing co-adaptation of feature detectors",
+          "venue": "arXiv",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Jacobs",
+          "title": "Adaptive mixtures of local experts",
+          "venue": "Neural computation",
+          "year": 1991,
+          "doi": null
+        },
+        {
+          "author": "Krizhevsky",
+          "title": "Imagenet classification with deep convolutional neural networks",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2012,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Learning small-size dnn with output-distribution-based criteria",
+          "venue": "Proceedings Interspeech 2014",
+          "year": 2014,
+          "doi": null
+        },
+        {
+          "author": "Srivastava",
+          "title": "Dropout: A simple way to prevent neural networks from overfitting",
+          "venue": "The Journal of Machine Learning Research",
+          "year": 2014,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "1ad32581-8974-4148-88b6-68f3fbd0ed99",
+      "pdf_path": "data/blobs/430fa5229c787e3c1792ee812027a2ba10f6515eab16a8957269736f46bdc989.pdf",
+      "references": [
+        {
+          "author": "Ahmad",
+          "title": "VideoMolmo: Spatio-temporal grounding meets pointing",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "An",
+          "title": "LLaVA-OneVision-1.5: Fully open framework for democratized multimodal training",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Athar",
+          "title": "ViCaS: A dataset for combining holistic and pixel-level video understanding using captions with grounded segmentation",
+          "venue": "CVPR",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Bai",
+          "title": "Qwen2.5-VL technical report",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Bai",
+          "title": "One token to seg them all: Language instructed reasoning segmentation in videos",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Carion",
+          "title": "SAM 3: Segment anything with concepts",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Chen",
+          "title": "CG-Bench: Clue-grounded question answering benchmark for long video understanding",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Cheng",
+          "title": "V-STaR: Benchmarking Video-LLMs on video spatio-temporal reasoning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Comanici",
+          "title": "Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Deng",
+          "title": "Motion-grounded video reasoning: Understanding and perceiving motion at pixel level",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Ding",
+          "title": "MeViS: A large-scale benchmark for video segmentation with motion expressions",
+          "venue": "Proceedings of the IEEE/CVF international conference on computer vision",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Feng",
+          "title": "Video-R1: Reinforcing video reasoning in MLLMs",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Gong",
+          "title": "Reinforcing video reasoning segmentation to think before it segments",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Grauman",
+          "title": "Ego4D: Around the world in 3,000 hours of egocentric video",
+          "venue": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Guo",
+          "title": "VTG-LLM: Integrating timestamp knowledge into video LLMs for enhanced video temporal grounding",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Han",
+          "title": "VideoEspresso: A large-scale chain-of-thought dataset for fine-grained video reasoning via core frame selection",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Hu",
+          "title": "LoRA: Low-rank adaptation of large language models",
+          "venue": "International Conference on Learning Representations",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Huang",
+          "title": "VTimeLLM: Empower LLM to grasp video moments",
+          "venue": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Jin",
+          "title": "InterRVOS: Interaction-aware referring video object segmentation",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Lei",
+          "title": "TVQA+: Spatio-temporal grounding for video question answering",
+          "venue": "Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics",
+          "year": 2020,
+          "doi": "10.18653/v1/2020.acl-main.730"
+        },
+        {
+          "author": "Li",
+          "title": "MVBench: A comprehensive multi-modal video understanding benchmark",
+          "venue": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "VideoChat-R1: Enhancing spatio-temporal perception via reinforcement fine-tuning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Discovering spatio-temporal rationales for video question answering",
+          "venue": "Proceedings of the IEEE/CVF International Conference on Computer Vision",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Liang",
+          "title": "Fine-grained spatiotemporal grounding on egocentric videos",
+          "venue": "Proceedings of the IEEE/CVF International Conference on Computer Vision",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Lin",
+          "title": "GLUS: Global-local reasoning unified into a single large language model for video segmentation",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "Improved baselines with visual instruction tuning",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Liu",
+          "title": "UniPixel: Unified object referring and segmentation for pixel-level visual reasoning",
+          "venue": "Advances in Neural Information Processing Systems (NeurIPS)",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Lu",
+          "title": "VITED: Video temporal evidence distillation",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Maaz",
+          "title": "VideoGPT+: Integrating image and video encoders for enhanced video understanding",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Meng",
+          "title": "Open-o3 Video: Grounded video reasoning with explicit spatio-temporal evidence",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Munasinghe",
+          "title": "VideoGLaMM: A large multimodal model for pixel-level visual grounding in videos",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "GPT-4o system card",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "OpenAI o3 model",
+          "venue": null,
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Patraucean",
+          "title": "Perception test: A diagnostic benchmark for multimodal video models",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Pont-Tuset",
+          "title": "The 2017 DAVIS challenge on video object segmentation",
+          "venue": "arXiv",
+          "year": 2017,
+          "doi": null
+        },
+        {
+          "author": "Qian",
+          "title": "Momentor: Advancing video large language model with fine-grained temporal reasoning",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Qwen Team",
+          "title": "Qwen3-VL: Sharper vision, deeper thought, broader action",
+          "venue": null,
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Ravi",
+          "title": "SAM 2: Segment anything in images and videos",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Seo",
+          "title": "URVOS: Unified referring video object segmentation network with a large-scale benchmark",
+          "venue": "European conference on computer vision (Springer)",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Sun",
+          "title": "SAMA: Towards multi-turn referential grounded video chat with large language models",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Towards open-vocabulary video instance segmentation",
+          "venue": "Proceedings of the IEEE/CVF international conference on computer vision",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "VGR: Visual grounded reasoning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "InternVL3.5: Advancing open-source multimodal models in versatility, reasoning, and efficiency",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Time-R1: Post-training large vision language model for temporal video grounding",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "STAIR: Spatial-temporal reasoning with auditable intermediate results for video question answering",
+          "venue": "Proceedings of the AAAI Conference on Artificial Intelligence",
+          "year": 2024,
+          "doi": "10.1609/aaai.v38i17.29890"
+        },
+        {
+          "author": "Wei",
+          "title": "Video-RTS: Rethinking reinforcement learning and test-time scaling for efficient and enhanced video reasoning",
+          "venue": "Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wei",
+          "title": "Chain-of-thought prompting elicits reasoning in large language models",
+          "venue": "Advances in neural information processing systems",
+          "year": 2022,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Star: A benchmark for situated reasoning in real-world videos",
+          "venue": "NeurIPS",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Number it: Temporal grounding videos like flipping manga",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Xiao",
+          "title": "NeXT-QA: Next phase of question-answering to explaining temporal actions",
+          "venue": "Proceedings of the IEEE/CVF conference on computer vision and pattern recognition",
+          "year": 2021,
+          "doi": null
+        },
+        {
+          "author": "Xiao",
+          "title": "Can I trust your answer? visually grounded video question answering",
+          "venue": "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Yan",
+          "title": "VISA: Reasoning video object segmentation via large language models",
+          "venue": "European Conference on Computer Vision (Springer)",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Yi",
+          "title": "CLEVRER: collision events for video representation and reasoning",
+          "venue": "ICLR",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "You",
+          "title": "Seg-R1: Segmentation can be surprisingly simple with reinforcement learning",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yuan",
+          "title": "Sa2VA: Marrying SAM 2 with LLaVA for dense grounded understanding of images and videos",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Yuan",
+          "title": "VideoRefer suite: Advancing spatial-temporal object understanding with video LLM",
+          "venue": "Proceedings of the Computer Vision and Pattern Recognition Conference",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "VideoLLaMA 3: Frontier multimodal foundation models for image and video understanding",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zhou",
+          "title": "STRefer: Empowering video LLMs with space-time referring and reasoning via synthetic instruction data",
+          "venue": "Proceedings of the IEEE/CVF International Conference on Computer Vision",
+          "year": 2025,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "1c20e020-01f4-4c87-83fc-115ee46aa91e",
+      "pdf_path": "data/blobs/e816899f5697a8f17c5928e8294eda72f82ac020dda0662372044a0cc6be4ddb.pdf",
+      "references": [
+        {
+          "author": "Yao",
+          "title": "ReAct: Synergizing reasoning and acting in language models",
+          "venue": "International Conference on Learning Representations",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Schick",
+          "title": "Toolformer: Language models can teach themselves to use tools",
+          "venue": "Advances in Neural Information Processing Systems",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "Li",
+          "title": "Clawsbench: Evaluating capability and safety of llm productivity agents in simulated workspaces",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "OpenClaw",
+          "title": "OpenClaw: Personal ai assistant",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Gao",
+          "title": "Agentscope 1.0: A developer-centric framework for building agentic applications",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Zhu",
+          "title": "Gisa: A benchmark for general information-seeking assistant",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Xie",
+          "title": "Osworld: Benchmarking multimodal agents for open-ended tasks in real computer environments",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "Theagentcompany: Benchmarking LLM agents on consequential real world tasks",
+          "venue": "The Thirty-ninth Conference on Neural Information Processing Systems Datasets and Benchmarks Track",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Wu",
+          "title": "Autogen: Enabling next-gen llm applications via multi-agent conversation",
+          "venue": "arXiv",
+          "year": 2023,
+          "doi": null
+        },
+        {
+          "author": "International Telecommunication Union",
+          "title": "Facts and figures 2024: Mobile phone ownership",
+          "venue": null,
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "Mobileagentbench: An efficient user-friendly benchmark for mobile llm agents",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "AgentCPM-GUI: Building mobile-use agents with reinforcement fine-tuning",
+          "venue": "Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing: System Demonstrations",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Ye",
+          "title": "Mobile-agent-v3: Fundamental agents for gui automation",
+          "venue": "arXiv",
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "OpenAI",
+          "title": "Codex CLI",
+          "venue": null,
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Anthropic",
+          "title": "Claude 3.7 Sonnet and Claude Code",
+          "venue": null,
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Google",
+          "title": "Gemini CLI: Your Open-Source AI Agent",
+          "venue": null,
+          "year": 2025,
+          "doi": null
+        },
+        {
+          "author": "Rawles",
+          "title": "Androidworld: A dynamic benchmarking environment for autonomous agents",
+          "venue": "arXiv",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Deng",
+          "title": "Mobile-bench: An evaluation benchmark for LLM-based mobile agents",
+          "venue": "Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+          "year": 2024,
+          "doi": null
+        },
+        {
+          "author": "Xu",
+          "title": "Mobile-agent-v3.5: Multi-platform fundamental gui agents",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "ApkClaw Team",
+          "title": "ApkClaw",
+          "venue": null,
+          "year": null,
+          "doi": null
+        },
+        {
+          "author": "MobileClaw",
+          "title": "MobileClaw: Fully autonomous mobile agent",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Du",
+          "title": "ClawMobile: Rethinking smartphone-native agentic systems",
+          "venue": "Proceedings of the Sixth European Workshop on Machine Learning and Systems",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Yoran",
+          "title": "AssistantBench: Can web agents solve realistic and time-consuming tasks?",
+          "venue": "Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing",
+          "year": 2024,
+          "doi": "10.18653/v1/2024.emnlp-main.505"
+        },
+        {
+          "author": "DeepSeek-AI",
+          "title": "Deepseek-v4: Towards highly efficient million-token context intelligence",
+          "venue": "arXiv",
+          "year": 2026,
+          "doi": null
+        },
+        {
+          "author": "Qwen Team",
+          "title": "Qwen3.7-Plus: Multimodal Agent Intelligence",
+          "venue": null,
+          "year": 2026,
+          "doi": null
+        }
+      ]
+    },
+    {
+      "paper_id": "1f78ffc8-5d3b-43d3-9c64-60882914e9c0",
+      "pdf_path": "data/blobs/9c370034ac348a3300c1bce236970981b049c4c13003d5852014b54ee1a1fec2.pdf",
+      "references": [
+        {
+          "author": "马利影",
+          "title": "基于卷积神经网络的手写体深度学习算法研究",
+          "venue": "计算机科学与应用",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Lei",
+          "title": "Acceleration of FPGA Based Convolutional Neural Network for Human Activity Classification Using Millimeter-Wave Radar",
+          "venue": "IEEE Access",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Mittal",
+          "title": "A survey of FPGA-based accelerators for convolutional neural networks",
+          "venue": "Neural computing & applications",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "Tang",
+          "title": "Optimization of Energy Efficiency for FPGA-Based Convolutional Neural Networks Accelerator",
+          "venue": "1st Tensor Polarized Solid Target Workshop",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "刘勤让",
+          "title": "利用参数稀疏性的卷积神经网络计算优化及其FPGA加速器设计",
+          "venue": "电子与信息学报",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "彭东",
+          "title": "浅述卷积神经网络的 FPGA 设计与优化",
+          "venue": "科学与信息化",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "杨一晨",
+          "title": "一种基于可编程逻辑器件的卷积神经网络协处理器设计",
+          "venue": "西安交通大学学报",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Zhao",
+          "title": "Real-time underwater image recognition with FPGA embedded system for convolutional neural network",
+          "venue": "Sensors",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Alawad",
+          "title": "Scalable FPGA Accelerator for Deep Convolutional Neural Networks with Stochastic Streaming",
+          "venue": "IEEE transactions on multi-scale computing systems",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Gong",
+          "title": "MALOC: A fully pipelined FPGA accelerator for convolutional neural networks with all layers mapped on chip",
+          "venue": "IEEE Transactions on Computer-Aided Design of Integrated Circuits and Systems",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "卢丽强",
+          "title": "面向卷积神经网络的 FPGA 设计",
+          "venue": "中国科学:信息科学",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "彭东",
+          "title": "浅述卷积神经网络的 FPGA 设计与优化",
+          "venue": "科学与信息化",
+          "year": 2020,
+          "doi": null
+        },
+        {
+          "author": "屈家丽",
+          "title": "语音识别中卷积神经网络的 FPGA 实现",
+          "venue": "微电子学与计算机",
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "吴艳霞",
+          "title": "深度学习 FPGA 加速器的进展与趋势",
+          "venue": "计算机学报",
+          "year": 2019,
+          "doi": null
+        },
+        {
+          "author": "Farabet",
+          "title": "CNP: An FPGA-based processor for Convolutional Networks",
+          "venue": "2009 International Conference on Field Programmable Logic and Applications",
+          "year": 2009,
+          "doi": null
+        },
+        {
+          "author": "Zhang",
+          "title": "Optimizing FPGA-based accelerator design for deep convolutional neural networks",
+          "venue": "Proceedings of the 2015 ACM/SIGDA International Symposium on Field-Programmable Gate Arrays",
+          "year": 2015,
+          "doi": null
+        },
+        {
+          "author": "Wang",
+          "title": "PipeCNN: an OpenCL-based FPGA accelerator for large-scale convolution neuron networks",
+          "venue": null,
+          "year": 2018,
+          "doi": null
+        },
+        {
+          "author": "Qiu",
+          "title": "Going deeper with embedded FPGA platform for convolutional neural network",
+          "venue": "Proceedings of the 2016 ACM/SIGDA International Symposium on Field-Programmable Gate Arrays",
+          "year": 2016,
+          "doi": null
+        }
+      ]
+    }
+  ]
+}
