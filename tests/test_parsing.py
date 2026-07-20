@@ -7,6 +7,7 @@ from pathlib import Path
 import fitz
 import httpx
 import pytest
+from tests.fixtures import reference_snippets
 
 from sciquery.parsing.base import RawReference, Section
 from sciquery.parsing.contexts import (
@@ -20,6 +21,7 @@ from sciquery.parsing.pymupdf_parser import (
     ParseTimeoutError,
     PyMuPdfParser,
     _clean_section_text,
+    _detect_sections,
     _heading_name,
 )
 from sciquery.parsing.references import (
@@ -153,6 +155,30 @@ def test_heading_name_numbered_non_common_heading() -> None:
     assert _heading_name("4. Trailing period.") is None
 
 
+def test_appendix_headings_end_references_section() -> None:
+    sections = _detect_sections(
+        [
+            [
+                "References",
+                "[1] Smith, J. 2020. A Real Paper. Journal.",
+                "Appendix A: Proofs",
+                "A Proof of Theorem 1",
+                "1. First consider Eq. (2) with 3.14 as a coefficient.",
+                "Case 3. The same argument appeared in 2024 dimensions.",
+            ]
+        ]
+    )
+
+    assert _heading_name("Appendix") == "Appendix"
+    assert _heading_name("Appendix A: Proofs") == "Appendix A"
+    assert _heading_name("A Proof of Theorem 1") == "Proof of Theorem 1"
+    assert _heading_name("B. Additional Results") == "Additional Results"
+    assert _heading_name("A.1 Extra Lemma") == "Extra Lemma"
+    assert _heading_name("A short ordinary sentence.") is None
+    assert sections[0].name == "References"
+    assert sections[0].text == "[1] Smith, J. 2020. A Real Paper. Journal."
+
+
 def test_clean_section_text_collapses_blank_line_paragraph_breaks() -> None:
     text = _clean_section_text(["First sentence.", "", "Second paragraph continues.", ""])
     assert text == "First sentence.\n\nSecond paragraph continues."
@@ -181,6 +207,114 @@ def test_reference_splitting_numbered_and_author_year_styles() -> None:
     assert numbered[0].extraction_confidence > 0.8
     assert len(author_year) == 2
     assert author_year[1].authors[0].startswith("Smith")
+
+
+def test_reference_splitting_rejects_inconsistent_proof_numbering() -> None:
+    proof = (
+        "1. First consider Eq. (2) with coefficient 3.14. "
+        "Case 3. The claim follows from the bound stated in 2024 dimensions. "
+        "By 1. we may repeat the argument for Eq. (7)."
+    )
+
+    assert extract_references(proof) == []
+
+    references = extract_references(
+        "[1] Smith, J. 2020. First Paper. Journal. "
+        "[2] Jones, K. 2021. Second Paper. Conference. "
+        "[3] Adams, R. 2022. Third Paper. Proceedings."
+    )
+    assert [reference.marker for reference in references] == ["[1]", "[2]", "[3]"]
+
+
+def test_reference_extraction_numeric_bracket_ignores_in_body_numbers() -> None:
+    # A ``Vol. 51.`` / page ranges inside entry bodies must not split entries or
+    # abort the numbered splitter (regression: real bibliographies were lost).
+    refs = extract_references(reference_snippets.NUMERIC_BRACKET)
+    assert [ref.marker for ref in refs] == ["[1]", "[2]", "[3]", "[4]"]
+    assert refs[0].title == (
+        "Embedding-based Query Expansion for Weighted Sequential Dependence Retrieval Model"
+    )
+    assert refs[2].title == "Relevance-based language models"
+    assert refs[3].year == 1995
+
+
+def test_reference_extraction_numeric_year_at_end_with_arxiv() -> None:
+    refs = extract_references(reference_snippets.NUMERIC_BRACKET_YEAR_AT_END)
+    assert [ref.marker for ref in refs] == ["[1]", "[2]", "[3]"]
+    assert refs[0].title == "SCIP: solving constraint integer programs"
+    assert refs[1].arxiv_id == "1908.02894"
+    assert refs[2].year == 1979
+
+
+def test_reference_extraction_bracket_author_year() -> None:
+    refs = extract_references(reference_snippets.BRACKET_AUTHOR_YEAR)
+    assert len(refs) == 3
+    assert refs[0].year == 2015
+    assert refs[0].title == (
+        "Eigencentrality based on dissimilarity measures reveals central nodes in complex networks"
+    )
+    assert refs[1].title == "node2vec: Scalable feature learning for networks"
+    # The bracket carries the first-author surname used to link/resolve.
+    assert refs[2].marker == "[Kipf 2017]"
+
+
+def test_reference_extraction_bracket_bare_year() -> None:
+    refs = extract_references(reference_snippets.BRACKET_BARE_YEAR)
+    assert [ref.year for ref in refs] == [2013, 1996, 2007]
+    assert refs[0].title == "Synthetic population generation without a sample"
+    assert refs[2].title == "An introduction to copulas"
+
+
+def test_reference_extraction_hanging_author_year_first() -> None:
+    refs = extract_references(reference_snippets.HANGING_AUTHOR_YEAR_FIRST)
+    assert len(refs) == 3
+    assert refs[0].title == "Towards a human-like open-domain chatbot"
+    assert refs[0].arxiv_id == "2001.09977"
+    assert refs[1].title == "The pushshift reddit dataset"
+    assert refs[2].year == 2015
+
+
+def test_reference_extraction_hanging_surname_initials_year_at_end() -> None:
+    refs = extract_references(reference_snippets.HANGING_SURNAME_INITIALS)
+    assert len(refs) == 3
+    assert refs[0].title == (
+        "Material recognition in the wild with the materials in context database"
+    )
+    assert [ref.arxiv_id for ref in refs] == ["1412.0623", "1406.2199", "1409.4842"]
+    assert refs[0].authors[0].startswith("Bell")
+
+
+def test_reference_extraction_springer_colon_author_block() -> None:
+    refs = extract_references(reference_snippets.NUMERIC_COLON_SPRINGER)
+    assert [ref.marker for ref in refs] == ["[1]", "[2]"]
+    assert refs[0].title == "Gpt-4 technical report"
+    assert refs[0].arxiv_id == "2303.08774"
+    # A title's own colon is preserved, not mistaken for the author boundary.
+    assert refs[1].title == "Hfm: A hybrid fusion method for underwater image enhancement"
+
+
+def test_reference_extraction_elsevier_comma_delimited() -> None:
+    refs = extract_references(reference_snippets.ELSEVIER_COMMA)
+    assert len(refs) == 2
+    assert refs[0].title == (
+        "The dual-sparse topic model: mining focused topics and focused terms in short text"
+    )
+    assert refs[0].authors[0].startswith("T. Lin")
+    assert refs[1].title == "Btm: Topic modeling over short texts"
+
+
+def test_reference_extraction_ieee_quoted_titles() -> None:
+    refs = extract_references(reference_snippets.IEEE_QUOTED)
+    assert len(refs) == 2
+    assert refs[0].title == "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
+    assert refs[1].title == (
+        "Efficient and Robust Approximate Nearest Neighbor Search Using "
+        "Hierarchical Navigable Small World Graphs"
+    )
+
+
+def test_reference_extraction_appendix_proof_yields_nothing() -> None:
+    assert extract_references(reference_snippets.APPENDIX_PROOF) == []
 
 
 @pytest.mark.parametrize(
