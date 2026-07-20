@@ -353,6 +353,14 @@ details.marginalia > summary:hover { color: var(--muted); }
 .library { border-right: 1px solid var(--hair); }
 .pane-head { flex: none; padding: 10px 12px; border-bottom: 1px solid var(--hair); }
 .pane-head input { width: 100%; font-size: 13px; }
+.lib-sort { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; }
+.lib-sort button {
+  font-size: 10.5px; color: var(--muted); white-space: nowrap;
+}
+.lib-sort button:hover { color: var(--ink); }
+.lib-sort button[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
+.lib-sort button span { font-family: var(--mono); }
+.lib-sort button[aria-pressed="false"] span { display: none; }
 .lib-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 8px; }
 .lib-item {
   display: block; width: 100%; text-align: left;

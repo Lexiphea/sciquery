@@ -23,8 +23,14 @@ COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-dev --extra queue
 
+COPY package.json package-lock.json tsconfig.json ./
+COPY frontend ./frontend
+RUN npm ci
+
 COPY src ./src
 COPY pi ./pi
+RUN npm run build:frontend \
+    && rm -rf node_modules
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --extra queue
 

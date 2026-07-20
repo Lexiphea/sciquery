@@ -27,6 +27,11 @@
         <div class="pane-head">
           <input id="lib-search" type="search" placeholder="Filter the library…"
                  autocomplete="off" aria-label="Filter papers">
+          <div class="lib-sort" role="group" aria-label="Sort papers">
+            <button type="button" data-sort="added" aria-pressed="true">Recently Added <span aria-hidden="true">↓</span></button>
+            <button type="button" data-sort="title" aria-pressed="false">Alphabetical <span aria-hidden="true">↑</span></button>
+            <button type="button" data-sort="published" aria-pressed="false">Date Published <span aria-hidden="true">↓</span></button>
+          </div>
         </div>
         <div id="lib-list" class="lib-list" role="listbox" aria-label="Papers"></div>
         <div class="lib-foot">

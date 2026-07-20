@@ -223,6 +223,28 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/missing").status_code == 404
 
 
+def test_papers_can_be_sorted_in_both_directions(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        for index, paper_id in enumerate(("p1", "p2", "p3", "p4"), start=1):
+            session.get(Paper, paper_id).created_at = datetime(2025, 1, index, tzinfo=UTC)
+        session.commit()
+
+    expected = {
+        "added": ["p1", "p2", "p3", "p4"],
+        "title": ["p4", "p2", "p1", "p3"],
+        "published": ["p4", "p2", "p1", "p3"],
+    }
+    for sort_by, ascending_ids in expected.items():
+        ascending = api_world.client.get(
+            "/papers", params={"sort_by": sort_by, "direction": "asc"}
+        ).json()
+        descending = api_world.client.get(
+            "/papers", params={"sort_by": sort_by, "direction": "desc"}
+        ).json()
+        assert [paper["paper_id"] for paper in ascending] == ascending_ids
+        assert [paper["paper_id"] for paper in descending] == list(reversed(ascending_ids))
+
+
 def test_paper_pdf_is_served_inline(api_world: ApiWorld) -> None:
     content = b"%PDF-1.4\ncontract test\n%%EOF"
     pdf_hash = api_world.state.blob_store.put(content)
@@ -978,6 +1000,17 @@ def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
     assert 'id="drawer"' in shell
     assert "/citations" in drawer_js
     assert "/cited-by" in drawer_js
+
+
+def test_frontend_exposes_library_sorting(api_world: ApiWorld) -> None:
+    shell = api_world.client.get("/").text
+    read_js = api_world.client.get("/static/js/read.js").text
+
+    assert 'data-sort="added"' in shell
+    assert 'data-sort="title"' in shell
+    assert 'data-sort="published"' in shell
+    assert "sort_by" in read_js
+    assert "direction" in read_js
 
 
 def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:

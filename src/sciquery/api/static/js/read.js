@@ -1,8 +1,96 @@
-// Read — the flagship view. Library sidebar, PDF.js viewer with a text
-// layer, and a per-paper streaming chat whose worklog narrates every tool
-// call. Citation chips are green when they jump inside the focused PDF and
-// blue when they point at another corpus paper.
-
+function record(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function errorMessage(error) { return error instanceof Error ? error.message : String(error); }
+function parsePaper(value) {
+    const item = record(value);
+    if (!item || typeof item.paper_id !== "string")
+        return null;
+    return {
+        paper_id: item.paper_id, title: typeof item.title === "string" ? item.title : item.paper_id,
+        authors: Array.isArray(item.authors) && item.authors.every((v) => typeof v === "string") ? item.authors : null,
+        year: typeof item.year === "number" ? item.year : null,
+        venue: typeof item.venue === "string" ? item.venue : null,
+        source: typeof item.source === "string" ? item.source : null,
+    };
+}
+function parsePapers(value) { return Array.isArray(value) ? value.map(parsePaper).filter((p) => p !== null) : []; }
+function parseConversation(value) {
+    const item = record(value);
+    return item && typeof item.id === "string" && typeof item.paper_id === "string"
+        ? { id: item.id, paper_id: item.paper_id, title: typeof item.title === "string" ? item.title : null,
+            updated_at: typeof item.updated_at === "string" ? item.updated_at : "" } : null;
+}
+function parseConversations(value) { return Array.isArray(value) ? value.map(parseConversation).filter((v) => v !== null) : []; }
+function parseCitation(value) {
+    const item = record(value);
+    if (!item)
+        return null;
+    const citation = {};
+    for (const key of ["marker", "source_id", "chunk_id", "paper_id", "section", "quote", "text", "snippet"])
+        if (typeof item[key] === "string")
+            citation[key] = item[key];
+    for (const key of ["page_start", "page_end"])
+        if (typeof item[key] === "number")
+            citation[key] = item[key];
+    return citation;
+}
+function parseStoredMessages(value) {
+    if (!Array.isArray(value))
+        return [];
+    const messages = [];
+    for (const raw of value) {
+        const item = record(raw);
+        if (!item || (item.role !== "user" && item.role !== "assistant") || typeof item.text !== "string")
+            continue;
+        const sources = Array.isArray(item.sources) ? item.sources.map(parseCitation).filter((v) => v !== null) : undefined;
+        const steps_summary = Array.isArray(item.steps_summary) ? item.steps_summary.flatMap((step) => {
+            const s = record(step);
+            if (!s || typeof s.type !== "string")
+                return [];
+            return [{ type: s.type, tool: typeof s.tool === "string" ? s.tool : undefined, query: typeof s.query === "string" ? s.query : undefined, summary: typeof s.summary === "string" ? s.summary : undefined }];
+        }) : undefined;
+        messages.push({ role: item.role, text: item.text, sources, steps_summary });
+    }
+    return messages;
+}
+function parseSseData(value) {
+    const item = record(value);
+    if (!item)
+        return {};
+    const data = {};
+    for (const key of ["stage", "message", "tool", "query", "summary", "text"])
+        if (typeof item[key] === "string")
+            data[key] = item[key];
+    if (Array.isArray(item.items))
+        data.items = item.items.flatMap((raw) => {
+            const paper = parsePaper(raw);
+            if (paper) {
+                const r = record(raw);
+                return [{ ...paper, score: typeof r?.score === "number" ? r.score : undefined }];
+            }
+            const citation = parseCitation(raw);
+            return citation ? [citation] : [];
+        });
+    for (const key of ["citations", "sources"])
+        if (Array.isArray(item[key]))
+            data[key] = item[key].map(parseCitation).filter((v) => v !== null);
+    return data;
+}
+function assertPdfJs(value) {
+    const module = record(value);
+    const workerOptions = module?.GlobalWorkerOptions;
+    const validWorkerOptions = workerOptions !== null &&
+        (typeof workerOptions === "object" || typeof workerOptions === "function");
+    if (!module || !validWorkerOptions || typeof module.getDocument !== "function" || typeof module.TextLayer !== "function")
+        throw new Error("Invalid PDF.js module");
+}
+function parseCreatedConversation(value) {
+    const item = record(value);
+    if (!item || typeof item.id !== "string")
+        throw new Error("The server returned an invalid conversation.");
+    return { id: item.id };
+}
 import { api, headOk, forgetHead, sseStream, ApiError } from "./api.js";
 import { $, el, esc, debounce, authorsLine, scrim, toast } from "./dom.js";
 import { renderMarkdown } from "./md.js";
@@ -10,1021 +98,1160 @@ import { Worklog } from "./worklog.js";
 import { wireDropzone } from "./upload.js";
 import { openPaperDrawer } from "./drawer.js";
 import { on } from "./bus.js";
-
 const STAGE_LABELS = {
-  thinking: "thinking",
-  searching_paper: "searching this paper",
-  searching_corpus: "searching the corpus",
-  drafting: "drafting",
+    thinking: "thinking",
+    searching_paper: "searching this paper",
+    searching_corpus: "searching the corpus",
+    drafting: "drafting",
 };
-
 let focusedId = null;
 let focusedMeta = null;
 let libraryLoaded = false;
-
 // ---------- PDF viewer state ----------
-let pdfjs = null;           // lazy-imported module
+let pdfjs = null; // lazy-imported module
 let pdfDoc = null;
-let pdfPaperId = null;      // which paper the current doc belongs to
-let pageWrappers = [];      // index 0 => page 1
-let baseWidth = 612;        // page 1 width at scale 1
+let pdfPaperId = null; // which paper the current doc belongs to
+let pageWrappers = []; // index 0 => page 1
+let baseWidth = 612; // page 1 width at scale 1
 let baseHeight = 792;
 let currentScale = 1;
 let fitMode = true;
 let observer = null;
-let renderSeq = 0;          // invalidates in-flight renders on reload/zoom
+let renderSeq = 0; // invalidates in-flight renders on reload/zoom
 const renderTasks = new Set(); // in-flight PDF.js RenderTasks, cancellable
-
 // ---------- chat state ----------
-const chats = new Map();    // paperId -> chat state (see chatState)
-
+const chats = new Map(); // paperId -> chat state (see chatState)
 // Tri-state feature flag for persistent conversations: null = unknown,
 // true = backend supports them, false = fall back to the stateless
 // {paper_id, messages[]} form (older backend, or non-pi provider).
 let persistent = null;
-
 function emptyState() {
-  return el(
-    '<div class="chat-empty">A conversation scoped to this paper.' +
-    '<span class="hint">Ask about methods, results, limitations…</span></div>'
-  );
+    return el('<div class="chat-empty">A conversation scoped to this paper.' +
+        '<span class="hint">Ask about methods, results, limitations…</span></div>');
 }
-
 function chatState(paperId) {
-  if (!chats.has(paperId)) {
-    const dom = el('<div class="chat-turns"></div>');
-    dom.appendChild(emptyState());
-    chats.set(paperId, {
-      messages: [],          // only maintained on the stateless code path
-      dom,
-      streaming: false,
-      controller: null,
-      conversationId: null,  // active persistent conversation, if any
-      conversations: [],     // this paper's conversations, newest first
-      hydrated: false,       // has the transcript been fetched for this paper?
-      hydration: null,       // in-flight hydrateChat promise
-    });
-  }
-  return chats.get(paperId);
+    if (!chats.has(paperId)) {
+        const dom = el('<div class="chat-turns"></div>');
+        dom.appendChild(emptyState());
+        chats.set(paperId, {
+            messages: [], // only maintained on the stateless code path
+            dom,
+            streaming: false,
+            controller: null,
+            conversationId: null, // active persistent conversation, if any
+            conversations: [], // this paper's conversations, newest first
+            hydrated: false, // has the transcript been fetched for this paper?
+            hydration: null, // in-flight hydrateChat promise
+        });
+    }
+    return chats.get(paperId);
 }
-
 function resetChatDom(st) {
-  st.dom.replaceChildren(emptyState());
+    st.dom.replaceChildren(emptyState());
 }
-
 // Relative, human date for the history menu.
 function relTime(iso) {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return "";
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "just now";
-  const m = Math.floor(s / 60); if (m < 60) return m + " min ago";
-  const h = Math.floor(m / 60); if (h < 24) return h + " h ago";
-  const d = Math.floor(h / 24); if (d < 7) return d + " d ago";
-  const w = Math.floor(d / 7); if (w < 5) return w + " w ago";
-  const mo = Math.floor(d / 30); if (mo < 12) return mo + " mo ago";
-  return Math.floor(d / 365) + " y ago";
+    if (!iso)
+        return "";
+    const t = new Date(iso).getTime();
+    if (Number.isNaN(t))
+        return "";
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60)
+        return "just now";
+    const m = Math.floor(s / 60);
+    if (m < 60)
+        return m + " min ago";
+    const h = Math.floor(m / 60);
+    if (h < 24)
+        return h + " h ago";
+    const d = Math.floor(h / 24);
+    if (d < 7)
+        return d + " d ago";
+    const w = Math.floor(d / 7);
+    if (w < 5)
+        return w + " w ago";
+    const mo = Math.floor(d / 30);
+    if (mo < 12)
+        return mo + " mo ago";
+    return Math.floor(d / 365) + " y ago";
 }
-
 // =====================================================================
 // Library
 // =====================================================================
-
 let libToken = 0; // discard out-of-order library search responses
-
+let librarySort = "added";
+let libraryDirection = "desc";
+const defaultSortDirections = { added: "desc", title: "asc", published: "desc" };
+function libraryPath(query) {
+    const params = new URLSearchParams({
+        limit: "50",
+        sort_by: librarySort,
+        direction: libraryDirection,
+    });
+    if (query)
+        params.set("query", query);
+    return "/papers?" + params.toString();
+}
+function updateSortButtons() {
+    document.querySelectorAll(".lib-sort button").forEach((button) => {
+        const active = button.dataset.sort === librarySort;
+        button.setAttribute("aria-pressed", String(active));
+        button.querySelector("span").textContent = libraryDirection === "asc" ? "↑" : "↓";
+        if (active) {
+            button.title = "Sorted " + (libraryDirection === "asc" ? "ascending" : "descending") + "; click to reverse";
+        }
+        else {
+            button.removeAttribute("title");
+        }
+    });
+}
+function changeLibrarySort(sortBy) {
+    if (sortBy === librarySort)
+        libraryDirection = libraryDirection === "asc" ? "desc" : "asc";
+    else {
+        librarySort = sortBy;
+        libraryDirection = defaultSortDirections[sortBy];
+    }
+    updateSortButtons();
+    loadLibrary($("lib-search").value.trim());
+}
 async function loadLibrary(query) {
-  const token = ++libToken;
-  const list = $("lib-list");
-  try {
-    const papers = await api("/papers?limit=50" + (query ? "&query=" + encodeURIComponent(query) : ""));
-    if (token !== libToken) return;
-    renderLibrary(papers || [], query);
-  } catch (e) {
-    if (token !== libToken) return;
-    list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(e.message) + "</div>"));
-  }
+    const token = ++libToken;
+    const list = $("lib-list");
+    try {
+        const papers = parsePapers(await api(libraryPath(query)));
+        if (token !== libToken)
+            return;
+        renderLibrary(papers, query);
+    }
+    catch (e) {
+        if (token !== libToken)
+            return;
+        list.innerHTML = "";
+        list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+    }
 }
-
 function renderLibrary(papers, query) {
-  const list = $("lib-list");
-  list.innerHTML = "";
-  if (!papers.length) {
-    list.appendChild(el('<div class="lib-empty">' +
-      (query ? "No papers match “" + esc(query) + "”." : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
-      "</div>"));
-    return;
-  }
-  for (const p of papers) {
-    const item = el(
-      '<button type="button" class="lib-item" role="option" aria-selected="false">' +
-      '<span class="li-title">' + esc(p.title || p.paper_id) + "</span>" +
-      '<span class="li-sub">' +
-      esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
-      "</span></button>"
-    );
-    item.dataset.paperId = p.paper_id;
-    if (p.paper_id === focusedId) item.setAttribute("aria-selected", "true");
-    item.addEventListener("click", () => requestFocus(p.paper_id, p));
-    list.appendChild(item);
-    markPdfBadge(item, p.paper_id);
-  }
+    const list = $("lib-list");
+    list.innerHTML = "";
+    if (!papers.length) {
+        list.appendChild(el('<div class="lib-empty">' +
+            (query ? "No papers match “" + esc(query) + "”." : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
+            "</div>"));
+        return;
+    }
+    for (const p of papers) {
+        const item = el('<button type="button" class="lib-item" role="option" aria-selected="false">' +
+            '<span class="li-title">' + esc(p.title || p.paper_id) + "</span>" +
+            '<span class="li-sub">' +
+            esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
+            "</span></button>");
+        item.dataset.paperId = p.paper_id;
+        if (p.paper_id === focusedId)
+            item.setAttribute("aria-selected", "true");
+        item.addEventListener("click", () => requestFocus(p.paper_id, p));
+        list.appendChild(item);
+        markPdfBadge(item, p.paper_id);
+    }
 }
-
 async function markPdfBadge(item, paperId) {
-  if (await headOk("/papers/" + encodeURIComponent(paperId) + "/pdf")) {
-    const sub = item.querySelector(".li-sub");
-    if (sub && !sub.querySelector(".li-pdf")) sub.appendChild(el('<span class="li-pdf">PDF</span>'));
-  }
+    if (await headOk("/papers/" + encodeURIComponent(paperId) + "/pdf")) {
+        const sub = item.querySelector(".li-sub");
+        if (sub && !sub.querySelector(".li-pdf"))
+            sub.appendChild(el('<span class="li-pdf">PDF</span>'));
+    }
 }
-
 function markSelected() {
-  $("lib-list").querySelectorAll(".lib-item").forEach((i) => {
-    i.setAttribute("aria-selected", String(i.dataset.paperId === focusedId));
-  });
+    $("lib-list").querySelectorAll(".lib-item").forEach((i) => {
+        i.setAttribute("aria-selected", String(i.dataset.paperId === focusedId));
+    });
 }
-
 // =====================================================================
 // Focusing a paper
 // =====================================================================
-
 // Switching focus while a stream is running aborts it — that is the only
 // destructive part (transcripts themselves persist per paper), so it is the
 // only case that asks first.
 function requestFocus(paperId, meta) {
-  if (paperId === focusedId) { closeOverlays(); return; }
-  const st = focusedId ? chats.get(focusedId) : null;
-  if (st && st.streaming &&
-      !window.confirm("A chat answer is still streaming for the focused paper. Switch anyway and stop it?")) {
-    return;
-  }
-  if (st && st.streaming && st.controller) st.controller.abort();
-  focusPaper(paperId, meta);
+    if (paperId === focusedId) {
+        closeOverlays();
+        return;
+    }
+    const st = focusedId ? chats.get(focusedId) : null;
+    if (st && st.streaming &&
+        !window.confirm("A chat answer is still streaming for the focused paper. Switch anyway and stop it?")) {
+        return;
+    }
+    if (st && st.streaming && st.controller)
+        st.controller.abort();
+    focusPaper(paperId, meta);
 }
-
 async function focusPaper(paperId, meta) {
-  focusedId = paperId;
-  focusedMeta = meta || null;
-  try { localStorage.setItem("sciquery.read.paper", paperId); } catch { /* private mode */ }
-  markSelected();
-  closeOverlays();
-
-  const title = $("reader-title");
-  title.textContent = (meta && meta.title) || paperId;
-  title.classList.add("focused");
-  if (!meta || !meta.title) {
-    api("/papers/" + encodeURIComponent(paperId))
-      .then((p) => { if (focusedId === paperId) { focusedMeta = p; title.textContent = p.title || paperId; } })
-      .catch(() => { /* keep the id */ });
-  }
-
-  swapChat(paperId);
-  hydrateChat(paperId);
-  await loadPdf(paperId);
+    focusedId = paperId;
+    focusedMeta = meta || null;
+    try {
+        localStorage.setItem("sciquery.read.paper", paperId);
+    }
+    catch { /* private mode */ }
+    markSelected();
+    closeOverlays();
+    const title = $("reader-title");
+    title.textContent = (meta && meta.title) || paperId;
+    title.classList.add("focused");
+    if (!meta || !meta.title) {
+        api("/papers/" + encodeURIComponent(paperId))
+            .then((value) => {
+            const p = parsePaper(value);
+            if (!p)
+                return;
+            if (focusedId === paperId) {
+                focusedMeta = p;
+                title.textContent = p.title || paperId;
+            }
+        })
+            .catch(() => { });
+    }
+    swapChat(paperId);
+    hydrateChat(paperId);
+    await loadPdf(paperId);
 }
-
 function swapChat(paperId) {
-  const log = $("chat-log");
-  closeHistoryMenu();
-  log.replaceChildren(chatState(paperId).dom);
-  updateChatHeader(paperId);
-  log.scrollTop = log.scrollHeight;
+    const log = $("chat-log");
+    closeHistoryMenu();
+    log.replaceChildren(chatState(paperId).dom);
+    updateChatHeader(paperId);
+    log.scrollTop = log.scrollHeight;
 }
-
 // Reflect the current paper's state in the panel header: the "New" button
 // only matters when there is something to clear, the history menu only when
 // there are past conversations.
 function updateChatHeader(paperId) {
-  const st = chats.get(paperId);
-  const hasTurns = !!(st && st.dom.querySelector(".turn"));
-  $("chat-clear").hidden = !hasTurns;
-  const convs = (st && st.conversations) || [];
-  $("chat-history").hidden = convs.length === 0;
+    const st = chats.get(paperId);
+    const hasTurns = !!(st && st.dom.querySelector(".turn"));
+    $("chat-clear").hidden = !hasTurns;
+    const convs = (st && st.conversations) || [];
+    $("chat-history").hidden = convs.length === 0;
 }
-
 // =====================================================================
 // PDF viewer
 // =====================================================================
-
 async function ensurePdfjs() {
-  if (pdfjs) return pdfjs;
-  pdfjs = await import("/static/vendor/pdfjs/pdf.min.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/static/vendor/pdfjs/pdf.worker.min.mjs";
-  return pdfjs;
+    if (pdfjs)
+        return pdfjs;
+    const imported = await import("/static/vendor/pdfjs/pdf.min.mjs");
+    assertPdfJs(imported);
+    imported.GlobalWorkerOptions.workerSrc = "/static/vendor/pdfjs/pdf.worker.min.mjs";
+    pdfjs = imported;
+    return imported;
 }
-
 function cancelRenderTasks() {
-  for (const t of renderTasks) {
-    try { t.cancel(); } catch { /* already settled */ }
-  }
-  renderTasks.clear();
+    for (const t of renderTasks) {
+        try {
+            t.cancel();
+        }
+        catch { /* already settled */ }
+    }
+    renderTasks.clear();
 }
-
 function clearViewer() {
-  renderSeq += 1;
-  cancelRenderTasks();
-  if (observer) { observer.disconnect(); observer = null; }
-  if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; }
-  pdfPaperId = null;
-  pageWrappers = [];
-  $("pdf-pages").innerHTML = "";
-  $("page-ind").hidden = true;
-  $("zoom-tools").hidden = true;
-  $("reader-state").innerHTML = "";
+    renderSeq += 1;
+    cancelRenderTasks();
+    if (observer) {
+        observer.disconnect();
+        observer = null;
+    }
+    if (pdfDoc) {
+        pdfDoc.destroy().catch(() => { });
+        pdfDoc = null;
+    }
+    pdfPaperId = null;
+    pageWrappers = [];
+    $("pdf-pages").innerHTML = "";
+    $("page-ind").hidden = true;
+    $("zoom-tools").hidden = true;
+    $("reader-state").innerHTML = "";
 }
-
 function readerState(html) {
-  const node = $("reader-state");
-  node.innerHTML = html;
-  return node;
+    const node = $("reader-state");
+    node.innerHTML = html;
+    return node;
 }
-
 async function loadPdf(paperId) {
-  clearViewer();
-  readerState('<span class="mono" style="color:var(--muted);font-size:12px">▸ opening the pdf…</span>');
-  let lib;
-  try {
-    lib = await ensurePdfjs();
-  } catch {
-    readerState('<span class="big">The PDF engine failed to load.</span>' +
-      "<p>/static/vendor/pdfjs/ is missing or broken. The library and chat still work.</p>");
-    return;
-  }
-  let doc;
-  try {
-    doc = await lib.getDocument({ url: "/papers/" + encodeURIComponent(paperId) + "/pdf" }).promise;
-  } catch (e) {
-    if (focusedId !== paperId) return;
-    showNoPdfState(paperId, e);
-    return;
-  }
-  if (focusedId !== paperId) { doc.destroy().catch(() => {}); return; }
-
-  pdfDoc = doc;
-  pdfPaperId = paperId;
-  const page1 = await doc.getPage(1);
-  const vp1 = page1.getViewport({ scale: 1 });
-  baseWidth = vp1.width;
-  baseHeight = vp1.height;
-  fitMode = true;
-  currentScale = fitScale();
-
-  readerState("");
-  $("zoom-tools").hidden = false;
-  const ind = $("page-ind");
-  ind.hidden = false;
-  ind.textContent = "p. 1 / " + doc.numPages;
-
-  buildPages();
+    clearViewer();
+    readerState('<span class="mono" style="color:var(--muted);font-size:12px">▸ opening the pdf…</span>');
+    let lib;
+    try {
+        lib = await ensurePdfjs();
+    }
+    catch {
+        readerState('<span class="big">The PDF engine failed to load.</span>' +
+            "<p>/static/vendor/pdfjs/ is missing or broken. The library and chat still work.</p>");
+        return;
+    }
+    let doc;
+    try {
+        doc = await lib.getDocument({ url: "/papers/" + encodeURIComponent(paperId) + "/pdf" }).promise;
+    }
+    catch (e) {
+        if (focusedId !== paperId)
+            return;
+        showNoPdfState(paperId, e);
+        return;
+    }
+    if (focusedId !== paperId) {
+        doc.destroy().catch(() => { });
+        return;
+    }
+    pdfDoc = doc;
+    pdfPaperId = paperId;
+    const page1 = await doc.getPage(1);
+    const vp1 = page1.getViewport({ scale: 1 });
+    baseWidth = vp1.width;
+    baseHeight = vp1.height;
+    fitMode = true;
+    currentScale = fitScale();
+    readerState("");
+    $("zoom-tools").hidden = false;
+    const ind = $("page-ind");
+    ind.hidden = false;
+    ind.textContent = "p. 1 / " + doc.numPages;
+    buildPages();
 }
-
 function showNoPdfState(paperId, err) {
-  const missing = err && (err.status === 404 || /missing/i.test(String(err && err.name)) ||
-    /404|missing|unexpected server response/i.test(String(err && err.message)));
-  const node = readerState(
-    '<span class="big">' + (missing ? "No PDF stored for this paper." : "Could not open this PDF.") + "</span>" +
-    "<p>" + (missing
-      ? "The record is in the corpus, but there is no file to render. Upload the paper's PDF to read it here — it is ingested like any other upload."
-      : esc((err && err.message) || "Unknown error") + "</p><p>You can retry, or upload a fresh copy.") +
-    '</p><div class="actions"></div>'
-  );
-  const actions = node.querySelector(".actions");
-  const uploadBtn = el('<button type="button" class="btn primary">Upload a PDF</button>');
-  uploadBtn.addEventListener("click", () => $("read-file").click());
-  actions.appendChild(uploadBtn);
-  if (!missing) {
-    const retry = el('<button type="button" class="btn ghost">Retry</button>');
-    retry.addEventListener("click", () => loadPdf(paperId));
-    actions.appendChild(retry);
-  }
+    const details = record(err);
+    const message = errorMessage(err);
+    const missing = details?.status === 404 || /missing/i.test(String(details?.name ?? "")) ||
+        /404|missing|unexpected server response/i.test(message);
+    const node = readerState('<span class="big">' + (missing ? "No PDF stored for this paper." : "Could not open this PDF.") + "</span>" +
+        "<p>" + (missing
+        ? "The record is in the corpus, but there is no file to render. Upload the paper's PDF to read it here — it is ingested like any other upload."
+        : esc(message || "Unknown error") + "</p><p>You can retry, or upload a fresh copy.") +
+        '</p><div class="actions"></div>');
+    const actions = node.querySelector(".actions");
+    if (!actions)
+        return;
+    const uploadBtn = el('<button type="button" class="btn primary">Upload a PDF</button>');
+    uploadBtn.addEventListener("click", () => $("read-file").click());
+    actions.appendChild(uploadBtn);
+    if (!missing) {
+        const retry = el('<button type="button" class="btn ghost">Retry</button>');
+        retry.addEventListener("click", () => loadPdf(paperId));
+        actions.appendChild(retry);
+    }
 }
-
 function fitScale() {
-  const avail = Math.max(320, $("pdf-scroll").clientWidth - 48);
-  return Math.min(2.4, Math.max(0.4, avail / baseWidth));
+    const avail = Math.max(320, $("pdf-scroll").clientWidth - 48);
+    return Math.min(2.4, Math.max(0.4, avail / baseWidth));
 }
-
 function buildPages() {
-  const seq = ++renderSeq;
-  cancelRenderTasks();
-  const container = $("pdf-pages");
-  container.innerHTML = "";
-  pageWrappers = [];
-  if (observer) observer.disconnect();
-  observer = new IntersectionObserver(onIntersect, { root: $("pdf-scroll"), rootMargin: "600px 0px" });
-
-  for (let n = 1; n <= pdfDoc.numPages; n++) {
-    const w = el('<div class="pdf-page" data-page="' + n + '"><span class="page-no">' + n + "</span></div>");
-    w.style.width = Math.round(baseWidth * currentScale) + "px";
-    w.style.height = Math.round(baseHeight * currentScale) + "px";
-    w.__page = n;
-    w.__rendered = false;
-    w.__seq = seq;
-    container.appendChild(w);
-    pageWrappers.push(w);
-    observer.observe(w);
-  }
+    const seq = ++renderSeq;
+    cancelRenderTasks();
+    const container = $("pdf-pages");
+    container.innerHTML = "";
+    pageWrappers = [];
+    if (observer)
+        observer.disconnect();
+    observer = new IntersectionObserver(onIntersect, { root: $("pdf-scroll"), rootMargin: "600px 0px" });
+    const doc = pdfDoc;
+    if (!doc)
+        return;
+    for (let n = 1; n <= doc.numPages; n++) {
+        const w = el('<div class="pdf-page" data-page="' + n + '"><span class="page-no">' + n + "</span></div>");
+        w.style.width = Math.round(baseWidth * currentScale) + "px";
+        w.style.height = Math.round(baseHeight * currentScale) + "px";
+        w.__page = n;
+        w.__rendered = false;
+        w.__seq = seq;
+        container.appendChild(w);
+        pageWrappers.push(w);
+        observer.observe(w);
+    }
 }
-
 function onIntersect(entries) {
-  for (const entry of entries) {
-    if (entry.isIntersecting) renderPage(entry.target);
-  }
+    for (const entry of entries) {
+        if (entry.isIntersecting && entry.target instanceof HTMLDivElement)
+            renderPage(entry.target);
+    }
 }
-
 async function renderPage(wrapper) {
-  if (wrapper.__rendered || !pdfDoc) return;
-  wrapper.__rendered = true;
-  const seq = wrapper.__seq;
-  const n = wrapper.__page;
-  let page;
-  try { page = await pdfDoc.getPage(n); } catch { return; }
-  if (seq !== renderSeq) return;
-
-  const viewport = page.getViewport({ scale: currentScale });
-  wrapper.style.width = Math.round(viewport.width) + "px";
-  wrapper.style.height = Math.round(viewport.height) + "px";
-  wrapper.style.setProperty("--scale-factor", String(viewport.scale));
-
-  const canvas = document.createElement("canvas");
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(viewport.width * ratio);
-  canvas.height = Math.floor(viewport.height * ratio);
-  canvas.style.width = Math.round(viewport.width) + "px";
-  canvas.style.height = Math.round(viewport.height) + "px";
-  const ctx = canvas.getContext("2d");
-
-  const task = page.render({ canvasContext: ctx, viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null });
-  renderTasks.add(task);
-  try {
-    await task.promise;
-  } catch {
-    return; // cancelled (zoom churn) or failed — either way, drop this page
-  } finally {
-    renderTasks.delete(task);
-  }
-  if (seq !== renderSeq) return;
-  wrapper.appendChild(canvas);
-
-  // Text layer for selection.
-  try {
-    const textDiv = el('<div class="textLayer"></div>');
-    const layer = new pdfjs.TextLayer({
-      textContentSource: page.streamTextContent(),
-      container: textDiv,
-      viewport,
-    });
-    await layer.render();
-    if (seq !== renderSeq) return;
-    wrapper.appendChild(textDiv);
-  } catch { /* selection unavailable; the page still renders */ }
+    if (wrapper.__rendered || !pdfDoc)
+        return;
+    wrapper.__rendered = true;
+    const seq = wrapper.__seq;
+    const n = wrapper.__page;
+    let page;
+    try {
+        page = await pdfDoc.getPage(n);
+    }
+    catch {
+        return;
+    }
+    if (seq !== renderSeq)
+        return;
+    const viewport = page.getViewport({ scale: currentScale });
+    wrapper.style.width = Math.round(viewport.width) + "px";
+    wrapper.style.height = Math.round(viewport.height) + "px";
+    wrapper.style.setProperty("--scale-factor", String(viewport.scale));
+    const canvas = document.createElement("canvas");
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(viewport.width * ratio);
+    canvas.height = Math.floor(viewport.height * ratio);
+    canvas.style.width = Math.round(viewport.width) + "px";
+    canvas.style.height = Math.round(viewport.height) + "px";
+    const ctx = canvas.getContext("2d");
+    if (!ctx)
+        return;
+    const task = page.render({ canvasContext: ctx, viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null });
+    renderTasks.add(task);
+    try {
+        await task.promise;
+    }
+    catch {
+        return; // cancelled (zoom churn) or failed — either way, drop this page
+    }
+    finally {
+        renderTasks.delete(task);
+    }
+    if (seq !== renderSeq)
+        return;
+    wrapper.appendChild(canvas);
+    // Text layer for selection.
+    try {
+        const textDiv = el('<div class="textLayer"></div>');
+        const lib = pdfjs;
+        if (!lib)
+            return;
+        const layer = new lib.TextLayer({
+            textContentSource: page.streamTextContent(),
+            container: textDiv,
+            viewport,
+        });
+        await layer.render();
+        if (seq !== renderSeq)
+            return;
+        wrapper.appendChild(textDiv);
+    }
+    catch { /* selection unavailable; the page still renders */ }
 }
-
 function rescale(newScale, keepFit) {
-  if (!pdfDoc) return;
-  currentScale = Math.min(3, Math.max(0.3, newScale));
-  fitMode = !!keepFit;
-  const scrollEl = $("pdf-scroll");
-  const anchor = currentPage();
-  buildPages();
-  const target = pageWrappers[anchor - 1];
-  if (target) scrollEl.scrollTop = target.offsetTop - 18;
+    if (!pdfDoc)
+        return;
+    currentScale = Math.min(3, Math.max(0.3, newScale));
+    fitMode = !!keepFit;
+    const scrollEl = $("pdf-scroll");
+    const anchor = currentPage();
+    buildPages();
+    const target = pageWrappers[anchor - 1];
+    if (target)
+        scrollEl.scrollTop = target.offsetTop - 18;
 }
-
 function currentPage() {
-  const scrollEl = $("pdf-scroll");
-  const y = scrollEl.scrollTop + scrollEl.clientHeight * 0.35;
-  let cur = 1;
-  for (const w of pageWrappers) {
-    if (w.offsetTop <= y) cur = w.__page;
-    else break;
-  }
-  return cur;
+    const scrollEl = $("pdf-scroll");
+    const y = scrollEl.scrollTop + scrollEl.clientHeight * 0.35;
+    let cur = 1;
+    for (const w of pageWrappers) {
+        if (w.offsetTop <= y)
+            cur = w.__page;
+        else
+            break;
+    }
+    return cur;
 }
-
 export function jumpToPage(n) {
-  if (!pageWrappers.length) return;
-  const w = pageWrappers[Math.min(Math.max(1, n), pageWrappers.length) - 1];
-  w.scrollIntoView({ behavior: "smooth", block: "start" });
-  w.classList.remove("flash");
-  void w.offsetWidth;
-  w.classList.add("flash");
+    if (!pageWrappers.length)
+        return;
+    const w = pageWrappers[Math.min(Math.max(1, n), pageWrappers.length) - 1];
+    w.scrollIntoView({ behavior: "smooth", block: "start" });
+    w.classList.remove("flash");
+    void w.offsetWidth;
+    w.classList.add("flash");
 }
-
 // =====================================================================
 // Chat
 // =====================================================================
-
 function stageStatus(wl, data) {
-  const label = data.message || STAGE_LABELS[data.stage] || data.stage || "working";
-  wl.status(label);
+    const knownStage = data.stage && data.stage in STAGE_LABELS ? STAGE_LABELS[data.stage] : undefined;
+    wl.status(data.message || knownStage || data.stage || "working");
 }
-
-function passageDetail(items) {
-  const box = el("<span></span>");
-  for (const it of (items || []).slice(0, 6)) {
-    const loc = "p. " + (it.page_start ?? "?") +
-      (it.page_end && it.page_end !== it.page_start ? "–" + it.page_end : "") +
-      (it.section ? " · " + it.section : "");
-    const row = el('<button type="button" class="passage-row"><span class="p-loc">' + esc(loc) + "</span>" +
-      esc(String(it.snippet || "").slice(0, 160)) + "</button>");
-    row.addEventListener("click", () => { if (it.page_start) jumpToPage(it.page_start); });
-    box.appendChild(row);
-  }
-  return box;
+function passageDetail(items = []) {
+    const box = el("<span></span>");
+    for (const it of items.filter((item) => !("title" in item)).slice(0, 6)) {
+        const loc = "p. " + (it.page_start ?? "?") +
+            (it.page_end && it.page_end !== it.page_start ? "–" + it.page_end : "") +
+            (it.section ? " · " + it.section : "");
+        const row = el('<button type="button" class="passage-row"><span class="p-loc">' + esc(loc) + "</span>" +
+            esc(String(it.snippet || "").slice(0, 160)) + "</button>");
+        row.addEventListener("click", () => {
+            if (it.page_start)
+                jumpToPage(it.page_start);
+        });
+        box.appendChild(row);
+    }
+    return box;
 }
-
-function corpusDetail(items) {
-  const box = el("<span></span>");
-  for (const it of (items || []).slice(0, 5)) {
-    const card = el(
-      '<span class="corpus-card"><span class="cc-title">' + esc(it.title || it.paper_id) + "</span>" +
-      '<span class="cc-sub">' +
-      esc([authorsLine(it.authors, 2), it.year].filter(Boolean).join(" · ")) +
-      (typeof it.score === "number" ? ' · <span class="mono">' + it.score.toFixed(3) + "</span>" : "") +
-      "</span></span>"
-    );
-    const open = el('<button type="button" class="cc-open">Open in reader</button>');
-    open.addEventListener("click", () => requestFocus(it.paper_id));
-    card.appendChild(open);
-    box.appendChild(card);
-  }
-  return box;
+function corpusDetail(items = []) {
+    const box = el("<span></span>");
+    for (const it of items.filter((item) => "title" in item).slice(0, 5)) {
+        const card = el('<span class="corpus-card"><span class="cc-title">' + esc(it.title || it.paper_id) + "</span>" +
+            '<span class="cc-sub">' +
+            esc([authorsLine(it.authors, 2), it.year].filter(Boolean).join(" · ")) +
+            (typeof it.score === "number" ? ' · <span class="mono">' + it.score.toFixed(3) + "</span>" : "") +
+            "</span></span>");
+        const open = el('<button type="button" class="cc-open">Open in reader</button>');
+        open.addEventListener("click", () => requestFocus(it.paper_id));
+        card.appendChild(open);
+        box.appendChild(card);
+    }
+    return box;
 }
-
 // Extract the `[S#]` citation markers referenced in a chat answer's text.
 function markerSet(text) {
-  return new Set(Array.from(String(text || "").matchAll(/\[(S\d+)\]/g), (m) => m[1]));
+    return new Set(Array.from(text.matchAll(/\[(S\d+)\]/g), (m) => m[1]).filter((marker) => marker !== undefined));
 }
-
 // Filter citation/source items down to those whose marker (or legacy
 // source_id) key is actually referenced by `text`'s [S#] markers.
-function citationsFor(text, items) {
-  const markers = markerSet(text);
-  return (items || []).filter((c) => markers.has(c.marker || c.source_id));
-}
-
-function renderChatAnswer(turn, data) {
-  const citations = citationsFor(data.text, data.citations || data.sources);
-  const byMarker = new Map(citations.map((c) => [c.marker || c.source_id, c]));
-  const ans = el('<div class="turn-a"></div>');
-  ans.innerHTML = renderMarkdown(data.text, { validMarker: (m) => byMarker.has(m) });
-  ans.querySelectorAll(".cite[data-marker]").forEach((chip) => {
-    const cit = byMarker.get(chip.dataset.marker);
-    if (!cit) return;
-    const inPaper = !cit.paper_id || cit.paper_id === pdfPaperId;
-    if (!inPaper) chip.classList.add("xref");
-    if (cit.quote) chip.title = "“" + cit.quote + "”";
-    chip.addEventListener("click", () => {
-      if (inPaper && cit.page_start) jumpToPage(cit.page_start);
-      else if (!inPaper) openPaperDrawer(cit.paper_id);
+function citationsFor(text, items = []) {
+    const markers = markerSet(text);
+    return items.filter((c) => {
+        const marker = c.marker || c.source_id;
+        return marker !== undefined && markers.has(marker);
     });
-  });
-  turn.appendChild(ans);
 }
-
+function renderChatAnswer(turn, data) {
+    const citations = citationsFor(data.text, data.citations || data.sources);
+    const byMarker = new Map(citations.flatMap((c) => {
+        const marker = c.marker || c.source_id;
+        return marker ? [[marker, c]] : [];
+    }));
+    const ans = el('<div class="turn-a"></div>');
+    ans.innerHTML = renderMarkdown(data.text, { validMarker: (marker) => byMarker.has(marker) });
+    ans.querySelectorAll(".cite[data-marker]").forEach((chip) => {
+        const marker = chip.dataset.marker;
+        const cit = marker ? byMarker.get(marker) : undefined;
+        if (!cit)
+            return;
+        const inPaper = !cit.paper_id || cit.paper_id === pdfPaperId;
+        if (!inPaper)
+            chip.classList.add("xref");
+        if (cit.quote)
+            chip.title = "“" + cit.quote + "”";
+        chip.addEventListener("click", () => {
+            if (inPaper && cit.page_start)
+                jumpToPage(cit.page_start);
+            else if (!inPaper && cit.paper_id)
+                openPaperDrawer(cit.paper_id);
+        });
+    });
+    turn.appendChild(ans);
+}
 function chatError(turn, message, onRetry) {
-  const box = el('<div class="turn-err">' + esc(message) +
-    '<br><button type="button" class="retry">Try again</button></div>');
-  box.querySelector(".retry").addEventListener("click", () => { box.remove(); onRetry(); });
-  turn.appendChild(box);
+    const box = el('<div class="turn-err">' + esc(message) +
+        '<br><button type="button" class="retry">Try again</button></div>');
+    box.querySelector(".retry")?.addEventListener("click", () => { box.remove(); onRetry(); });
+    turn.appendChild(box);
 }
-
 function friendlyStreamError(e) {
-  if (e instanceof ApiError && e.status === 404) {
-    return "Chat isn't available on this server yet — the /chat/stream endpoint hasn't been deployed. The reader and library still work.";
-  }
-  if (e && e.name === "AbortError") return "Stopped.";
-  return "The stream broke: " + ((e && e.message) || "unknown error");
+    if (e instanceof ApiError && e.status === 404) {
+        return "Chat isn't available on this server yet — the /chat/stream endpoint hasn't been deployed. The reader and library still work.";
+    }
+    if (e instanceof DOMException && e.name === "AbortError")
+        return "Stopped.";
+    return "The stream broke: " + errorMessage(e);
 }
-
 // =====================================================================
 // Persistent conversations
 // =====================================================================
-
 // A stored assistant message keeps `sources` (each with a `source_id`
 // marker); reshape them into the citation form renderChatAnswer expects.
 function citationsFromSources(sources, text) {
-  if (!Array.isArray(sources)) return [];
-  return citationsFor(text, sources).map((s) => ({
-    marker: s.marker || s.source_id,
-    chunk_id: s.chunk_id,
-    paper_id: s.paper_id,
-    page_start: s.page_start,
-    page_end: s.page_end,
-    quote: s.quote || (s.text ? String(s.text).slice(0, 200) : undefined),
-  }));
+    if (!Array.isArray(sources))
+        return [];
+    return citationsFor(text, sources).map((s) => ({
+        marker: s.marker || s.source_id,
+        chunk_id: s.chunk_id,
+        paper_id: s.paper_id,
+        page_start: s.page_start,
+        page_end: s.page_end,
+        quote: s.quote || (s.text ? String(s.text).slice(0, 200) : undefined),
+    }));
 }
-
 // Render a stored steps_summary as the quiet, collapsed marginalia a finished
 // live worklog leaves behind.
-function renderStoredSteps(turn, steps) {
-  const rows = [];
-  let pending = null;
-  for (const s of steps || []) {
-    if (!s) continue;
-    if (s.type === "tool_start") pending = { tool: s.tool, query: s.query, summary: null };
-    else if (s.type === "tool_result") {
-      rows.push({ tool: s.tool || (pending && pending.tool), query: pending && pending.query, summary: s.summary });
-      pending = null;
+function renderStoredSteps(turn, steps = []) {
+    const rows = [];
+    let pending = null;
+    for (const s of steps || []) {
+        if (!s)
+            continue;
+        if (s.type === "tool_start")
+            pending = { tool: s.tool, query: s.query, summary: null };
+        else if (s.type === "tool_result") {
+            rows.push({ tool: s.tool || (pending && pending.tool), query: pending && pending.query, summary: s.summary });
+            pending = null;
+        }
     }
-  }
-  if (!rows.length) {
-    for (const s of steps || []) if (s && s.type === "tool_start") rows.push({ tool: s.tool, query: s.query });
-  }
-  const n = rows.length;
-  if (!n) return;
-  const wrap = el('<div class="worklog"></div>');
-  const det = el(
-    '<details class="marginalia"><summary>§ ' + n + " step" + (n === 1 ? "" : "s") +
-    '</summary><div class="marginalia-steps"></div></details>'
-  );
-  const stepsEl = det.querySelector(".marginalia-steps");
-  for (const r of rows) {
-    const label = r.summary || (r.query
-      ? (r.tool === "search_corpus" ? "searched the corpus for " : "searched this paper for ") + "“" + r.query + "”"
-      : (r.tool || "tool") + " completed");
-    stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
-  }
-  wrap.appendChild(det);
-  turn.appendChild(wrap);
+    if (!rows.length) {
+        for (const s of steps || [])
+            if (s && s.type === "tool_start")
+                rows.push({ tool: s.tool, query: s.query });
+    }
+    const n = rows.length;
+    if (!n)
+        return;
+    const wrap = el('<div class="worklog"></div>');
+    const det = el('<details class="marginalia"><summary>§ ' + n + " step" + (n === 1 ? "" : "s") +
+        '</summary><div class="marginalia-steps"></div></details>');
+    const stepsEl = det.querySelector(".marginalia-steps");
+    if (!stepsEl)
+        return;
+    for (const r of rows) {
+        const label = r.summary || (r.query
+            ? (r.tool === "search_corpus" ? "searched the corpus for " : "searched this paper for ") + "“" + r.query + "”"
+            : (r.tool || "tool") + " completed");
+        stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
+    }
+    wrap.appendChild(det);
+    turn.appendChild(wrap);
 }
-
 // Rebuild the panel from a stored transcript (ordered user/assistant messages).
 function renderTranscript(paperId, messages) {
-  const st = chatState(paperId);
-  st.dom.innerHTML = "";
-  if (!messages || !messages.length) { st.dom.appendChild(emptyState()); return; }
-  let turn = null;
-  for (const m of messages) {
-    if (m.role === "user") {
-      turn = el('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
-      st.dom.appendChild(turn);
-    } else if (m.role === "assistant") {
-      if (!turn) { turn = el('<div class="turn"></div>'); st.dom.appendChild(turn); }
-      if (Array.isArray(m.steps_summary) && m.steps_summary.length) renderStoredSteps(turn, m.steps_summary);
-      renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
-      turn = null;
+    const st = chatState(paperId);
+    st.dom.innerHTML = "";
+    if (!messages || !messages.length) {
+        st.dom.appendChild(emptyState());
+        return;
     }
-  }
-  if (focusedId === paperId) {
-    const log = $("chat-log");
-    log.scrollTop = log.scrollHeight;
-  }
+    let turn = null;
+    for (const m of messages) {
+        if (m.role === "user") {
+            turn = el('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
+            st.dom.appendChild(turn);
+        }
+        else if (m.role === "assistant") {
+            if (!turn) {
+                turn = el('<div class="turn"></div>');
+                st.dom.appendChild(turn);
+            }
+            if (Array.isArray(m.steps_summary) && m.steps_summary.length)
+                renderStoredSteps(turn, m.steps_summary);
+            renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
+            turn = null;
+        }
+    }
+    if (focusedId === paperId) {
+        const log = $("chat-log");
+        log.scrollTop = log.scrollHeight;
+    }
 }
-
 function statelessFrom(messages) {
-  return (messages || []).map((m) => ({ role: m.role, content: m.text }));
+    return (messages || []).map((m) => ({ role: m.role, content: m.text }));
 }
-
 // On focus, load the paper's most recent conversation and render its
 // transcript. Runs once per paper; silently disables persistence if the
 // endpoints are absent (older backend).
 async function hydrateChat(paperId) {
-  if (persistent === false) return;
-  const st = chatState(paperId);
-  if (st.hydration) return st.hydration;
-  if (st.hydrated) return;
-  st.hydration = (async () => {
-    st.hydrated = true;
-    let convs;
+    if (persistent === false)
+        return;
+    const st = chatState(paperId);
+    if (st.hydration)
+        return st.hydration;
+    if (st.hydrated)
+        return;
+    st.hydration = (async () => {
+        st.hydrated = true;
+        let convs;
+        try {
+            convs = parseConversations(await api("/conversations?paper_id=" + encodeURIComponent(paperId)));
+        }
+        catch (e) {
+            st.hydrated = false;
+            if (e instanceof ApiError && e.status === 404)
+                persistent = false;
+            return;
+        }
+        persistent = true;
+        st.conversations = convs;
+        // Never clobber turns the user has already produced while we were fetching.
+        const hasTurns = !!st.dom.querySelector(".turn");
+        if (st.conversations.length && !hasTurns) {
+            const latest = st.conversations[0];
+            st.conversationId = latest.id;
+            let messages;
+            try {
+                messages = parseStoredMessages(await api("/conversations/" + encodeURIComponent(latest.id) + "/messages"));
+            }
+            catch {
+                messages = null;
+            }
+            if (messages) {
+                st.messages = statelessFrom(messages);
+                renderTranscript(paperId, messages);
+            }
+        }
+        if (focusedId === paperId)
+            updateChatHeader(paperId);
+    })();
     try {
-      convs = await api("/conversations?paper_id=" + encodeURIComponent(paperId));
-    } catch (e) {
-      st.hydrated = false;
-      if (e instanceof ApiError && e.status === 404) persistent = false;
-      return;
+        await st.hydration;
     }
-    persistent = true;
-    st.conversations = Array.isArray(convs) ? convs : [];
-    // Never clobber turns the user has already produced while we were fetching.
-    const hasTurns = !!st.dom.querySelector(".turn");
-    if (st.conversations.length && !hasTurns) {
-      const latest = st.conversations[0];
-      st.conversationId = latest.id;
-      let messages;
-      try {
-        messages = await api("/conversations/" + encodeURIComponent(latest.id) + "/messages");
-      } catch { messages = null; }
-      if (messages) { st.messages = statelessFrom(messages); renderTranscript(paperId, messages); }
+    finally {
+        st.hydration = null;
     }
-    if (focusedId === paperId) updateChatHeader(paperId);
-  })();
-  try { await st.hydration; }
-  finally { st.hydration = null; }
 }
-
 // POST /conversations and mirror the result into st (conversationId +
 // optimistic conversations entry). On 404 (older, non-persistent backend)
 // sets `persistent = false` and returns null instead of throwing; other
 // errors rethrow for the caller.
 async function createConversation(paperId, st) {
-  try {
-    const conv = await api("/conversations", { method: "POST", body: { paper_id: paperId } });
-    persistent = true;
-    st.conversationId = conv.id;
-    st.conversations = [
-      { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
-      ...(st.conversations || []),
-    ];
-    return st.conversationId;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) { persistent = false; return null; }
-    throw e;
-  }
+    try {
+        const conv = parseCreatedConversation(await api("/conversations", { method: "POST", body: { paper_id: paperId } }));
+        persistent = true;
+        st.conversationId = conv.id;
+        st.conversations = [
+            { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
+            ...(st.conversations || []),
+        ];
+        return st.conversationId;
+    }
+    catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+            persistent = false;
+            return null;
+        }
+        throw e;
+    }
 }
-
 // Ensure the focused paper has a conversation to post into. Returns the
 // conversation id, or null when running in stateless fallback mode.
 async function ensureConversation(paperId) {
-  if (persistent === false) return null;
-  const st = chatState(paperId);
-  if (st.hydration) await st.hydration;
-  else if (!st.hydrated) await hydrateChat(paperId);
-  if (persistent === false) return null;
-  if (st.conversationId) return st.conversationId;
-  if (st.conversations && st.conversations.length) {
-    st.conversationId = st.conversations[0].id;
-    return st.conversationId;
-  }
-  try {
-    return await createConversation(paperId, st);
-  } catch {
-    return null; // transient error — the stateless form still works on a pi backend
-  }
+    if (persistent === false)
+        return null;
+    const st = chatState(paperId);
+    if (st.hydration)
+        await st.hydration;
+    else if (!st.hydrated)
+        await hydrateChat(paperId);
+    if (persistent !== true)
+        return null;
+    if (st.conversationId)
+        return st.conversationId;
+    if (st.conversations && st.conversations.length) {
+        st.conversationId = st.conversations[0].id;
+        return st.conversationId;
+    }
+    try {
+        return await createConversation(paperId, st);
+    }
+    catch {
+        return null; // transient error — the stateless form still works on a pi backend
+    }
 }
-
 async function loadConversation(paperId, convId) {
-  const st = chatState(paperId);
-  if (st.streaming) { toast("Wait for the current answer to finish."); return; }
-  let messages;
-  try {
-    messages = await api("/conversations/" + encodeURIComponent(convId) + "/messages");
-  } catch {
-    toast("Could not open that conversation.");
-    return;
-  }
-  if (focusedId !== paperId) return;
-  st.conversationId = convId;
-  st.messages = statelessFrom(messages);
-  renderTranscript(paperId, messages || []);
-  updateChatHeader(paperId);
+    const st = chatState(paperId);
+    if (st.streaming) {
+        toast("Wait for the current answer to finish.");
+        return;
+    }
+    let messages;
+    try {
+        messages = parseStoredMessages(await api("/conversations/" + encodeURIComponent(convId) + "/messages"));
+    }
+    catch {
+        toast("Could not open that conversation.");
+        return;
+    }
+    if (focusedId !== paperId)
+        return;
+    st.conversationId = convId;
+    st.messages = statelessFrom(messages);
+    renderTranscript(paperId, messages || []);
+    updateChatHeader(paperId);
 }
-
 async function archiveConversation(paperId, convId) {
-  const st = chatState(paperId);
-  if (st.streaming) { toast("Wait for the current answer to finish."); return; }
-  try {
-    await api("/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
-  } catch {
-    toast("Could not archive that conversation.");
-    return;
-  }
-  st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-  if (st.conversationId === convId) {
-    if (st.conversations.length) await loadConversation(paperId, st.conversations[0].id);
-    else { st.conversationId = null; st.messages = []; resetChatDom(st); }
-  }
-  renderHistoryMenu(paperId);
-  updateChatHeader(paperId);
+    const st = chatState(paperId);
+    if (st.streaming) {
+        toast("Wait for the current answer to finish.");
+        return;
+    }
+    try {
+        await api("/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
+    }
+    catch {
+        toast("Could not archive that conversation.");
+        return;
+    }
+    st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
+    if (st.conversationId === convId) {
+        if (st.conversations.length)
+            await loadConversation(paperId, st.conversations[0].id);
+        else {
+            st.conversationId = null;
+            st.messages = [];
+            resetChatDom(st);
+        }
+    }
+    renderHistoryMenu(paperId);
+    updateChatHeader(paperId);
 }
-
 // ---------- history menu ----------
-
 function renderHistoryMenu(paperId) {
-  const st = chatState(paperId);
-  const menu = $("chat-history-menu");
-  menu.innerHTML = "";
-  const convs = st.conversations || [];
-  if (!convs.length) { menu.appendChild(el('<div class="empty">No past conversations.</div>')); return; }
-  for (const c of convs) {
-    const row = el('<div class="chat-hist-row"></div>');
-    const open = el(
-      '<button type="button" class="chat-hist-open" role="menuitem">' +
-      '<span class="sg-title">' + esc(c.title || "New conversation") + "</span>" +
-      '<span class="sg-sub">' + esc(relTime(c.updated_at)) + "</span></button>"
-    );
-    if (c.id === st.conversationId) open.classList.add("active");
-    open.addEventListener("click", () => { closeHistoryMenu(); loadConversation(paperId, c.id); });
-    const del = el('<button type="button" class="chat-hist-del" title="Archive conversation" aria-label="Archive conversation">×</button>');
-    del.addEventListener("click", (e) => { e.stopPropagation(); archiveConversation(paperId, c.id); });
-    row.appendChild(open);
-    row.appendChild(del);
-    menu.appendChild(row);
-  }
+    const st = chatState(paperId);
+    const menu = $("chat-history-menu");
+    menu.innerHTML = "";
+    const convs = st.conversations || [];
+    if (!convs.length) {
+        menu.appendChild(el('<div class="empty">No past conversations.</div>'));
+        return;
+    }
+    for (const c of convs) {
+        const row = el('<div class="chat-hist-row"></div>');
+        const open = el('<button type="button" class="chat-hist-open" role="menuitem">' +
+            '<span class="sg-title">' + esc(c.title || "New conversation") + "</span>" +
+            '<span class="sg-sub">' + esc(relTime(c.updated_at)) + "</span></button>");
+        if (c.id === st.conversationId)
+            open.classList.add("active");
+        open.addEventListener("click", () => { closeHistoryMenu(); loadConversation(paperId, c.id); });
+        const del = el('<button type="button" class="chat-hist-del" title="Archive conversation" aria-label="Archive conversation">×</button>');
+        del.addEventListener("click", (e) => { e.stopPropagation(); archiveConversation(paperId, c.id); });
+        row.appendChild(open);
+        row.appendChild(del);
+        menu.appendChild(row);
+    }
 }
-
 function toggleHistoryMenu() {
-  const menu = $("chat-history-menu");
-  if (menu.hidden) {
-    if (!focusedId) return;
-    renderHistoryMenu(focusedId);
-    menu.hidden = false;
-    $("chat-history").setAttribute("aria-expanded", "true");
-  } else {
-    closeHistoryMenu();
-  }
+    const menu = $("chat-history-menu");
+    if (menu.hidden) {
+        if (!focusedId)
+            return;
+        renderHistoryMenu(focusedId);
+        menu.hidden = false;
+        $("chat-history").setAttribute("aria-expanded", "true");
+    }
+    else {
+        closeHistoryMenu();
+    }
 }
-
 function closeHistoryMenu() {
-  $("chat-history-menu").hidden = true;
-  $("chat-history").setAttribute("aria-expanded", "false");
+    $("chat-history-menu").hidden = true;
+    $("chat-history").setAttribute("aria-expanded", "false");
 }
-
 // The "New" button: start a fresh conversation for the focused paper. The old
 // one stays in history. Falls back to an in-memory clear on older backends.
 async function startNewConversation() {
-  if (!focusedId) return;
-  const paperId = focusedId;
-  const st = chats.get(paperId);
-  if (st && st.streaming) { toast("Wait for the current answer to finish."); return; }
-  if (persistent === false) {
+    if (!focusedId)
+        return;
+    const paperId = focusedId;
+    const st = chatState(paperId);
+    if (st.streaming) {
+        toast("Wait for the current answer to finish.");
+        return;
+    }
+    if (persistent === false) {
+        st.messages = [];
+        st.conversationId = null;
+        resetChatDom(st);
+        updateChatHeader(paperId);
+        return;
+    }
+    try {
+        await createConversation(paperId, st);
+    }
+    catch {
+        toast("Could not start a new conversation.");
+        return;
+    }
     st.messages = [];
-    st.conversationId = null;
+    if (!persistent)
+        st.conversationId = null;
+    if (focusedId !== paperId)
+        return;
     resetChatDom(st);
     updateChatHeader(paperId);
-    return;
-  }
-  try {
-    await createConversation(paperId, st);
-  } catch {
-    toast("Could not start a new conversation.");
-    return;
-  }
-  st.messages = [];
-  if (persistent === false) st.conversationId = null;
-  if (focusedId !== paperId) return;
-  resetChatDom(st);
-  updateChatHeader(paperId);
 }
-
 async function runChatTurn(paperId, turn) {
-  const st = chatState(paperId);
-  const log = $("chat-log");
-  const wl = new Worklog(turn);
-  st.streaming = true;
-  st.controller = new AbortController();
-  $("chat-send").disabled = true;
-
-  let answered = false;
-  let streamError = null;
-  let streamingAnswer = null;
-
-  const convId = turn.__conv || null;
-  const body = convId
-    ? { conversation_id: convId, message: turn.__msg }
-    : { paper_id: paperId, messages: st.messages, top_k: 8 };
-
-  try {
-    await sseStream(
-      "/chat/stream",
-      body,
-      (event, data) => {
-        if (event === "status") stageStatus(wl, data);
-        else if (event === "tool_start") {
-          wl.status((data.tool === "search_corpus" ? "searching the corpus for " : "searching this paper for ") +
-            "“" + (data.query || "") + "”");
-        } else if (event === "tool_result") {
-          const n = (data.items || []).length;
-          const summary = data.summary ||
-            (data.tool === "search_corpus"
-              ? "searched the corpus for “" + (data.query || "") + "” — " + n + " papers"
-              : "searched this paper for “" + (data.query || "") + "” — " + n + " passages");
-          wl.step(summary, data.tool === "search_corpus" ? corpusDetail(data.items) : passageDetail(data.items));
-        } else if (event === "answer_delta") {
-          wl.status("drafting an answer");
-          if (!streamingAnswer) {
-            streamingAnswer = el('<div class="turn-a streaming"></div>');
-            turn.appendChild(streamingAnswer);
-          }
-          streamingAnswer.textContent += data.text || "";
-          log.scrollTop = log.scrollHeight;
-        } else if (event === "answer") {
-          if (typeof data.text !== "string") {
-            // Malformed payload (api.js degrades unparseable JSON to {raw});
-            // never present it as an empty successful answer.
-            streamError = new Error("The server sent a malformed answer payload.");
-          } else {
-            answered = true;
-            if (!convId) st.messages.push({ role: "assistant", content: data.text });
-            if (streamingAnswer) streamingAnswer.remove();
-            renderChatAnswer(turn, data);
-            log.scrollTop = log.scrollHeight;
-          }
-        } else if (event === "error") {
-          if (streamingAnswer) streamingAnswer.remove();
-          streamError = new Error(data.message || "The server reported an error.");
+    const st = chatState(paperId);
+    const log = $("chat-log");
+    const wl = new Worklog(turn);
+    st.streaming = true;
+    st.controller = new AbortController();
+    $("chat-send").disabled = true;
+    let answered = false;
+    let streamError = null;
+    let streamingAnswer = null;
+    const convId = turn.__conv || null;
+    const body = convId
+        ? { conversation_id: convId, message: turn.__msg || "" }
+        : { paper_id: paperId, messages: st.messages.map((message) => ({ role: message.role, content: message.content })), top_k: 8 };
+    try {
+        await sseStream("/chat/stream", body, (event, value) => {
+            const data = parseSseData(value);
+            if (event === "status")
+                stageStatus(wl, data);
+            else if (event === "tool_start") {
+                wl.status((data.tool === "search_corpus" ? "searching the corpus for " : "searching this paper for ") +
+                    "“" + (data.query || "") + "”");
+            }
+            else if (event === "tool_result") {
+                const n = (data.items || []).length;
+                const summary = data.summary ||
+                    (data.tool === "search_corpus"
+                        ? "searched the corpus for “" + (data.query || "") + "” — " + n + " papers"
+                        : "searched this paper for “" + (data.query || "") + "” — " + n + " passages");
+                wl.step(summary, data.tool === "search_corpus" ? corpusDetail(data.items) : passageDetail(data.items));
+            }
+            else if (event === "answer_delta") {
+                wl.status("drafting an answer");
+                if (!streamingAnswer) {
+                    streamingAnswer = el('<div class="turn-a streaming"></div>');
+                    turn.appendChild(streamingAnswer);
+                }
+                streamingAnswer.textContent += data.text || "";
+                log.scrollTop = log.scrollHeight;
+            }
+            else if (event === "answer") {
+                if (typeof data.text !== "string") {
+                    // Malformed payload (api.js degrades unparseable JSON to {raw});
+                    // never present it as an empty successful answer.
+                    streamError = new Error("The server sent a malformed answer payload.");
+                }
+                else {
+                    answered = true;
+                    if (!convId)
+                        st.messages.push({ role: "assistant", content: data.text });
+                    if (streamingAnswer)
+                        streamingAnswer.remove();
+                    renderChatAnswer(turn, { text: data.text, citations: data.citations, sources: data.sources });
+                    log.scrollTop = log.scrollHeight;
+                }
+            }
+            else if (event === "error") {
+                if (streamingAnswer)
+                    streamingAnswer.remove();
+                streamError = new Error(data.message || "The server reported an error.");
+            }
+        }, st.controller.signal);
+    }
+    catch (e) {
+        streamError = e;
+    }
+    st.streaming = false;
+    st.controller = null;
+    $("chat-send").disabled = false;
+    if (answered && !streamError) {
+        wl.done();
+    }
+    else if (convId && !answered && !turn.__retried && streamError instanceof ApiError &&
+        streamError.status === 404) {
+        // This conversation was archived or deleted in another tab. Create a fresh
+        // one and retry once without disabling persistence globally.
+        wl.destroy();
+        turn.__retried = true;
+        st.conversationId = null;
+        st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
+        turn.__conv = await ensureConversation(paperId);
+        return runChatTurn(paperId, turn);
+    }
+    else if (convId && !answered && !turn.__retried && streamError instanceof ApiError &&
+        streamError.status === 400 &&
+        streamError.message.includes("Persistent conversations require pi chat")) {
+        wl.destroy();
+        turn.__retried = true;
+        persistent = false;
+        turn.__conv = null;
+        st.conversationId = null;
+        return runChatTurn(paperId, turn);
+    }
+    else {
+        wl.fail();
+        const msg = streamError ? friendlyStreamError(streamError)
+            : "The stream ended without an answer.";
+        if (!(streamError instanceof DOMException && streamError.name === "AbortError")) {
+            chatError(turn, msg, () => runChatTurn(paperId, turn));
         }
-      },
-      st.controller.signal
-    );
-  } catch (e) {
-    streamError = e;
-  }
-
-  st.streaming = false;
-  st.controller = null;
-  $("chat-send").disabled = false;
-
-  if (answered && !streamError) {
-    wl.done();
-  } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError &&
-             streamError.status === 404) {
-    // This conversation was archived or deleted in another tab. Create a fresh
-    // one and retry once without disabling persistence globally.
-    wl.destroy();
-    turn.__retried = true;
-    st.conversationId = null;
-    st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-    turn.__conv = await ensureConversation(paperId);
-    return runChatTurn(paperId, turn);
-  } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError &&
-             streamError.status === 400 &&
-             streamError.message.includes("Persistent conversations require pi chat")) {
-    wl.destroy();
-    turn.__retried = true;
-    persistent = false;
-    turn.__conv = null;
-    st.conversationId = null;
-    return runChatTurn(paperId, turn);
-  } else {
-    wl.fail();
-    const msg = streamError ? friendlyStreamError(streamError)
-      : "The stream ended without an answer.";
-    if (!(streamError && streamError.name === "AbortError")) {
-      chatError(turn, msg, () => runChatTurn(paperId, turn));
     }
-  }
-  log.scrollTop = log.scrollHeight;
+    log.scrollTop = log.scrollHeight;
 }
-
 async function sendChat() {
-  const input = $("chat-input");
-  const text = input.value.trim();
-  if (!text || !focusedId) return;
-  const paperId = focusedId;
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("An answer is still streaming — wait for it to finish.");
-    return;
-  }
-  st.streaming = true;
-
-  const empty = st.dom.querySelector(".chat-empty");
-  if (empty) empty.remove();
-
-  st.messages.push({ role: "user", content: text });
-  const turn = el('<div class="turn"><div class="turn-q">' + esc(text) + "</div></div>");
-  turn.__msg = text;
-  st.dom.appendChild(turn);
-  input.value = "";
-  autosize(input);
-  $("chat-send").disabled = true;
-  $("chat-clear").hidden = false;
-  $("chat-log").scrollTop = $("chat-log").scrollHeight;
-
-  try {
-    turn.__conv = await ensureConversation(paperId);
-    if (focusedId !== paperId) return;
-    updateChatHeader(paperId);
-    await runChatTurn(paperId, turn);
-  } finally {
-    if (!st.controller) {
-      st.streaming = false;
-      $("chat-send").disabled = false;
+    const input = $("chat-input");
+    const text = input.value.trim();
+    if (!text || !focusedId)
+        return;
+    const paperId = focusedId;
+    const st = chatState(paperId);
+    if (st.streaming) {
+        toast("An answer is still streaming — wait for it to finish.");
+        return;
     }
-  }
+    st.streaming = true;
+    const empty = st.dom.querySelector(".chat-empty");
+    if (empty)
+        empty.remove();
+    st.messages.push({ role: "user", content: text });
+    const turn = el('<div class="turn"><div class="turn-q">' + esc(text) + "</div></div>");
+    turn.__msg = text;
+    st.dom.appendChild(turn);
+    input.value = "";
+    autosize(input);
+    $("chat-send").disabled = true;
+    $("chat-clear").hidden = false;
+    $("chat-log").scrollTop = $("chat-log").scrollHeight;
+    try {
+        turn.__conv = await ensureConversation(paperId);
+        if (focusedId !== paperId)
+            return;
+        updateChatHeader(paperId);
+        await runChatTurn(paperId, turn);
+    }
+    finally {
+        if (!st.controller) {
+            st.streaming = false;
+            $("chat-send").disabled = false;
+        }
+    }
 }
-
 function autosize(ta) {
-  ta.style.height = "auto";
-  ta.style.height = Math.min(120, ta.scrollHeight) + "px";
+    ta.style.height = "auto";
+    ta.style.height = Math.min(120, ta.scrollHeight) + "px";
 }
-
 // =====================================================================
 // Overlays (narrow widths)
 // =====================================================================
-
 function toggleOverlay(id, btnId) {
-  const pane = $(id);
-  const open = !pane.classList.contains("open");
-  closeOverlays();
-  if (open) {
-    pane.classList.add("open");
-    $(btnId).setAttribute("aria-expanded", "true");
-    scrim.push(() => closeOverlays());
-  }
+    const pane = $(id);
+    const open = !pane.classList.contains("open");
+    closeOverlays();
+    if (open) {
+        pane.classList.add("open");
+        $(btnId).setAttribute("aria-expanded", "true");
+        scrim.push(() => closeOverlays());
+    }
 }
-
 // Closes any open narrow-width overlay and pops the scrim entry it pushed —
 // so callers (focusPaper, the scrim itself) can't leave a stuck scrim.
 function closeOverlays() {
-  let closed = false;
-  for (const [id, btn] of [["library", "lib-toggle"], ["chat", "chat-toggle"]]) {
-    const pane = $(id);
-    if (pane.classList.contains("open")) {
-      pane.classList.remove("open");
-      $(btn).setAttribute("aria-expanded", "false");
-      closed = true;
+    let closed = false;
+    for (const [id, btn] of [["library", "lib-toggle"], ["chat", "chat-toggle"]]) {
+        const pane = $(id);
+        if (pane.classList.contains("open")) {
+            pane.classList.remove("open");
+            $(btn).setAttribute("aria-expanded", "false");
+            closed = true;
+        }
     }
-  }
-  if (closed) scrim.pop();
+    if (closed)
+        scrim.pop();
 }
-
 export function overlaysOpen() {
-  return $("library").classList.contains("open") || $("chat").classList.contains("open");
+    return $("library").classList.contains("open") || $("chat").classList.contains("open");
 }
 export { closeOverlays };
-
 // =====================================================================
 // Init / activate
 // =====================================================================
-
 export function openPaper(paperId) {
-  requestFocus(paperId);
+    requestFocus(paperId);
 }
-
 export function init() {
-  $("lib-search").addEventListener("input", debounce(() => loadLibrary($("lib-search").value.trim()), 220));
-
-  wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data) => {
-    forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
-    libraryLoaded = true;
-    loadLibrary($("lib-search").value.trim());
-    // Route through requestFocus so an in-flight chat stream is confirmed or
-    // aborted, never orphaned. Same-paper uploads just reload the fresh PDF.
-    if (data.paper_id === focusedId) loadPdf(data.paper_id);
-    else requestFocus(data.paper_id);
-  });
-
-  $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
-  $("chat-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
-  });
-  $("chat-input").addEventListener("input", (e) => autosize(e.target));
-  $("chat-clear").addEventListener("click", () => startNewConversation());
-
-  $("chat-history").addEventListener("click", (e) => { e.stopPropagation(); toggleHistoryMenu(); });
-  document.addEventListener("click", (e) => {
-    if (!$("chat-history-menu").hidden && !$("chat-history-wrap").contains(e.target)) closeHistoryMenu();
-  });
-
-  $("zoom-in").addEventListener("click", () => rescale(currentScale * 1.2, false));
-  $("zoom-out").addEventListener("click", () => rescale(currentScale / 1.2, false));
-  $("zoom-fit").addEventListener("click", () => rescale(fitScale(), true));
-  window.addEventListener("resize", debounce(() => {
-    if (pdfDoc && fitMode && !$("view-read").hidden) rescale(fitScale(), true);
-  }, 250));
-
-  $("pdf-scroll").addEventListener("scroll", debounce(() => {
-    if (pdfDoc) $("page-ind").textContent = "p. " + currentPage() + " / " + pdfDoc.numPages;
-  }, 80));
-
-  // Library toggle: overlay at narrow widths, collapse-in-place at wide.
-  const narrowMq = window.matchMedia("(max-width: 1099px)");
-  $("lib-toggle").addEventListener("click", () => {
-    if (narrowMq.matches) { toggleOverlay("library", "lib-toggle"); return; }
-    const collapsed = $("view-read").classList.toggle("lib-collapsed");
-    $("lib-toggle").setAttribute("aria-expanded", String(!collapsed));
-    if (pdfDoc && fitMode) rescale(fitScale(), true);
-  });
-  const syncLibToggle = () => {
-    $("lib-toggle").setAttribute("aria-expanded", String(narrowMq.matches
-      ? $("library").classList.contains("open")
-      : !$("view-read").classList.contains("lib-collapsed")));
-  };
-  syncLibToggle();
-  narrowMq.addEventListener("change", syncLibToggle);
-  $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
-
-  on("open-reader", (paperId) => requestFocus(paperId));
+    $("lib-search").addEventListener("input", debounce(() => loadLibrary($("lib-search").value.trim()), 220));
+    document.querySelectorAll(".lib-sort button").forEach((button) => {
+        button.addEventListener("click", () => {
+            const sort = button.dataset.sort;
+            if (sort === "added" || sort === "title" || sort === "published")
+                changeLibrarySort(sort);
+        });
+    });
+    updateSortButtons();
+    wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data) => {
+        forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
+        libraryLoaded = true;
+        loadLibrary($("lib-search").value.trim());
+        // Route through requestFocus so an in-flight chat stream is confirmed or
+        // aborted, never orphaned. Same-paper uploads just reload the fresh PDF.
+        if (data.paper_id === focusedId)
+            loadPdf(data.paper_id);
+        else
+            requestFocus(data.paper_id);
+    });
+    $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
+    $("chat-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendChat();
+        }
+    });
+    $("chat-input").addEventListener("input", (e) => { if (e.target instanceof HTMLTextAreaElement)
+        autosize(e.target); });
+    $("chat-clear").addEventListener("click", () => startNewConversation());
+    $("chat-history").addEventListener("click", (e) => { e.stopPropagation(); toggleHistoryMenu(); });
+    document.addEventListener("click", (e) => {
+        if (!$("chat-history-menu").hidden && e.target instanceof Node && !$("chat-history-wrap").contains(e.target))
+            closeHistoryMenu();
+    });
+    $("zoom-in").addEventListener("click", () => rescale(currentScale * 1.2, false));
+    $("zoom-out").addEventListener("click", () => rescale(currentScale / 1.2, false));
+    $("zoom-fit").addEventListener("click", () => rescale(fitScale(), true));
+    window.addEventListener("resize", debounce(() => {
+        if (pdfDoc && fitMode && !$("view-read").hidden)
+            rescale(fitScale(), true);
+    }, 250));
+    $("pdf-scroll").addEventListener("scroll", debounce(() => {
+        if (pdfDoc)
+            $("page-ind").textContent = "p. " + currentPage() + " / " + pdfDoc.numPages;
+    }, 80));
+    // Library toggle: overlay at narrow widths, collapse-in-place at wide.
+    const narrowMq = window.matchMedia("(max-width: 1099px)");
+    $("lib-toggle").addEventListener("click", () => {
+        if (narrowMq.matches) {
+            toggleOverlay("library", "lib-toggle");
+            return;
+        }
+        const collapsed = $("view-read").classList.toggle("lib-collapsed");
+        $("lib-toggle").setAttribute("aria-expanded", String(!collapsed));
+        if (pdfDoc && fitMode)
+            rescale(fitScale(), true);
+    });
+    const syncLibToggle = () => {
+        $("lib-toggle").setAttribute("aria-expanded", String(narrowMq.matches
+            ? $("library").classList.contains("open")
+            : !$("view-read").classList.contains("lib-collapsed")));
+    };
+    syncLibToggle();
+    narrowMq.addEventListener("change", syncLibToggle);
+    $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
+    on("open-reader", (paperId) => requestFocus(paperId));
 }
-
 export async function activate() {
-  if (libraryLoaded) return;
-  libraryLoaded = true;
-  const list = $("lib-list");
-  list.innerHTML = "";
-  list.appendChild(el('<div class="lib-empty"><span class="spinner"></span>Opening the library…</div>'));
-  const token = ++libToken;
-  let papers = [];
-  try {
-    papers = (await api("/papers?limit=50")) || [];
-  } catch (e) {
-    if (token !== libToken) return;
+    if (libraryLoaded)
+        return;
+    libraryLoaded = true;
+    const list = $("lib-list");
     list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(e.message) + "</div>"));
-    return;
-  }
-  if (token === libToken) renderLibrary(papers);
-
-  let remembered = null;
-  try { remembered = localStorage.getItem("sciquery.read.paper"); } catch { /* ignore */ }
-  const initial = papers.find((p) => p.paper_id === remembered) || papers[0];
-  if (initial) focusPaper(initial.paper_id, initial);
-  else {
-    readerState('<span class="big">Nothing to read yet.</span>' +
-      "<p>Add a PDF from the library panel, or grow the corpus from the Ask view.</p>");
-  }
+    list.appendChild(el('<div class="lib-empty"><span class="spinner"></span>Opening the library…</div>'));
+    const token = ++libToken;
+    let papers = [];
+    try {
+        papers = parsePapers(await api(libraryPath("")));
+    }
+    catch (e) {
+        if (token !== libToken)
+            return;
+        list.innerHTML = "";
+        list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+        return;
+    }
+    if (token === libToken)
+        renderLibrary(papers);
+    let remembered = null;
+    try {
+        remembered = localStorage.getItem("sciquery.read.paper");
+    }
+    catch { /* ignore */ }
+    const initial = papers.find((p) => p.paper_id === remembered) || papers[0];
+    if (initial)
+        focusPaper(initial.paper_id, initial);
+    else {
+        readerState('<span class="big">Nothing to read yet.</span>' +
+            "<p>Add a PDF from the library panel, or grow the corpus from the Ask view.</p>");
+    }
 }
