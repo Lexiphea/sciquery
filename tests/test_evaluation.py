@@ -187,6 +187,24 @@ def test_beir_benchmark_end_to_end(tmp_path: Path) -> None:
     assert result.per_query["q2"]["ranked_doc_ids"] == ["d3", "d2"]
 
 
+def test_beir_benchmark_scores_only_qrels_covered_queries(tmp_path: Path) -> None:
+    _write_beir_fixture(tmp_path)
+    queries_path = tmp_path / "queries.jsonl"
+    extra = json.dumps({"_id": "q-train-only", "text": "unjudged train query"})
+    queries_path.write_text(
+        queries_path.read_text(encoding="utf-8") + "\n" + extra, encoding="utf-8"
+    )
+    benchmark = BeirBenchmark(tmp_path, clock=iter([0.0, 0.1, 0.1, 0.3]).__next__)
+    retriever = FakeRetriever({"first": ["d1", "d3"], "second": ["d3", "d2"]})
+
+    result = benchmark.run(retriever, RetrievalMode.hybrid, k=2)
+
+    assert result.metrics["num_queries"] == 2.0
+    assert "q-train-only" not in result.per_query
+    # Means are unchanged by the unjudged query's presence in queries.jsonl.
+    assert result.metrics["recall_at_k"] == 1.0
+
+
 def test_beir_dataset_registry_actionable_error(tmp_path: Path) -> None:
     original = DATASET_REGISTRY["scifact"]
     DATASET_REGISTRY["scifact"] = tmp_path / "missing-scifact"
@@ -210,13 +228,18 @@ def test_beir_dataset_registry_resolves_independent_of_cwd(
     scifact_dir = DATASET_REGISTRY["scifact"]
     assert scifact_dir.is_absolute()
 
+    # Use a guaranteed-missing absolute path so the test behaves the same
+    # whether or not the real dataset has been downloaded locally.
+    missing_dir = tmp_path / "registry-anchor" / "scifact"
+    monkeypatch.setitem(DATASET_REGISTRY, "scifact", missing_dir)
+
     other_cwd = tmp_path / "somewhere-else"
     other_cwd.mkdir()
     monkeypatch.chdir(other_cwd)
 
     with pytest.raises(FileNotFoundError) as exc_info:
         resolve_beir_dataset("scifact")
-    assert str(scifact_dir) in str(exc_info.value)
+    assert str(missing_dir) in str(exc_info.value)
     # A CWD-relative resolution would have looked for the dataset under the
     # process's current directory instead of the stable anchored path.
     assert str(other_cwd) not in str(exc_info.value)

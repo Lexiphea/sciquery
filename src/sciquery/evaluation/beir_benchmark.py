@@ -87,8 +87,15 @@ class BeirBenchmark(BaseBenchmark):
         self.clock = clock
         self.ci_seed = ci_seed
         self.corpus = load_corpus(self.dataset_dir)
-        self.queries = load_queries(self.dataset_dir)
         self.qrels = load_qrels(self.dataset_dir, split=split)
+        # Standard BEIR protocol scores only queries with judgments in the
+        # chosen split; queries.jsonl also carries other splits' queries,
+        # which would otherwise contribute all-zero rows and deflate means.
+        self.queries = {
+            query_id: query
+            for query_id, query in load_queries(self.dataset_dir).items()
+            if query_id in self.qrels
+        }
 
     def run(self, retriever: BaseRetriever, mode: RetrievalMode, k: int = 10) -> EvalResult:
         per_query: dict[str, dict] = {}
