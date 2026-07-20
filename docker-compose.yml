@@ -23,9 +23,9 @@ services:
       SCIQUERY_ALERT_WEBHOOK_URL: ${SCIQUERY_ALERT_WEBHOOK_URL:-}
       SCIQUERY_LLM_PROVIDER: pi
       SCIQUERY_PI_PATH: /usr/local/bin/pi
-      SCIQUERY_PI_PROVIDER: openai-codex
-      SCIQUERY_PI_MODEL: gpt-5.6-luna
-      SCIQUERY_PI_THINKING_LEVEL: high
+      SCIQUERY_PI_PROVIDER: ${SCIQUERY_PI_PROVIDER:-openai-codex}
+      SCIQUERY_PI_MODEL: ${SCIQUERY_PI_MODEL:-gpt-5.6-luna}
+      SCIQUERY_PI_THINKING_LEVEL: ${SCIQUERY_PI_THINKING_LEVEL:-medium}
       # Keep the VPN trial lightweight; citation/source validation still runs
       # without downloading the optional local cross-encoder model.
       SCIQUERY_SYNTHESIS_NLI_ENABLED: "false"
