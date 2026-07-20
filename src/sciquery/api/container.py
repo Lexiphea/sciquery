@@ -220,7 +220,10 @@ class AppState:
     @property
     def reranker(self) -> Any:
         if self._reranker is _UNSET:
-            self._reranker = CrossEncoderReranker(self.settings.cross_encoder_model)
+            self._reranker = CrossEncoderReranker(
+                self.settings.cross_encoder_model,
+                device=self.settings.cross_encoder_device,
+            )
         return self._reranker
 
     @property
