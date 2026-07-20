@@ -190,20 +190,36 @@
                    aria-label="Seed the graph from a paper" autocomplete="off">
             <div class="suggest" id="graph-suggest" hidden></div>
           </div>
-          <div class="seg" id="graph-edge-seg" role="group" aria-label="Edge types">
-            <button type="button" data-edges="both" aria-pressed="true">Both</button>
-            <button type="button" data-edges="citation" aria-pressed="false">Citation</button>
-            <button type="button" data-edges="semantic" aria-pressed="false">Semantic</button>
+          <div class="graph-toggles" role="group" aria-label="Edge types">
+            <button type="button" class="graph-toggle" id="graph-cites-chip" aria-pressed="true">Citations</button>
+            <button type="button" class="graph-toggle" id="graph-sem-chip" aria-pressed="true">Semantic</button>
           </div>
-          <select id="graph-depth" aria-label="Expansion depth">
+          <select id="graph-depth" aria-label="Expansion depth" hidden>
             <option value="1" selected>1 hop</option>
             <option value="2">2 hops</option>
           </select>
           <label class="conf-ctl">
             <span class="ctl-label">conf ≥ <span class="mono" id="graph-conf-val">0.00</span></span>
-            <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
+            <span class="conf-slider">
+              <span class="conf-hist" id="graph-conf-hist" aria-hidden="true" hidden></span>
+              <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
+            </span>
           </label>
           <button type="button" class="tool-btn" id="graph-reset">Reset</button>
+        </div>
+
+        <div class="graph-viewport" role="group" aria-label="Zoom">
+          <button type="button" class="vp-btn" id="graph-zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" class="vp-btn" id="graph-zoom-out" aria-label="Zoom out">−</button>
+          <button type="button" class="vp-btn" id="graph-zoom-fit" aria-label="Fit graph to view">⤢</button>
+        </div>
+
+        <div class="graph-tray" id="graph-tray" hidden>
+          <button type="button" class="tray-toggle" id="graph-tray-toggle" aria-expanded="false">
+            <span class="tray-chevron" aria-hidden="true">▸</span>
+            <span id="graph-tray-count">0 papers unconnected</span>
+          </button>
+          <div class="tray-list" id="graph-tray-list" hidden></div>
         </div>
 
         <div class="graph-legend" id="graph-legend" hidden></div>
