@@ -641,6 +641,23 @@ def test_filters_drop_out_of_range_years(world: RetrievalWorld) -> None:
     assert all(int(world.papers[item.paper_id]["year"]) >= 2021 for item in results)
 
 
+def test_ann_filter_predicates_use_precomputed_allowed_ids(world: RetrievalWorld) -> None:
+    paper_calls: list[dict[str, object]] = []
+    chunk_calls: list[dict[str, object]] = []
+    world.retriever.allowed_paper_ids_lookup = lambda filters: paper_calls.append(filters) or {"p1"}
+    world.retriever.allowed_chunk_ids_lookup = lambda filters: chunk_calls.append(filters) or {"c1"}
+
+    paper_predicate = world.retriever._paper_predicate({"year_min": 2024})  # noqa: SLF001
+    chunk_predicate = world.retriever._chunk_predicate({"year_min": 2024})  # noqa: SLF001
+
+    assert paper_predicate is not None and paper_predicate("p1")
+    assert not paper_predicate("p2")
+    assert chunk_predicate is not None and chunk_predicate("c1")
+    assert not chunk_predicate("c2")
+    assert len(paper_calls) == 1
+    assert len(chunk_calls) == 1
+
+
 def test_paper_only_filter_skips_metadata_lookup(world: RetrievalWorld) -> None:
     looked_up: list[str] = []
     world.retriever.metadata_lookup = lambda paper_id: looked_up.append(paper_id) or {}
@@ -1410,6 +1427,20 @@ def test_dedupe_keeps_highest_scoring_duplicate(world: RetrievalWorld) -> None:
 
     assert len(deduped) == 1
     assert deduped[0].score == pytest.approx(0.9)
+
+
+def test_dedupe_keeps_capped_rerank_results_ahead_of_overflow(
+    world: RetrievalWorld,
+) -> None:
+    reranked = RetrievedItem(
+        paper_id="p1",
+        text="reranked",
+        score=-2.0,
+        score_breakdown={"cross_encoder": -2.0},
+    )
+    overflow = RetrievedItem(paper_id="p2", text="overflow", score=0.5)
+
+    assert world.retriever._dedupe([reranked, overflow]) == [reranked, overflow]  # noqa: SLF001
 
 
 def test_keyword_item_falls_back_to_paper_metadata_when_not_a_chunk(

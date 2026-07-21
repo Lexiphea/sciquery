@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -489,6 +490,29 @@ def test_nli_middle_band_makes_document_partial_not_failed() -> None:
     assert unverified_ratio == 0.5
 
 
+def test_nli_batch_failure_retries_each_claim_before_degrading() -> None:
+    def score(_premise: str, hypothesis: str) -> float:
+        if hypothesis == "failing claim":
+            raise RuntimeError("one pair failed")
+        return 0.9
+
+    support = NliSupport(
+        NliScorer(scorer=score),
+        entailment_threshold=0.6,
+        partial_threshold=0.3,
+    )
+
+    statuses = support.classify_many(
+        [
+            ("supported claim", ["unrelated evidence"]),
+            ("failing claim", ["different words"]),
+        ]
+    )
+
+    assert statuses == ["direct", "cited_unverified"]
+    assert support.degraded
+
+
 def test_nli_scorer_error_degrades_to_lexical_and_flags() -> None:
     def boom(premise: str, hypothesis: str) -> float:
         raise RuntimeError("model load failed")
@@ -500,6 +524,25 @@ def test_nli_scorer_error_degrades_to_lexical_and_flags() -> None:
     assert overall == VERIFIED
     assert support.degraded is True
     assert support.mode == "nli"
+
+
+def test_valid_empty_evidence_span_remains_cited_unverified() -> None:
+    assembler = ContextAssembler(_metadata_lookup)
+    package = build_evidence_package(
+        "q",
+        assembler.prepare([_item("p1", "c1", "", 0.9)]),
+        intent="direct_answer",
+        max_sources=10,
+        max_spans_per_source=3,
+        max_evidence_tokens=12000,
+    )
+    document = SynthesisDocument.model_validate(_valid_document())
+
+    claims, overall, _unsupported, unverified, _unknown = verify_document(document, package)
+
+    assert claims[0].support_status == "cited_unverified"
+    assert overall == FAILED
+    assert unverified == 1.0
 
 
 def test_nli_disabled_uses_lexical_support() -> None:
@@ -950,6 +993,27 @@ def test_context_assembler_prepare_empty_items_returns_no_groups() -> None:
     assert assembler.prepare([]) == []
 
 
+def test_context_assembler_uses_one_batch_metadata_lookup() -> None:
+    batches: list[list[str]] = []
+
+    def batch_lookup(paper_ids: Sequence[str]) -> dict[str, dict[str, str]]:
+        batches.append(list(paper_ids))
+        return {paper_id: {"title": paper_id} for paper_id in paper_ids}
+
+    def single_lookup(_paper_id: str) -> dict[str, object]:
+        raise AssertionError("single metadata lookup should not run")
+
+    assembler = ContextAssembler(single_lookup, metadata_batch_lookup=batch_lookup)
+    assembler.prepare(
+        [
+            _item("p1", "c1", "first", 0.9),
+            _item("p2", "c2", "second", 0.8),
+        ]
+    )
+
+    assert batches == [["p1", "p2"]]
+
+
 def test_context_assembler_authors_metadata_as_plain_string() -> None:
     def lookup(paper_id: str) -> dict[str, object]:
         return {"title": "Solo", "authors": "Ada Lovelace", "year": 2020}
@@ -1038,6 +1102,30 @@ def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.Mon
     assert second > 0.9
     assert calls["init"] == 1  # model loaded once and cached across calls
     assert calls["predict"] == 2
+
+
+def test_nli_scorer_batches_pairs_into_one_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    class FakeCrossEncoder:
+        def __init__(self, _model_name: str) -> None:
+            pass
+
+        def predict(self, pairs: list[tuple[str, str]]) -> list[list[float]]:
+            nonlocal calls
+            calls += 1
+            return [[0.0, 5.0, 0.0] for _pair in pairs]
+
+    monkeypatch.setattr("sentence_transformers.CrossEncoder", FakeCrossEncoder)
+    scorer = NliScorer(model_name="fake-model")
+
+    scores = scorer.score_many([("p1", "h1"), ("p2", "h2"), ("p3", "h3")])
+
+    assert len(scores) == 3
+    assert all(score > 0.9 for score in scores)
+    assert calls == 1
 
 
 # ---------------------------------------------------------------------------

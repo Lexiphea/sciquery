@@ -430,6 +430,21 @@ def test_query_helpers(graph: NetworkXKnowledgeGraph) -> None:
     assert similar_but_uncited(graph, "p1") == ["p6"]
 
 
+def test_graph_distances_use_nearest_seed(graph: NetworkXKnowledgeGraph) -> None:
+    signals = GraphRankingSignals(
+        candidate_paper_ids=["p1", "p2", "p3", "p7"],
+        seed_paper_ids=["p1", "p3"],
+        graph=graph,
+        semantic_scores={},
+        current_year=2026,
+    )
+
+    assert signals.breakdown["p1"]["graph_distance_score"] == 1.0
+    assert signals.breakdown["p2"]["graph_distance_score"] == 0.5
+    assert signals.breakdown["p3"]["graph_distance_score"] == 1.0
+    assert signals.breakdown["p7"]["graph_distance_score"] == 0.0
+
+
 def test_ranking_signal_ranges_weights_and_breakdown(graph: NetworkXKnowledgeGraph) -> None:
     signals = GraphRankingSignals(
         candidate_paper_ids=["p2", "p3", "p6", "p7"],

@@ -69,6 +69,10 @@ class GraphRankingSignals:
         }
         max_log_count = max((log1p(count) for count in citation_counts.values()), default=0.0)
         undirected = self.graph.undirected_projection()
+        seeds = [seed_id for seed_id in self.seed_paper_ids if seed_id in undirected]
+        distances = (
+            nx.multi_source_dijkstra_path_length(undirected, seeds, weight=None) if seeds else {}
+        )
 
         return {
             paper_id: {
@@ -77,7 +81,7 @@ class GraphRankingSignals:
                     citation_counts[paper_id], max_log_count
                 ),
                 "recency_score": self._recency_score(paper_id),
-                "graph_distance_score": self._graph_distance_score(undirected, paper_id),
+                "graph_distance_score": _graph_distance_score(distances, paper_id),
                 "citation_context_relevance_score": _bounded(
                     (self.citation_context_scores or {}).get(paper_id, 0.0)
                 ),
@@ -102,20 +106,11 @@ class GraphRankingSignals:
         age = max(0, self.current_year - year)
         return _bounded(exp(-age * 0.6931471805599453 / 5.0))
 
-    def _graph_distance_score(self, undirected: nx.Graph, paper_id: str) -> float:
-        if paper_id not in undirected:
-            return 0.0
-        distances: list[int] = []
-        for seed_id in self.seed_paper_ids:
-            if seed_id not in undirected:
-                continue
-            try:
-                distances.append(nx.shortest_path_length(undirected, paper_id, seed_id))
-            except nx.NetworkXNoPath:
-                continue
-        if not distances:
-            return 0.0
-        return 1.0 / (1.0 + min(distances))
+
+
+def _graph_distance_score(distances: Mapping[str, float], paper_id: str) -> float:
+    distance = distances.get(paper_id)
+    return 0.0 if distance is None else 1.0 / (1.0 + distance)
 
 
 def _node_float(graph: NetworkXKnowledgeGraph, paper_id: str, key: str) -> float:

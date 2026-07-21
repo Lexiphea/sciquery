@@ -45,6 +45,11 @@ SessionFactory = Callable[[], Session]
 ParserFn = Callable[[Path], ParsedPaper]
 AdapterFactory = Callable[[], BaseSourceAdapter]
 _UNSET = object()
+_PAPER_EQUALITY_FILTERS = (
+    ("paper_id", Paper.paper_id),
+    ("venue", Paper.venue),
+    ("source", Paper.source),
+)
 
 
 class AppState:
@@ -252,6 +257,8 @@ class AppState:
             metadata_batch_lookup=self.metadata_batch_lookup,
             chunk_batch_lookup=self.chunk_batch_lookup,
             citation_context_batch_lookup=self.citation_context_batch_lookup,
+            allowed_paper_ids_lookup=self.allowed_paper_ids,
+            allowed_chunk_ids_lookup=self.allowed_chunk_ids,
             reranker=self.reranker,
         )
 
@@ -297,6 +304,7 @@ class AppState:
                 self.llm_provider,
                 self.metadata_lookup,
                 chunk_lookup=self.chunk_lookup,
+                metadata_batch_lookup=self.metadata_batch_lookup,
                 evidence_sink=self._persist_evidence_package,
                 max_sources=self.settings.synthesis_max_sources,
                 max_spans_per_source=self.settings.synthesis_max_spans_per_source,
@@ -376,6 +384,48 @@ class AppState:
         with self.session_factory() as session:
             papers = session.scalars(select(Paper).where(Paper.paper_id.in_(ids))).all()
             return {paper.paper_id: _paper_metadata(paper) for paper in papers}
+
+    def allowed_paper_ids(self, filters: dict[str, Any]) -> set[str]:
+        categories = filters.get("categories")
+        columns = (
+            (Paper.paper_id, Paper.field_of_study, Paper.keywords)
+            if categories
+            else (Paper.paper_id,)
+        )
+        statement = select(*columns).where(*_paper_filter_conditions(filters))
+        with self.session_factory() as session:
+            rows = session.execute(statement)
+            if not categories:
+                return {row.paper_id for row in rows}
+            wanted = {str(category).lower() for category in categories}
+            return {
+                row.paper_id
+                for row in rows
+                if _matches_category(row.field_of_study, row.keywords, wanted)
+            }
+
+    def allowed_chunk_ids(self, filters: dict[str, Any]) -> set[str]:
+        categories = filters.get("categories")
+        columns = (
+            (Chunk.chunk_id, Paper.field_of_study, Paper.keywords)
+            if categories
+            else (Chunk.chunk_id,)
+        )
+        statement = (
+            select(*columns)
+            .join(Paper, Chunk.paper_id == Paper.paper_id)
+            .where(*_paper_filter_conditions(filters))
+        )
+        with self.session_factory() as session:
+            rows = session.execute(statement)
+            if not categories:
+                return {row.chunk_id for row in rows}
+            wanted = {str(category).lower() for category in categories}
+            return {
+                row.chunk_id
+                for row in rows
+                if _matches_category(row.field_of_study, row.keywords, wanted)
+            }
 
     def citation_context_lookup(self, citation_id: str) -> dict[str, Any] | None:
         with self.session_factory() as session:
@@ -730,6 +780,27 @@ class AppState:
                 key = tuple(sorted((paper.paper_id, neighbor_id)))
                 pairs[key] = max(pairs.get(key, float("-inf")), score)
         return [(left, right, score) for (left, right), score in pairs.items()]
+
+
+def _paper_filter_conditions(filters: dict[str, Any]) -> list[Any]:
+    conditions = [
+        column == value
+        for name, column in _PAPER_EQUALITY_FILTERS
+        if (value := filters.get(name)) is not None
+    ]
+    if (year_min := filters.get("year_min")) is not None:
+        conditions.append(Paper.year >= year_min)
+    if (year_max := filters.get("year_max")) is not None:
+        conditions.append(Paper.year <= year_max)
+    return conditions
+
+
+def _matches_category(field: object, keywords: object, wanted: set[str]) -> bool:
+    if isinstance(field, str) and field.lower() in wanted:
+        return True
+    return isinstance(keywords, list) and any(
+        isinstance(keyword, str) and keyword.lower() in wanted for keyword in keywords
+    )
 
 
 def _paper_metadata(paper: Paper) -> dict[str, Any]:

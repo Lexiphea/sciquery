@@ -26,7 +26,7 @@ import sciquery.api.routes.papers as papers_module
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.middleware import IdempotencyMiddleware
-from sciquery.api.routes.search import RetrieveRequest, SearchApiRequest, _mode
+from sciquery.api.routes.search import RetrieveRequest, SearchApiRequest, _mode, _retrieve_items
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.embedding.registry import EmbeddingRegistry
@@ -52,7 +52,7 @@ from sciquery.models import (
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
-from sciquery.retrieval.base import RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import BALANCED_POLICY, RetrievalMode, RetrievedItem
 from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider
 from sciquery.synthesis.base import SynthesisResult
@@ -360,6 +360,38 @@ def test_paper_pdf_returns_404_without_hash_or_for_dangling_hash(api_world: ApiW
     assert invalid_hash.status_code == 404
 
 
+def test_legacy_retriever_is_not_passed_policy_when_mode_is_omitted() -> None:
+    class LegacyRetriever:
+        def retrieve(
+            self,
+            query: str,
+            mode: RetrievalMode,
+            top_k: int = 10,
+            filters: dict[str, object] | None = None,
+            max_hops: int = 2,
+        ) -> list[RetrievedItem]:
+            del query, mode, top_k, filters, max_hops
+            return []
+
+    state = SimpleNamespace(retriever=LegacyRetriever())
+
+    assert _retrieve_items(state, RetrieveRequest(query="legacy query")) == []
+
+
+def test_allowed_ann_ids_are_resolved_in_bulk(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.get(Chunk, "c1").embedding_id = 7
+        session.add(Chunk(chunk_id="7", paper_id="p4", text="numeric id collision"))
+        session.commit()
+
+    paper_ids = api_world.state.allowed_paper_ids({"year_min": 2022})
+    chunk_ids = api_world.state.allowed_chunk_ids({"paper_id": "p1"})
+
+    assert paper_ids == {"p1", "p2", "p3"}
+    assert {"c1", "c2"}.issubset(chunk_ids)
+    assert "7" not in chunk_ids
+
+
 def test_search_api_accepts_paper_id_filter(api_world: ApiWorld) -> None:
     response = api_world.client.post(
         "/search",
@@ -517,7 +549,9 @@ def test_internal_chat_tools_register_sources(
     api_world.state.chat_source_registry.activate(token)
     headers = {"X-Internal-Token": api_world.state.internal_token}
     retrieve = Mock(wraps=api_world.state.retriever.retrieve)
+    metadata_batch_lookup = Mock(wraps=api_world.state.metadata_batch_lookup)
     monkeypatch.setattr(api_world.state.retriever, "retrieve", retrieve)
+    monkeypatch.setattr(api_world.state, "metadata_batch_lookup", metadata_batch_lookup)
 
     paper_response = api_world.client.post(
         "/internal/chat-tools/search-paper",
@@ -549,6 +583,7 @@ def test_internal_chat_tools_register_sources(
     assert {paper["paper_id"] for paper in related} >= {"p2", "p3"}
     assert {paper["relation"] for paper in related} >= {"cites", "semantic"}
     assert len(api_world.state.chat_source_registry.entries[token]) <= 64
+    assert metadata_batch_lookup.call_count == 2
 
 
 def test_internal_chat_tools_require_shared_secret(api_world: ApiWorld) -> None:
@@ -1610,7 +1645,21 @@ def test_frontend_links_external_sources_and_drops_ops_panel(api_world: ApiWorld
     assert "Operations" not in shell
 
 
-def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:
+def test_search_retrieve_synthesize_and_metrics(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    retrieve = Mock(wraps=api_world.state.retriever.retrieve)
+    retrieve_with_diagnostics = Mock(
+        wraps=api_world.state.retriever.retrieve_with_diagnostics
+    )
+    monkeypatch.setattr(api_world.state.retriever, "retrieve", retrieve)
+    monkeypatch.setattr(
+        api_world.state.retriever,
+        "retrieve_with_diagnostics",
+        retrieve_with_diagnostics,
+    )
+
     search = api_world.client.post(
         "/search",
         json={"query": "neural retrieval", "retrieval_mode": "hybrid", "top_k": 3},
@@ -1624,6 +1673,7 @@ def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:
         json={
             "query": "bayesian statistics",
             "retrieval_mode": "baseline_bm25",
+            "mode": "balanced",
             "top_k": 1,
         },
     ).json()
@@ -1648,6 +1698,13 @@ def test_search_retrieve_synthesize_and_metrics(api_world: ApiWorld) -> None:
     assert synthesis_run.query_hash == hashlib.sha256(b"neural retrieval").hexdigest()
     assert evidence is not None
     assert evidence.search_run_id == synthesized["search_run_id"]
+    assert synthesis_run.operating_mode == "legacy"
+    assert retrieve.call_args.kwargs["policy"] is BALANCED_POLICY
+    assert all(
+        call.kwargs["policy"] is BALANCED_POLICY
+        for call in retrieve_with_diagnostics.call_args_list[:2]
+    )
+    assert "policy" not in retrieve_with_diagnostics.call_args_list[2].kwargs
 
     metrics = api_world.client.get("/metrics").json()["routes"]
     assert metrics["POST /search"]["requests"] == 1

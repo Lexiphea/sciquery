@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError
@@ -44,6 +44,10 @@ class Synthesizer(BaseSynthesizer):
         metadata_lookup: Callable[[str], dict[str, Any] | None],
         *,
         chunk_lookup: Callable[[str], dict[str, Any] | None] | None = None,
+        metadata_batch_lookup: Callable[
+            [Sequence[str]], Mapping[str, dict[str, Any]]
+        ]
+        | None = None,
         token_budget: int = 8000,
         hallucination_threshold: float = 0.05,
         evidence_sink: EvidenceSink | None = None,
@@ -58,7 +62,11 @@ class Synthesizer(BaseSynthesizer):
     ) -> None:
         self.provider = provider
         self.chunk_lookup = chunk_lookup
-        self.assembler = ContextAssembler(metadata_lookup, token_budget=token_budget)
+        self.assembler = ContextAssembler(
+            metadata_lookup,
+            token_budget=token_budget,
+            metadata_batch_lookup=metadata_batch_lookup,
+        )
         self.enforcer = CitationEnforcer()
         self.hallucination_threshold = hallucination_threshold
         self.evidence_sink = evidence_sink
