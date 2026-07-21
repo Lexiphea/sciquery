@@ -26,18 +26,16 @@ services:
       SCIQUERY_PI_PROVIDER: ${SCIQUERY_PI_PROVIDER:-openai-codex}
       SCIQUERY_PI_MODEL: ${SCIQUERY_PI_MODEL:-gpt-5.6-luna}
       SCIQUERY_PI_THINKING_LEVEL: ${SCIQUERY_PI_THINKING_LEVEL:-medium}
+      HF_HOME: /app/.cache/huggingface
       # Keep the VPN trial lightweight; citation/source validation still runs
       # without downloading the optional local cross-encoder model.
       SCIQUERY_SYNTHESIS_NLI_ENABLED: "false"
     healthcheck:
       test:
         - CMD
-        - uv
-        - run
-        - --no-dev
-        - python
+        - /app/.venv/bin/python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=3)"
       interval: 10s
       timeout: 5s
       retries: 12
@@ -45,6 +43,7 @@ services:
     volumes:
       - ${SCIQUERY_DATA_MOUNT:-./data}:/app/data
       - ${HOME}/.pi/agent/auth.json:/root/.pi/agent/auth.json:ro
+      - hf-cache:/app/.cache/huggingface
 
   redis:
     image: redis:7-alpine
@@ -60,7 +59,7 @@ services:
     <<: *sciquery-image
     profiles: ["queue"]
     restart: "no"
-    command: ["uv", "run", "--no-dev", "sciquery-worker"]
+    command: ["/app/.venv/bin/sciquery-worker"]
     env_file:
       - path: .env
         required: false
@@ -72,8 +71,10 @@ services:
       SCIQUERY_TASK_QUEUE: rq
       SCIQUERY_REDIS_URL: redis://redis:6379/0
       SCIQUERY_ALERT_WEBHOOK_URL: ${SCIQUERY_ALERT_WEBHOOK_URL:-}
+      HF_HOME: /app/.cache/huggingface
     volumes:
       - ${SCIQUERY_DATA_MOUNT:-./data}:/app/data
+      - hf-cache:/app/.cache/huggingface
     depends_on:
       redis:
         condition: service_healthy
@@ -82,10 +83,7 @@ services:
     <<: *sciquery-image
     profiles: ["smoke"]
     command:
-      - uv
-      - run
-      - --no-dev
-      - python
+      - /app/.venv/bin/python
       - scripts/smoke_ingestion_ops.py
       - receive
       - --output
@@ -93,3 +91,6 @@ services:
     volumes:
       - ./scripts:/app/scripts:ro
       - ${SCIQUERY_SMOKE_MOUNT:-./data/smoke}:/app/smoke
+
+volumes:
+  hf-cache:

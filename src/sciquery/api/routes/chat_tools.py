@@ -41,7 +41,7 @@ def search_paper(
     metadata = _require_metadata(state, request.paper_id)
     results = state.retriever.retrieve(
         request.query,
-        mode=RetrievalMode.hybrid,
+        mode=RetrievalMode.ablation_no_graph,
         top_k=request.top_k,
         filters={"paper_id": request.paper_id},
     )

@@ -20,7 +20,7 @@ def health(state: StateDep) -> dict[str, object]:
 
 
 @router.get("/health/live")
-def health_live() -> dict[str, str]:
+async def health_live() -> dict[str, str]:
     # Liveness: the process is up and serving. No dependency checks.
     return {"status": "ok", "version": __version__}
 

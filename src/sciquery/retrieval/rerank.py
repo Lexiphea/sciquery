@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 from sciquery.retrieval.base import RetrievedItem
@@ -18,6 +19,7 @@ class CrossEncoderReranker:
         self.scorer = scorer
         self.device = device
         self._model: object | None = None
+        self._model_lock = threading.Lock()
 
     def rerank(
         self,
@@ -52,8 +54,11 @@ class CrossEncoderReranker:
         return [float(score) for score in scores]
 
     def _load_model(self) -> object:
-        if self._model is None:
-            from sentence_transformers import CrossEncoder
+        if self._model is not None:
+            return self._model
+        with self._model_lock:
+            if self._model is None:
+                from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(self.model_name, device=self.device)
+                self._model = CrossEncoder(self.model_name, device=self.device)
         return self._model

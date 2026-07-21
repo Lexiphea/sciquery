@@ -17,10 +17,17 @@ uvicorn sciquery.api.app:app --host 0.0.0.0 --port 8000
 
 | Service | Description |
 |---|---|
-| `api` | Builds the image, publishes `8000:8000`, mounts `./data`, and loads `.env` if present |
+| `api` | Builds the image, publishes `8000:8000`, mounts `./data`, persists the shared model cache, and loads `.env` if present |
 
 ```bash
 docker compose up --build
+```
+
+For local development with a source bind mount and automatic reload, explicitly
+add the development overlay:
+
+```bash
+docker compose -f docker-compose.yml -f compose.dev.yml up --build
 ```
 
 The compose file sets storage paths in the container environment:
@@ -189,7 +196,8 @@ sync avoids a costly rebuild.
 
 ## Health and metrics
 
-- `GET /health` reports overall status plus component detail: a database
+- Docker probes `GET /health/live`, a lightweight process-only liveness check.
+- `GET /health` and `GET /health/ready` report overall status plus component detail: a database
   connectivity probe (`select 1`), vector index namespaces with their document
   counts and loaded flags, and graph node/edge counts. Status is `ok` when the
   database is reachable and `degraded` otherwise. Use it as a container health
@@ -213,6 +221,11 @@ record per request with `method`, `path`, `route`, `status`, and `duration_ms`.
 Query text is never logged in plaintext: the middleware extracts a `query` field
 from JSON request bodies and records only its SHA-256 hash as `query_sha256`,
 so query contents stay out of logs while identical queries remain correlatable.
+
+Paper chat also emits `paper_chat_prefetch_finished`, `pi_chat_started`,
+`pi_tool_started`, `pi_tool_finished`, and `pi_chat_finished` records. These expose
+retrieval time, Pi queue wait, tool duration, and total lock-held chat duration
+without logging question text. Pi records from one chat share an `operation_id`.
 
 Collect container stdout with your log aggregator; each line is a complete JSON
 object.

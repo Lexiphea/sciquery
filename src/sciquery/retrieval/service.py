@@ -791,6 +791,11 @@ class Retriever(BaseRetriever):
             return True
         if filters.get("paper_id") is not None and paper_id != filters["paper_id"]:
             return False
+        if not any(
+            filters.get(name) is not None
+            for name in ("year_min", "year_max", "venue", "source", "categories")
+        ):
+            return True
         metadata = self.metadata_lookup(paper_id) or {}
         year = metadata.get("year")
         if filters.get("year_min") is not None and (

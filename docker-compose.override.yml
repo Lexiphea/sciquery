@@ -1,7 +1,0 @@
-# Dev-only overrides, auto-loaded by `docker compose up` locally.
-# Bind-mounts src and enables auto-reload so code changes apply without a rebuild.
-services:
-  api:
-    command: uv run --no-dev uvicorn sciquery.api.app:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/src
-    volumes:
-      - ./src:/app/src

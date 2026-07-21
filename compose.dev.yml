@@ -1,0 +1,7 @@
+# Dev-only overrides. Start with:
+# docker compose -f docker-compose.yml -f compose.dev.yml up --build
+services:
+  api:
+    command: /app/.venv/bin/uvicorn sciquery.api.app:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/src
+    volumes:
+      - ./src:/app/src
