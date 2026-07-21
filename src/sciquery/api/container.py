@@ -4,7 +4,7 @@ import json
 import secrets
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -249,6 +249,9 @@ class AppState:
             metadata_lookup=self.metadata_lookup,
             chunk_lookup=self.chunk_lookup,
             citation_context_lookup=self.citation_context_lookup,
+            metadata_batch_lookup=self.metadata_batch_lookup,
+            chunk_batch_lookup=self.chunk_batch_lookup,
+            citation_context_batch_lookup=self.citation_context_batch_lookup,
             reranker=self.reranker,
         )
 
@@ -364,34 +367,33 @@ class AppState:
             paper = session.get(Paper, paper_id)
             if paper is None:
                 return None
-            return {
-                "paper_id": paper.paper_id,
-                "title": paper.title,
-                "abstract": paper.abstract,
-                "authors": paper.authors or [],
-                "venue": paper.venue,
-                "year": paper.year,
-                "doi": paper.doi,
-                "arxiv_id": paper.arxiv_id,
-                "external_ids": paper.external_ids or {},
-                "keywords": paper.keywords or [],
-                "source": paper.source,
-                "field_of_study": paper.field_of_study,
-            }
+            return _paper_metadata(paper)
+
+    def metadata_batch_lookup(self, paper_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(paper_ids))
+        if not ids:
+            return {}
+        with self.session_factory() as session:
+            papers = session.scalars(select(Paper).where(Paper.paper_id.in_(ids))).all()
+            return {paper.paper_id: _paper_metadata(paper) for paper in papers}
 
     def citation_context_lookup(self, citation_id: str) -> dict[str, Any] | None:
         with self.session_factory() as session:
             citation = session.get(Citation, citation_id)
             if citation is None:
                 return None
+            return _citation_context_metadata(citation)
+
+    def citation_context_batch_lookup(
+        self, citation_ids: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(citation_ids))
+        if not ids:
+            return {}
+        with self.session_factory() as session:
+            citations = session.scalars(select(Citation).where(Citation.citation_id.in_(ids))).all()
             return {
-                "citation_id": citation.citation_id,
-                "citing_paper_id": citation.citing_paper_id,
-                "cited_paper_id": citation.cited_paper_id,
-                "context_sentence": citation.context_sentence,
-                "context_paragraph": citation.context_paragraph,
-                "section_name": citation.section_name,
-                "intent": citation.intent,
+                citation.citation_id: _citation_context_metadata(citation) for citation in citations
             }
 
     def chunk_lookup(self, chunk_id: str) -> dict[str, Any] | None:
@@ -402,17 +404,28 @@ class AppState:
                 chunk = session.scalar(select(Chunk).where(Chunk.embedding_id == embedding_id))
             if chunk is None:
                 return None
-            return {
-                "chunk_id": chunk.chunk_id,
-                "paper_id": chunk.paper_id,
-                "section_name": chunk.section_name,
-                "page_start": chunk.page_start,
-                "page_end": chunk.page_end,
-                "chunk_index": chunk.chunk_index,
-                "text": chunk.text,
-                "token_count": chunk.token_count,
-                "embedding_id": chunk.embedding_id,
-            }
+            return _chunk_metadata(chunk)
+
+    def chunk_batch_lookup(self, chunk_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(chunk_ids))
+        if not ids:
+            return {}
+        embedding_ids = [value for chunk_id in ids if (value := _int_or_none(chunk_id)) is not None]
+        with self.session_factory() as session:
+            chunks = session.scalars(
+                select(Chunk).where(
+                    (Chunk.chunk_id.in_(ids)) | (Chunk.embedding_id.in_(embedding_ids))
+                )
+            ).all()
+        by_chunk_id = {chunk.chunk_id: chunk for chunk in chunks}
+        by_embedding_id = {
+            str(chunk.embedding_id): chunk for chunk in chunks if chunk.embedding_id is not None
+        }
+        return {
+            chunk_id: _chunk_metadata(chunk)
+            for chunk_id in ids
+            if (chunk := by_chunk_id.get(chunk_id) or by_embedding_id.get(chunk_id)) is not None
+        }
 
     def adapter_for(self, source: str) -> BaseSourceAdapter:
         configured = self.source_adapters.get(source)
@@ -717,6 +730,49 @@ class AppState:
                 key = tuple(sorted((paper.paper_id, neighbor_id)))
                 pairs[key] = max(pairs.get(key, float("-inf")), score)
         return [(left, right, score) for (left, right), score in pairs.items()]
+
+
+def _paper_metadata(paper: Paper) -> dict[str, Any]:
+    return {
+        "paper_id": paper.paper_id,
+        "title": paper.title,
+        "abstract": paper.abstract,
+        "authors": paper.authors or [],
+        "venue": paper.venue,
+        "year": paper.year,
+        "doi": paper.doi,
+        "arxiv_id": paper.arxiv_id,
+        "external_ids": paper.external_ids or {},
+        "keywords": paper.keywords or [],
+        "source": paper.source,
+        "field_of_study": paper.field_of_study,
+    }
+
+
+def _chunk_metadata(chunk: Chunk) -> dict[str, Any]:
+    return {
+        "chunk_id": chunk.chunk_id,
+        "paper_id": chunk.paper_id,
+        "section_name": chunk.section_name,
+        "page_start": chunk.page_start,
+        "page_end": chunk.page_end,
+        "chunk_index": chunk.chunk_index,
+        "text": chunk.text,
+        "token_count": chunk.token_count,
+        "embedding_id": chunk.embedding_id,
+    }
+
+
+def _citation_context_metadata(citation: Citation) -> dict[str, Any]:
+    return {
+        "citation_id": citation.citation_id,
+        "citing_paper_id": citation.citing_paper_id,
+        "cited_paper_id": citation.cited_paper_id,
+        "context_sentence": citation.context_sentence,
+        "context_paragraph": citation.context_paragraph,
+        "section_name": citation.section_name,
+        "intent": citation.intent,
+    }
 
 
 def _citation_confidence(citation: Citation) -> float:
