@@ -107,7 +107,6 @@ class GraphRankingSignals:
         return _bounded(exp(-age * 0.6931471805599453 / 5.0))
 
 
-
 def _graph_distance_score(distances: Mapping[str, float], paper_id: str) -> float:
     distance = distances.get(paper_id)
     return 0.0 if distance is None else 1.0 / (1.0 + distance)

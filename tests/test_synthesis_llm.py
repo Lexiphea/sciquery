@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
+from typing import Protocol, TypedDict, cast
 
 import anthropic
 import httpx
@@ -19,6 +21,22 @@ from sciquery.synthesis.llm import (
 # ---------------------------------------------------------------------------
 # AnthropicProvider
 # ---------------------------------------------------------------------------
+
+
+class _FakeMessages(Protocol):
+    def create(self, **kwargs: object) -> object: ...
+
+
+class _FakeAnthropicClient:
+    def __init__(self, messages: _FakeMessages) -> None:
+        self._messages = messages
+
+    @property
+    def messages(self) -> _FakeMessages:
+        return self._messages
+
+    def close(self) -> None:
+        return None
 
 
 def _bad_request(message: str) -> anthropic.BadRequestError:
@@ -48,8 +66,9 @@ def test_anthropic_provider_complete_joins_text_blocks_and_ignores_others() -> N
                 ]
             )
 
-    provider = AnthropicProvider(model="m", api_key="k")
-    provider._client = SimpleNamespace(messages=FakeMessages())  # type: ignore[assignment]
+    provider = AnthropicProvider(
+        model="m", api_key="k", client=_FakeAnthropicClient(FakeMessages())
+    )
 
     result = provider.complete("SYS", "PROMPT", max_tokens=10, temperature=0.5)
 
@@ -69,8 +88,9 @@ def test_anthropic_provider_retries_without_temperature_on_temperature_error() -
                 raise _bad_request("temperature is not supported for this model")
             return SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
 
-    provider = AnthropicProvider(model="m", api_key="k")
-    provider._client = SimpleNamespace(messages=FakeMessages())  # type: ignore[assignment]
+    provider = AnthropicProvider(
+        model="m", api_key="k", client=_FakeAnthropicClient(FakeMessages())
+    )
 
     result = provider.complete("SYS", "PROMPT", max_tokens=10, temperature=0.7)
 
@@ -85,8 +105,9 @@ def test_anthropic_provider_reraises_non_temperature_bad_request() -> None:
         def create(self, **kwargs: object) -> SimpleNamespace:
             raise _bad_request("invalid model name")
 
-    provider = AnthropicProvider(model="m", api_key="k")
-    provider._client = SimpleNamespace(messages=FakeMessages())  # type: ignore[assignment]
+    provider = AnthropicProvider(
+        model="m", api_key="k", client=_FakeAnthropicClient(FakeMessages())
+    )
 
     with pytest.raises(anthropic.BadRequestError):
         provider.complete("SYS", "PROMPT", max_tokens=10, temperature=0.7)
@@ -109,32 +130,30 @@ def test_mock_provider_raises_when_scripted_responses_exhausted() -> None:
 # ---------------------------------------------------------------------------
 
 
-class _FakeResponse:
+class _HttpCall(TypedDict):
+    url: str
+    headers: httpx.Headers
+    json: dict[str, object]
+
+
+class _FakeHttpxClient(httpx.Client):
     def __init__(self, payload: object, status_code: int = 200) -> None:
-        self._payload = payload
+        self.payload = payload
         self.status_code = status_code
+        self.calls: list[_HttpCall] = []
+        super().__init__(transport=httpx.MockTransport(self._send))
 
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            request = httpx.Request("POST", "https://example.test/chat/completions")
-            raise httpx.HTTPStatusError(
-                "error", request=request, response=httpx.Response(self.status_code, request=request)
-            )
-
-    def json(self) -> object:
-        return self._payload
-
-
-class _FakeHttpxClient:
-    def __init__(self, response: _FakeResponse) -> None:
-        self.response = response
-        self.calls: list[dict[str, object]] = []
-
-    def post(
-        self, url: str, headers: dict | None = None, json: dict | None = None
-    ) -> _FakeResponse:
-        self.calls.append({"url": url, "headers": headers, "json": json})
-        return self.response
+    def _send(self, request: httpx.Request) -> httpx.Response:
+        parsed = cast(object, json.loads(request.content))
+        assert isinstance(parsed, dict)
+        self.calls.append(
+            {
+                "url": str(request.url),
+                "headers": request.headers,
+                "json": cast(dict[str, object], parsed),
+            }
+        )
+        return httpx.Response(self.status_code, request=request, json=self.payload)
 
 
 def test_openai_compatible_client_is_lazy_and_cached() -> None:
@@ -146,7 +165,7 @@ def test_openai_compatible_client_is_lazy_and_cached() -> None:
 
 
 def test_openai_compatible_complete_sends_expected_request_and_parses_string_content() -> None:
-    fake = _FakeHttpxClient(_FakeResponse({"choices": [{"message": {"content": "hi there"}}]}))
+    fake = _FakeHttpxClient({"choices": [{"message": {"content": "hi there"}}]})
     provider = OpenAICompatibleProvider(
         model="gpt-4o-mini", api_key="sk-1", base_url="https://api.example.com/v1/", client=fake
     )
@@ -167,7 +186,7 @@ def test_openai_compatible_complete_sends_expected_request_and_parses_string_con
 
 
 def test_openai_compatible_complete_omits_auth_header_without_api_key() -> None:
-    fake = _FakeHttpxClient(_FakeResponse({"choices": [{"message": {"content": "x"}}]}))
+    fake = _FakeHttpxClient({"choices": [{"message": {"content": "x"}}]})
     provider = OpenAICompatibleProvider(model="m", api_key=None, client=fake)
 
     provider.complete("s", "p", 10, 0.0)
@@ -177,35 +196,33 @@ def test_openai_compatible_complete_omits_auth_header_without_api_key() -> None:
 
 def test_openai_compatible_complete_parses_list_content_parts() -> None:
     fake = _FakeHttpxClient(
-        _FakeResponse(
-            {
-                "choices": [
-                    {
-                        "message": {
-                            "content": [
-                                {"type": "text", "text": "a"},
-                                {"other": "ignored"},
-                                {"type": "text", "text": "b"},
-                            ]
-                        }
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "a"},
+                            {"other": "ignored"},
+                            {"type": "text", "text": "b"},
+                        ]
                     }
-                ]
-            }
-        )
+                }
+            ]
+        }
     )
     provider = OpenAICompatibleProvider(model="m", client=fake)
     assert provider.complete("s", "p", 10, 0.0) == "ab"
 
 
 def test_openai_compatible_complete_raises_on_malformed_response() -> None:
-    fake = _FakeHttpxClient(_FakeResponse({"unexpected": "shape"}))
+    fake = _FakeHttpxClient({"unexpected": "shape"})
     provider = OpenAICompatibleProvider(model="m", client=fake)
     with pytest.raises(RuntimeError, match="choices"):
         provider.complete("s", "p", 10, 0.0)
 
 
 def test_openai_compatible_complete_raises_on_http_error_status() -> None:
-    fake = _FakeHttpxClient(_FakeResponse({"error": "bad"}, status_code=500))
+    fake = _FakeHttpxClient({"error": "bad"}, status_code=500)
     provider = OpenAICompatibleProvider(model="m", client=fake)
     with pytest.raises(httpx.HTTPStatusError):
         provider.complete("s", "p", 10, 0.0)
@@ -253,6 +270,7 @@ def test_get_provider_anthropic_branch_uses_settings_and_explicit_overrides() ->
     assert provider.api_key == "from-settings"
 
     overridden = get_provider(settings, anthropic_model="claude-override", anthropic_api_key="")
+    assert isinstance(overridden, AnthropicProvider)
     assert overridden.model == "claude-override"
     assert overridden.api_key == ""  # explicit falsy override still wins over settings
 
@@ -272,6 +290,7 @@ def test_get_provider_openai_branch_uses_settings_and_explicit_overrides() -> No
     assert provider.timeout_seconds == 5.0
 
     overridden = get_provider(settings, openai_timeout_seconds=0.0, openai_api_key="")
+    assert isinstance(overridden, OpenAICompatibleProvider)
     assert overridden.timeout_seconds == 0.0  # explicit falsy override still wins
     assert overridden.api_key == ""
 

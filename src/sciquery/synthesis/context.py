@@ -22,9 +22,7 @@ class ContextAssembler:
         self,
         metadata_lookup: Callable[[str], dict[str, Any] | None],
         token_budget: int = 8000,
-        metadata_batch_lookup: Callable[
-            [Sequence[str]], Mapping[str, dict[str, Any]]
-        ]
+        metadata_batch_lookup: Callable[[Sequence[str]], Mapping[str, dict[str, Any]]]
         | None = None,
     ) -> None:
         self.metadata_lookup = metadata_lookup

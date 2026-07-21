@@ -44,9 +44,7 @@ class Synthesizer(BaseSynthesizer):
         metadata_lookup: Callable[[str], dict[str, Any] | None],
         *,
         chunk_lookup: Callable[[str], dict[str, Any] | None] | None = None,
-        metadata_batch_lookup: Callable[
-            [Sequence[str]], Mapping[str, dict[str, Any]]
-        ]
+        metadata_batch_lookup: Callable[[Sequence[str]], Mapping[str, dict[str, Any]]]
         | None = None,
         token_budget: int = 8000,
         hallucination_threshold: float = 0.05,
@@ -280,7 +278,7 @@ def _validate_document(obj: dict | None) -> tuple[SynthesisDocument | None, str 
         return None, "; ".join(_summarize_error(error) for error in exc.errors()[:6])
 
 
-def _summarize_error(error: dict) -> str:
+def _summarize_error(error: Mapping[str, Any]) -> str:
     location = ".".join(str(part) for part in error.get("loc", ()))
     return f"{location}: {error.get('msg', 'invalid')}"
 

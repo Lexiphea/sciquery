@@ -36,8 +36,14 @@ class BaseKnowledgeGraph(ABC):
         paper_id: str,
         edge_types: Sequence[str] | None = None,
         depth: int = 1,
+        *,
+        fan_out: int | None = None,
+        node_budget: int | None = None,
+        time_budget_s: float | None = None,
+        min_edge_confidence: float = 0.0,
+        budget_report: dict[str, bool] | None = None,
     ) -> list[str]:
-        """Return neighbours reachable within ``depth`` hops over ``edge_types``."""
+        """Return neighbours reachable within the supplied traversal budgets."""
 
     @abstractmethod
     def bridge_papers(self, paper_ids: Sequence[str]) -> list[str]:

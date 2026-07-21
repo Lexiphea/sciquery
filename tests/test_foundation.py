@@ -40,7 +40,7 @@ def test_settings_load() -> None:
     assert settings.chunk_size_tokens == 450
     assert settings.hnsw_m == 16
     assert settings.llm_provider in {"anthropic", "mock", "openai", "openai_compatible"}
-    assert Settings(_env_file=None).semantic_edge_threshold == 0.75
+    assert Settings.model_validate({}).semantic_edge_threshold == 0.75
 
 
 def test_init_db_creates_tables(fresh_db: Settings) -> None:
@@ -264,6 +264,7 @@ def test_file_backed_sqlite_uses_wal(tmp_path) -> None:
             mode = conn.execute(text("PRAGMA journal_mode")).scalar()
             busy = conn.execute(text("PRAGMA busy_timeout")).scalar()
         assert str(mode).lower() == "wal"
+        assert busy is not None
         assert int(busy) == 5000
     finally:
         db_module._engine = None
@@ -349,7 +350,7 @@ def test_settings_rejects_invalid_field_type() -> None:
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
-        Settings(hnsw_m="not-an-integer")
+        Settings.model_validate({"hnsw_m": "not-an-integer"})
 
 
 def test_in_memory_sqlite_not_switched_to_wal() -> None:

@@ -144,7 +144,9 @@ def test_estimate_expansion_reports_without_writes() -> None:
     assert report["arxiv_candidate_count"] == 1
     assert report["doi_only_candidate_count"] == 1
     assert report["estimated_ingest"] == 1
-    assert len(report["candidates"]) == 2
+    candidates = report["candidates"]
+    assert isinstance(candidates, list)
+    assert len(candidates) == 2
 
     # No papers were created by the dry run (only the seed remains).
     with factory() as session:
@@ -266,6 +268,7 @@ def test_expansion_ingests_and_resolves_dangling_citations(tmp_path: Path) -> No
         assert target is not None
         target_id = target.paper_id
         citation = session.scalar(select(Citation).where(Citation.citing_paper_id == citing_id))
+        assert citation is not None
         assert citation.cited_paper_id is None
 
     # 2) Re-resolve the older paper's dangling citation against the new corpus.
@@ -276,6 +279,7 @@ def test_expansion_ingests_and_resolves_dangling_citations(tmp_path: Path) -> No
 
     with factory() as session:
         citation = session.scalar(select(Citation).where(Citation.citing_paper_id == citing_id))
+        assert citation is not None
         assert citation.cited_paper_id == target_id
         assert citation.resolution_method == "arxiv"
 

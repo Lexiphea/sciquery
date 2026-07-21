@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -102,6 +104,8 @@ def test_upsert_paper_inserts_then_updates_duplicate(tmp_path: Path) -> None:
         assert second.abstract == "Now with abstract"
         assert second.authors == ["Ada"]
         assert second.pdf_hash is not None
+        assert second.metadata_confidence is not None
+        assert first_confidence is not None
         assert second.metadata_confidence > first_confidence
 
 
@@ -115,7 +119,9 @@ def test_upsert_paper_recovers_from_unique_doi_insert_race(
     real_find_duplicate = store.find_duplicate
     race_inserted = False
 
-    def racing_find_duplicate(session: Session, metadata: object) -> Paper | None:
+    def racing_find_duplicate(
+        session: Session, metadata: PaperMetadata | Mapping[str, Any]
+    ) -> Paper | None:
         nonlocal race_inserted
         duplicate = real_find_duplicate(session, metadata)
         if duplicate is None and not race_inserted:
@@ -522,6 +528,8 @@ def test_sweep_flips_stale_running_jobs_to_interrupted(tmp_path: Path) -> None:
     with factory() as session:
         stale = session.get(IngestionJob, stale_id)
         fresh = session.get(IngestionJob, fresh_id)
+        assert stale is not None
+        assert fresh is not None
         assert stale.status == "interrupted"
         assert stale.failure_code == "interrupted"
         assert stale.retry_eligible is True
@@ -550,7 +558,9 @@ def test_sweep_spares_job_with_fresh_heartbeat() -> None:
 
     assert flipped == 0
     with factory() as session:
-        assert session.get(IngestionJob, job_id).status == "running"
+        job = session.get(IngestionJob, job_id)
+        assert job is not None
+        assert job.status == "running"
 
 
 def test_sweep_spares_legacy_job_within_default_window() -> None:
@@ -576,7 +586,9 @@ def test_sweep_spares_legacy_job_within_default_window() -> None:
 
     assert flipped == 0
     with factory() as session:
-        assert session.get(IngestionJob, legacy_id).status == "running"
+        legacy = session.get(IngestionJob, legacy_id)
+        assert legacy is not None
+        assert legacy.status == "running"
 
 
 class _HeartbeatPagingAdapter(BaseSourceAdapter):
@@ -618,6 +630,7 @@ def test_processing_updates_heartbeat_and_sweep_spares_it(tmp_path: Path) -> Non
     assert result.papers_processed == 2
     with factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         assert job.heartbeat_at is not None
         assert job.started_at is not None
         assert job.heartbeat_at >= job.started_at
@@ -651,6 +664,7 @@ def test_paginated_resume_counters_exact_after_mid_page_crash(tmp_path: Path) ->
     assert crashed.status == "failed"
     with factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         # First page committed its cursor and its single discovered/processed
         # count; the crashed second page committed nothing.
         assert job.cursor == 1
@@ -665,7 +679,9 @@ def test_paginated_resume_counters_exact_after_mid_page_crash(tmp_path: Path) ->
     assert resumed.papers_processed == 2
     with factory() as session:
         papers = session.scalars(select(Paper).order_by(Paper.doi)).all()
-    assert sorted(p.doi for p in papers) == ["10.1/hb0", "10.1/hb1"]
+    dois = [paper.doi for paper in papers]
+    assert all(doi is not None for doi in dois)
+    assert sorted(doi for doi in dois if doi is not None) == ["10.1/hb0", "10.1/hb1"]
 
 
 def test_classify_failure_maps_http_status_codes() -> None:

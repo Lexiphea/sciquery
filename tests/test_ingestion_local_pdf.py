@@ -31,7 +31,11 @@ def test_search_query_ending_in_pdf_is_used_literally(tmp_path: Path) -> None:
 
     papers = LocalPdfAdapter(tmp_path).search("exact.pdf", 10)
 
-    assert [Path(p.source_url).name for p in papers] == ["exact.pdf"]
+    source_urls = [paper.source_url for paper in papers]
+    assert all(source_url is not None for source_url in source_urls)
+    assert [Path(source_url).name for source_url in source_urls if source_url is not None] == [
+        "exact.pdf"
+    ]
 
 
 def test_search_query_with_wildcard_chars_used_as_is(tmp_path: Path) -> None:
@@ -41,7 +45,10 @@ def test_search_query_with_wildcard_chars_used_as_is(tmp_path: Path) -> None:
 
     papers = LocalPdfAdapter(tmp_path).search("paper?.pdf", 10)
 
-    assert sorted(Path(p.source_url).name for p in papers) == ["paper1.pdf", "paper2.pdf"]
+    source_urls = [paper.source_url for paper in papers]
+    assert all(source_url is not None for source_url in source_urls)
+    names = sorted(Path(source_url).name for source_url in source_urls if source_url is not None)
+    assert names == ["paper1.pdf", "paper2.pdf"]
 
 
 def test_search_plain_word_query_is_wrapped_into_a_glob(tmp_path: Path) -> None:
@@ -50,7 +57,11 @@ def test_search_plain_word_query_is_wrapped_into_a_glob(tmp_path: Path) -> None:
 
     papers = LocalPdfAdapter(tmp_path).search("survey", 10)
 
-    assert [Path(p.source_url).name for p in papers] == ["rag_survey.pdf"]
+    source_urls = [paper.source_url for paper in papers]
+    assert all(source_url is not None for source_url in source_urls)
+    assert [Path(source_url).name for source_url in source_urls if source_url is not None] == [
+        "rag_survey.pdf"
+    ]
 
 
 def test_metadata_title_normalizes_underscores_hyphens_and_whitespace(tmp_path: Path) -> None:
@@ -101,6 +112,7 @@ def test_fetch_pdf_copies_into_dest_dir_creating_it(tmp_path: Path) -> None:
     result = adapter.fetch_pdf(meta, dest_dir)
 
     assert result == dest_dir / "paper.pdf"
+    assert result is not None
     assert result.read_bytes() == b"%PDF-1.4 content"
     # The original file is untouched (copied, not moved).
     assert source_path.read_bytes() == b"%PDF-1.4 content"

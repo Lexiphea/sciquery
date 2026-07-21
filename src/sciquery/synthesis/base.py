@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 
 from pydantic import BaseModel, Field
@@ -47,6 +48,14 @@ class BaseLLMProvider(ABC):
     @abstractmethod
     def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         """Return the model completion for ``prompt`` under ``system``."""
+
+    async def acomplete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        """Complete asynchronously; concrete providers should override for true cancellation."""
+        return await asyncio.to_thread(self.complete, system, prompt, max_tokens, temperature)
+
+    async def aclose(self) -> None:
+        """Release provider resources, if any."""
+        return None
 
 
 class BaseSynthesizer(ABC):

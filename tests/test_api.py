@@ -5,10 +5,13 @@ import csv
 import hashlib
 import json
 import re
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
+from typing import Protocol, TypeVar, cast
 from unittest.mock import Mock
 
 import fitz
@@ -17,7 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import Engine, create_engine, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -52,18 +55,49 @@ from sciquery.models import (
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
-from sciquery.retrieval.base import BALANCED_POLICY, RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import BALANCED_POLICY, ModePolicy, RetrievalMode, RetrievedItem
 from sciquery.schemas import PaperMetadata
-from sciquery.synthesis import MockLLMProvider
+from sciquery.synthesis import MockLLMProvider, OpenAICompatibleProvider
 from sciquery.synthesis.base import SynthesisResult
 from sciquery.synthesis.chat import conversation_chat_events
 
 TERMS = ("neural", "retrieval", "citation", "graph", "bayesian", "statistics", "search")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 
+PiPrompt = str | Callable[[], str]
+OptionalPiPrompt = str | None | Callable[[], str | None]
+PiCallback = Callable[[], Awaitable[None] | None]
+_T = TypeVar("_T")
+
+
+class _ReferenceResolver(Protocol):
+    def resolve(self, reference: RawReference) -> RawReference: ...
+
+
+def _required(value: _T | None) -> _T:
+    assert value is not None
+    return value
+
+
+def _resolve_prompt(prompt: PiPrompt) -> str:
+    return prompt() if callable(prompt) else prompt
+
+
+def _resolve_optional_prompt(prompt: OptionalPiPrompt) -> str | None:
+    return prompt() if callable(prompt) else prompt
+
+
+async def _run_pi_callback(callback: PiCallback | None) -> None:
+    if callback is None:
+        return
+    result = callback()
+    if result is not None:
+        await result
+
 
 class FakeEmbedder(BaseEmbedder):
     model_name = "fake-api-embedder"
+    target_dim: int | None = None
 
     def embed_texts(self, texts: list[str]) -> np.ndarray:
         return np.vstack([self.embed_query(text) for text in texts]).astype(np.float32)
@@ -261,7 +295,7 @@ def test_paper_can_be_deleted_with_related_data(api_world: ApiWorld) -> None:
     content = b"%PDF-1.4\ndelete me\n%%EOF"
     pdf_hash = api_world.state.blob_store.put(content)
     with api_world.session_factory() as session:
-        session.get(Paper, "p1").pdf_hash = pdf_hash
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
         session.commit()
 
     response = api_world.client.delete("/papers/p1")
@@ -284,8 +318,8 @@ def test_deleting_paper_keeps_shared_pdf_blob(api_world: ApiWorld) -> None:
     content = b"%PDF-1.4\nshared\n%%EOF"
     pdf_hash = api_world.state.blob_store.put(content)
     with api_world.session_factory() as session:
-        session.get(Paper, "p1").pdf_hash = pdf_hash
-        session.get(Paper, "p2").pdf_hash = pdf_hash
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
+        _required(session.get(Paper, "p2")).pdf_hash = pdf_hash
         session.commit()
 
     response = api_world.client.delete("/papers/p1")
@@ -310,7 +344,9 @@ def test_paper_delete_stays_successful_when_index_rebuild_fails(
 def test_papers_can_be_sorted_in_both_directions(api_world: ApiWorld) -> None:
     with api_world.session_factory() as session:
         for index, paper_id in enumerate(("p1", "p2", "p3", "p4"), start=1):
-            session.get(Paper, paper_id).created_at = datetime(2025, 1, index, tzinfo=UTC)
+            _required(session.get(Paper, paper_id)).created_at = datetime(
+                2025, 1, index, tzinfo=UTC
+            )
         session.commit()
 
     expected = {
@@ -333,7 +369,7 @@ def test_paper_pdf_is_served_inline(api_world: ApiWorld) -> None:
     content = b"%PDF-1.4\ncontract test\n%%EOF"
     pdf_hash = api_world.state.blob_store.put(content)
     with api_world.session_factory() as session:
-        session.get(Paper, "p1").pdf_hash = pdf_hash
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
         session.commit()
 
     response = api_world.client.get("/papers/p1/pdf")
@@ -347,11 +383,11 @@ def test_paper_pdf_is_served_inline(api_world: ApiWorld) -> None:
 def test_paper_pdf_returns_404_without_hash_or_for_dangling_hash(api_world: ApiWorld) -> None:
     missing_hash = api_world.client.get("/papers/p2/pdf")
     with api_world.session_factory() as session:
-        session.get(Paper, "p2").pdf_hash = "0" * 64
+        _required(session.get(Paper, "p2")).pdf_hash = "0" * 64
         session.commit()
     dangling_hash = api_world.client.get("/papers/p2/pdf")
     with api_world.session_factory() as session:
-        session.get(Paper, "p2").pdf_hash = "../outside"
+        _required(session.get(Paper, "p2")).pdf_hash = "../outside"
         session.commit()
     invalid_hash = api_world.client.get("/papers/p2/pdf")
 
@@ -373,14 +409,14 @@ def test_legacy_retriever_is_not_passed_policy_when_mode_is_omitted() -> None:
             del query, mode, top_k, filters, max_hops
             return []
 
-    state = SimpleNamespace(retriever=LegacyRetriever())
+    state = cast(AppState, SimpleNamespace(retriever=LegacyRetriever()))
 
     assert _retrieve_items(state, RetrieveRequest(query="legacy query")) == []
 
 
 def test_allowed_ann_ids_are_resolved_in_bulk(api_world: ApiWorld) -> None:
     with api_world.session_factory() as session:
-        session.get(Chunk, "c1").embedding_id = 7
+        _required(session.get(Chunk, "c1")).embedding_id = 7
         session.add(Chunk(chunk_id="7", paper_id="p4", text="numeric id collision"))
         session.commit()
 
@@ -408,10 +444,12 @@ def test_chat_stream_searches_paper_then_answers_with_page_citations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with api_world.session_factory() as session:
-        session.get(Chunk, "c1").page_start = 3
-        session.get(Chunk, "c1").page_end = 3
-        session.get(Chunk, "c2").page_start = 7
-        session.get(Chunk, "c2").page_end = 7
+        c1 = _required(session.get(Chunk, "c1"))
+        c2 = _required(session.get(Chunk, "c2"))
+        c1.page_start = 3
+        c1.page_end = 3
+        c2.page_start = 7
+        c2.page_end = 7
         session.commit()
     api_world.state._llm_provider = MockLLMProvider(  # noqa: SLF001
         [
@@ -445,7 +483,10 @@ def test_chat_stream_searches_paper_then_answers_with_page_citations(
     assert names[-1] == "done"
     tool_result = next(payload for name, payload in events if name == "tool_result")
     assert tool_result["tool"] == "search_paper"
-    assert tool_result["items"][0].keys() == {
+    tool_items = tool_result["items"]
+    assert isinstance(tool_items, list)
+    assert tool_items and isinstance(tool_items[0], dict)
+    assert tool_items[0].keys() == {
         "chunk_id",
         "section",
         "page_start",
@@ -488,7 +529,10 @@ def test_chat_stream_drops_citations_to_unretrieved_chunks(api_world: ApiWorld) 
 
     assert response.status_code == 200
     answer = next(payload for name, payload in events if name == "answer")
-    assert [citation["chunk_id"] for citation in answer["citations"]] == ["c1"]
+    citations = answer["citations"]
+    assert isinstance(citations, list)
+    assert all(isinstance(citation, dict) for citation in citations)
+    assert [citation["chunk_id"] for citation in citations] == ["c1"]
 
 
 def test_chat_stream_unknown_paper_is_404(api_world: ApiWorld) -> None:
@@ -516,7 +560,9 @@ def test_chat_stream_provider_error_is_an_event(api_world: ApiWorld) -> None:
 
     assert response.status_code == 200
     assert [name for name, _payload in events] == ["status", "error", "done"]
-    assert "no scripted responses" in events[1][1]["message"]
+    message = events[1][1]["message"]
+    assert isinstance(message, str)
+    assert "no scripted responses" in message
 
 
 def test_chat_stream_unparseable_output_falls_back_to_raw_text(api_world: ApiWorld) -> None:
@@ -617,11 +663,20 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class CannedPiChat:
-        async def stream(self, prompt: str, *, on_acquired=None, on_released=None):
-            assert "Preloaded excerpts from the current paper" in prompt
-            assert "session_token=" not in prompt
-            if on_acquired is not None:
-                on_acquired()
+        async def stream(
+            self,
+            prompt: PiPrompt,
+            *,
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
+            del session_id, recovery_prompt
+            resolved_prompt = _resolve_prompt(prompt)
+            assert "Preloaded excerpts from the current paper" in resolved_prompt
+            assert "session_token=" not in resolved_prompt
+            await _run_pi_callback(on_acquired)
             try:
                 yield {
                     "type": "tool_start",
@@ -633,8 +688,7 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
                 yield {"type": "text_delta", "text": "answer [S1]."}
                 yield {"type": "done", "text": "A grounded answer [S1]."}
             finally:
-                if on_released is not None:
-                    on_released()
+                await _run_pi_callback(on_released)
 
         async def close(self) -> None:
             return None
@@ -661,8 +715,12 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
     assert names[-1] == "done"
     answer = next(payload for name, payload in events if name == "answer")
     assert answer["text"] == "A grounded answer [S1]."
-    assert answer["sources"][0]["source_id"] == "S1"
-    assert answer["citations"][0]["marker"] == "S1"
+    sources = answer["sources"]
+    citations = answer["citations"]
+    assert isinstance(sources, list) and sources and isinstance(sources[0], dict)
+    assert isinstance(citations, list) and citations and isinstance(citations[0], dict)
+    assert sources[0]["source_id"] == "S1"
+    assert citations[0]["marker"] == "S1"
     assert not api_world.state.chat_source_registry.entries
 
 
@@ -699,20 +757,17 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
 
         async def stream(
             self,
-            prompt: str,
+            prompt: PiPrompt,
             *,
-            session_id=None,
-            recovery_prompt=None,
-            on_acquired=None,
-            on_released=None,
-        ):
-            if on_acquired is not None:
-                result = on_acquired()
-                if result is not None:
-                    await result
-            prompt = prompt() if callable(prompt) else prompt
-            session_id = session_id() if callable(session_id) else session_id
-            recovery_prompt = recovery_prompt() if callable(recovery_prompt) else recovery_prompt
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
+            await _run_pi_callback(on_acquired)
+            prompt = _resolve_prompt(prompt)
+            session_id = _resolve_optional_prompt(session_id)
+            recovery_prompt = _resolve_optional_prompt(recovery_prompt)
             self.calls.append(
                 {
                     "prompt": prompt,
@@ -733,8 +788,7 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
                 yield {"type": "text_delta", "text": answer}
                 yield {"type": "done", "text": answer}
             finally:
-                if on_released is not None:
-                    on_released()
+                await _run_pi_callback(on_released)
 
         async def close(self) -> None:
             return None
@@ -794,8 +848,17 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
 
 def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWorld) -> None:
     class FourPassages:
-        def retrieve(self, *args, **kwargs):
-            del args, kwargs
+        def retrieve(
+            self,
+            query: str,
+            mode: RetrievalMode,
+            top_k: int = 10,
+            filters: dict[str, object] | None = None,
+            max_hops: int = 2,
+            policy: ModePolicy | None = None,
+            cancel_event: Event | None = None,
+        ) -> list[RetrievedItem]:
+            del query, mode, top_k, filters, max_hops, policy, cancel_event
             return [
                 RetrievedItem(
                     paper_id="p1",
@@ -812,21 +875,18 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
 
         async def stream(
             self,
-            prompt,
+            prompt: PiPrompt,
             *,
-            session_id=None,
-            recovery_prompt=None,
-            on_acquired=None,
-            on_released=None,
-        ):
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
             del recovery_prompt, on_released
             async with asyncio.Lock():
-                if on_acquired is not None:
-                    result = on_acquired()
-                    if result is not None:
-                        await result
-                prompt = prompt() if callable(prompt) else prompt
-                session_id = session_id() if callable(session_id) else session_id
+                await _run_pi_callback(on_acquired)
+                prompt = _resolve_prompt(prompt)
+                session_id = _resolve_optional_prompt(session_id)
                 self.turn += 1
                 if session_id is None:
                     assert "Recovered conversation transcript" not in prompt
@@ -862,7 +922,10 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
     answer = next(
         payload for name, payload in _read_sse(follow_up.iter_lines()) if name == "answer"
     )
-    assert [(source["source_id"], source["chunk_id"]) for source in answer["sources"]] == [
+    answer_sources = answer["sources"]
+    assert isinstance(answer_sources, list)
+    assert all(isinstance(source, dict) for source in answer_sources)
+    assert [(source["source_id"], source["chunk_id"]) for source in answer_sources] == [
         ("S2", "prefetch-2"),
         ("S3", "prefetch-3"),
         ("S5", "new-tool"),
@@ -877,6 +940,7 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
             .order_by(ConversationMessage.created_at)
         ).all()
 
+    assert assistants[0].sources is not None
     first_sources = {source["source_id"]: source for source in assistants[0].sources}
     assert set(first_sources) == {"S1", "S2", "S3", "S4"}
     assert {marker: source["cited"] for marker, source in first_sources.items()} == {
@@ -885,6 +949,7 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
         "S3": False,
         "S4": False,
     }
+    assert assistants[1].sources is not None
     second_sources = {source["source_id"]: source for source in assistants[1].sources}
     assert set(second_sources) == {"S1", "S2", "S3", "S4", "S5"}
     assert second_sources["S2"]["cited"] is True
@@ -903,19 +968,16 @@ async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld)
 
         async def stream(
             self,
-            prompt,
+            prompt: PiPrompt,
             *,
-            session_id=None,
-            recovery_prompt=None,
-            on_acquired=None,
-            on_released=None,
-        ):
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
             del prompt, session_id, recovery_prompt, on_released
             async with self.lock:
-                if on_acquired is not None:
-                    result = on_acquired()
-                    if result is not None:
-                        await result
+                await _run_pi_callback(on_acquired)
                 self.turn += 1
                 chunk_id = f"tool-{self.turn}"
                 source = api_world.state.chat_source_registry.register_active(
@@ -945,10 +1007,16 @@ async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld)
     first, second = await asyncio.gather(collect("one"), collect("two"))
     first_answer = next(payload for name, payload in first if name == "answer")
     second_answer = next(payload for name, payload in second if name == "answer")
-    assert first_answer["sources"][0]["chunk_id"] == "tool-1"
-    assert second_answer["sources"][0]["chunk_id"] == "tool-2"
-    assert first_answer["sources"][0]["source_id"] == "S1"
-    assert second_answer["sources"][0]["source_id"] == "S2"
+    first_sources = first_answer["sources"]
+    second_sources = second_answer["sources"]
+    assert isinstance(first_sources, list) and first_sources
+    assert isinstance(second_sources, list) and second_sources
+    assert isinstance(first_sources[0], dict)
+    assert isinstance(second_sources[0], dict)
+    assert first_sources[0]["chunk_id"] == "tool-1"
+    assert second_sources[0]["chunk_id"] == "tool-2"
+    assert first_sources[0]["source_id"] == "S1"
+    assert second_sources[0]["source_id"] == "S2"
     assert conversation_id not in api_world.state.chat_source_registry.entries
 
 
@@ -959,14 +1027,19 @@ def test_empty_conversation_with_session_still_gets_first_turn_context(
         def __init__(self) -> None:
             self.prompt = ""
 
-        async def stream(self, prompt, *, session_id=None, on_acquired=None, **kwargs):
-            del kwargs
-            if on_acquired is not None:
-                result = on_acquired()
-                if result is not None:
-                    await result
-            self.prompt = prompt() if callable(prompt) else prompt
-            session_id = session_id() if callable(session_id) else session_id
+        async def stream(
+            self,
+            prompt: PiPrompt,
+            *,
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
+            del recovery_prompt, on_released
+            await _run_pi_callback(on_acquired)
+            self.prompt = _resolve_prompt(prompt)
+            session_id = _resolve_optional_prompt(session_id)
             assert session_id == "stranded-session"
             yield {"type": "done", "text": "Recovered first turn."}
 
@@ -978,7 +1051,7 @@ def test_empty_conversation_with_session_still_gets_first_turn_context(
     api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
     conversation_id = api_world.client.post("/conversations", json={"paper_id": "p1"}).json()["id"]
     with api_world.session_factory() as session:
-        session.get(Conversation, conversation_id).pi_session_id = "stranded-session"
+        _required(session.get(Conversation, conversation_id)).pi_session_id = "stranded-session"
         session.commit()
 
     response = api_world.client.post(
@@ -1016,12 +1089,17 @@ def test_conversation_chat_route_errors(api_world: ApiWorld) -> None:
 
 def test_conversation_mid_turn_error_persists_no_messages(api_world: ApiWorld) -> None:
     class ErrorPiChat:
-        async def stream(self, prompt, *, session_id=None, on_acquired=None, **kwargs):
-            del prompt, session_id, kwargs
-            if on_acquired is not None:
-                result = on_acquired()
-                if result is not None:
-                    await result
+        async def stream(
+            self,
+            prompt: PiPrompt,
+            *,
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
+            del prompt, session_id, recovery_prompt, on_released
+            await _run_pi_callback(on_acquired)
             yield {"type": "session", "session_id": "failed-session"}
             yield {"type": "text_delta", "text": "Partial"}
             yield {"type": "error", "message": "failed mid-turn"}
@@ -1034,6 +1112,7 @@ def test_conversation_mid_turn_error_persists_no_messages(api_world: ApiWorld) -
     conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
     with api_world.session_factory() as session:
         before = session.get(Conversation, conversation_id)
+        assert before is not None
         created_at = before.created_at
         updated_at = before.updated_at
 
@@ -1052,19 +1131,22 @@ def test_conversation_mid_turn_error_persists_no_messages(api_world: ApiWorld) -
             )
         ).all()
         assert messages == []
+        assert conversation is not None
         assert conversation.title == "New conversation"
         assert conversation.created_at == created_at
         assert conversation.updated_at == updated_at
 
 
-def _read_sse(lines: object) -> list[tuple[str, dict[str, object]]]:
+def _read_sse(lines: Iterable[str]) -> list[tuple[str, dict[str, object]]]:
     events: list[tuple[str, dict[str, object]]] = []
     event_name: str | None = None
     for line in lines:
         if line.startswith("event: "):
             event_name = line.removeprefix("event: ")
         elif line.startswith("data: ") and event_name is not None:
-            events.append((event_name, json.loads(line.removeprefix("data: "))))
+            payload = cast(object, json.loads(line.removeprefix("data: ")))
+            assert isinstance(payload, dict)
+            events.append((event_name, cast(dict[str, object], payload)))
             event_name = None
     return events
 
@@ -1271,7 +1353,7 @@ def test_transient_5xx_is_not_cached_by_idempotency_middleware(api_world: ApiWor
     assert retried.json()["job_id"]
 
 
-def _idempotent_echo_app(ttl_seconds: float, max_entries: int) -> tuple[FastAPI, list[int]]:
+def _idempotent_echo_app(ttl_seconds: int, max_entries: int) -> tuple[FastAPI, list[int]]:
     app = FastAPI()
     calls: list[int] = []
 
@@ -1315,7 +1397,9 @@ def test_idempotency_store_caps_entries_and_drops_oldest() -> None:
     assert len(calls) == 4
 
 
-def _idempotent_db_app(engine, ttl_seconds: int = 300) -> tuple[FastAPI, object, list[int]]:
+def _idempotent_db_app(
+    engine: Engine, ttl_seconds: int = 300
+) -> tuple[FastAPI, sessionmaker[Session], list[int]]:
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     app = FastAPI()
@@ -1650,9 +1734,7 @@ def test_search_retrieve_synthesize_and_metrics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     retrieve = Mock(wraps=api_world.state.retriever.retrieve)
-    retrieve_with_diagnostics = Mock(
-        wraps=api_world.state.retriever.retrieve_with_diagnostics
-    )
+    retrieve_with_diagnostics = Mock(wraps=api_world.state.retriever.retrieve_with_diagnostics)
     monkeypatch.setattr(api_world.state.retriever, "retrieve", retrieve)
     monkeypatch.setattr(
         api_world.state.retriever,
@@ -1781,6 +1863,7 @@ def test_upload_rejects_non_pdf_and_accepts_tiny_pdf(api_world: ApiWorld, tmp_pa
         paper = session.get(Paper, payload["paper_id"])
         assert paper is not None
         assert paper.pdf_hash == hashlib.sha256(content).hexdigest()
+        assert paper.pdf_hash is not None
         assert api_world.state.blob_store.path_for(paper.pdf_hash).read_bytes() == content
     assert not (api_world.tmp_path / "uploads").exists()
 
@@ -1797,7 +1880,7 @@ def test_upload_skips_reference_resolution_by_default(
             resolver_calls.append(reference.raw_text)
             return reference
 
-    def fake_parse(pdf_path: Path, resolver: object | None = None) -> ParsedPaper:
+    def fake_parse(pdf_path: Path, resolver: _ReferenceResolver | None = None) -> ParsedPaper:
         del pdf_path
         if resolver is not None:
             resolver.resolve(RawReference(raw_text="External Reference"))
@@ -1831,7 +1914,7 @@ def test_upload_resolves_references_when_enabled(
             resolver_calls.append(reference.raw_text)
             return reference
 
-    def fake_parse(pdf_path: Path, resolver: object | None = None) -> ParsedPaper:
+    def fake_parse(pdf_path: Path, resolver: _ReferenceResolver | None = None) -> ParsedPaper:
         del pdf_path
         if resolver is not None:
             resolver.resolve(RawReference(raw_text="External Reference"))
@@ -2316,7 +2399,9 @@ def test_openai_provider_requires_key_but_compatible_provider_does_not(tmp_path:
 
     with pytest.raises(ComponentUnavailable, match="SCIQUERY_OPENAI_API_KEY"):
         _ = openai_state.llm_provider
-    assert compatible_state.llm_provider.model == "gpt-4o-mini"
+    compatible_provider = compatible_state.llm_provider
+    assert isinstance(compatible_provider, OpenAICompatibleProvider)
+    assert compatible_provider.model == "gpt-4o-mini"
 
 
 def test_anthropic_provider_requires_key(tmp_path: Path) -> None:
@@ -2494,6 +2579,25 @@ def test_bm25_and_tfidf_properties_load_from_disk(api_world: ApiWorld, tmp_path:
     assert state.tfidf is not None
 
 
+def test_keyword_index_properties_are_none_when_files_are_absent(
+    api_world: ApiWorld, tmp_path: Path
+) -> None:
+    state = AppState(
+        settings=Settings(
+            db_url="sqlite:///:memory:",
+            data_dir=str(tmp_path),
+            index_dir=str(tmp_path / "missing-indexes"),
+            llm_provider="mock",
+        ),
+        session_factory=api_world.session_factory,
+        embedder=FakeEmbedder(),
+        llm_provider=MockLLMProvider(["unused"]),
+    )
+
+    assert state.bm25 is None
+    assert state.tfidf is None
+
+
 def test_graph_property_returns_fresh_empty_graph_when_explicitly_none(
     api_world: ApiWorld,
 ) -> None:
@@ -2510,7 +2614,9 @@ def test_metadata_lookup_and_citation_context_lookup_unknown_ids(
 
     with api_world.session_factory() as session:
         citation = session.scalar(select(Citation).limit(1))
+    assert citation is not None
     context = api_world.state.citation_context_lookup(citation.citation_id)
+    assert context is not None
     assert context["citation_id"] == citation.citation_id
     assert context["citing_paper_id"] == citation.citing_paper_id
 
@@ -3176,6 +3282,7 @@ def test_synthesis_job_create_poll_completed(api_world: ApiWorld) -> None:
     # Privacy: the query text is not retained on the durable record; the hash is.
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, job_id)
+        assert row is not None
         assert row.query_text is None
         assert row.query_hash == hashlib.sha256(b"neural retrieval").hexdigest()
         assert row.finished_at is not None
@@ -3199,6 +3306,7 @@ def test_synthesis_job_cancel_while_pending(api_world: ApiWorld) -> None:
 
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, "synth-pending")
+        assert row is not None
         assert row.status == "cancelled"
         assert row.query_text is None
         assert row.finished_at is not None
@@ -3225,7 +3333,9 @@ def test_synthesis_job_failed_provider_records_error_code(api_world: ApiWorld) -
     assert job["result"] is None
 
     with api_world.session_factory() as session:
-        assert session.get(SynthesisJob, job_id).query_text is None
+        row = session.get(SynthesisJob, job_id)
+        assert row is not None
+        assert row.query_text is None
 
 
 def test_synthesis_job_stale_running_observed_as_failed(api_world: ApiWorld) -> None:
@@ -3248,6 +3358,7 @@ def test_synthesis_job_stale_running_observed_as_failed(api_world: ApiWorld) -> 
 
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, "synth-stale")
+        assert row is not None
         assert row.status == "failed"
         assert row.query_text is None
 
@@ -3327,6 +3438,7 @@ def test_cancel_synthesis_job_running_flags_cancel_requested_without_changing_st
 
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, "synth-running")
+        assert row is not None
         assert row.cancel_requested is True
         assert row.status == "running"
 
@@ -3369,6 +3481,7 @@ def test_run_synthesis_job_skips_already_claimed_job(api_world: ApiWorld) -> Non
 
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, "synth-already-cancelled")
+        assert row is not None
         assert row.status == "cancelled"
 
 
@@ -3395,6 +3508,7 @@ def test_run_synthesis_job_cancels_mid_flight_before_provider_call(
 
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, "synth-race-cancel")
+        assert row is not None
         assert row.status == "cancelled"
         assert row.query_text is None
         assert row.finished_at is not None
@@ -3421,6 +3535,7 @@ def test_run_synthesis_job_cancelled_after_provider_call_persists_as_cancelled(
         def synthesize(self, query, items, output_format):  # noqa: ANN001, ARG002
             with api_world.session_factory() as session:
                 row = session.get(SynthesisJob, "synth-race-late-cancel")
+                assert row is not None
                 row.cancel_requested = True
                 session.commit()
             return SynthesisResult(answer="unused", claims=[], sources=[], retrieval_debug={})
@@ -3430,6 +3545,7 @@ def test_run_synthesis_job_cancelled_after_provider_call_persists_as_cancelled(
 
     with api_world.session_factory() as session:
         row = session.get(SynthesisJob, "synth-race-late-cancel")
+        assert row is not None
         assert row.status == "cancelled"
         assert row.result is None
 
@@ -3569,7 +3685,7 @@ def test_search_query_field_validator_rejects_whitespace_only_content(
 def test_index_revision_returns_none_without_a_token_reader() -> None:
     from sciquery.api.routes.search import _index_revision
 
-    assert _index_revision(SimpleNamespace()) is None
+    assert _index_revision(cast(AppState, SimpleNamespace())) is None
 
 
 def test_mark_cancelled_missing_job_is_a_noop(api_world: ApiWorld) -> None:

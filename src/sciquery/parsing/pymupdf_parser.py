@@ -4,6 +4,7 @@ import math
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeVar
@@ -22,7 +23,7 @@ class ParseTimeoutError(TimeoutError):
     failure_code = "parse_timeout"
 
 
-def _run_with_timeout(fn, timeout_seconds: float | None):
+def _run_with_timeout(fn: Callable[[], _T], timeout_seconds: float | None) -> _T:
     """Run ``fn`` on a daemon thread and abort if it exceeds ``timeout_seconds``.
 
     PyMuPDF work happens in C and cannot be interrupted by signals off the main
@@ -31,13 +32,13 @@ def _run_with_timeout(fn, timeout_seconds: float | None):
     """
     if not timeout_seconds or timeout_seconds <= 0:
         return fn()
-    result: object = None
+    results: list[_T] = []
     error: BaseException | None = None
 
     def target() -> None:
-        nonlocal result, error
+        nonlocal error
         try:
-            result = fn()
+            results.append(fn())
         except BaseException as exc:  # noqa: BLE001 - re-raised on the caller thread
             error = exc
 
@@ -48,7 +49,8 @@ def _run_with_timeout(fn, timeout_seconds: float | None):
         raise ParseTimeoutError(f"PDF parse exceeded {timeout_seconds}s")
     if error is not None:
         raise error
-    return result
+    assert results
+    return results[0]
 
 
 def _default_parse_timeout() -> float:
@@ -144,7 +146,9 @@ def _extract_page_lines(pdf_path: Path) -> list[list[_PageLine]]:
         pages: list[list[_PageLine]] = []
         for page in doc:
             lines: list[_PageLine] = []
-            for block in page.get_text("dict")["blocks"]:
+            page_data = page.get_text("dict")
+            assert isinstance(page_data, dict)
+            for block in page_data.get("blocks", []):
                 for line in block.get("lines", []):
                     text = _join_spans(line["spans"])
                     lines.append(_PageLine(text=text, x0=float(line["bbox"][0])))
@@ -171,7 +175,9 @@ def _join_spans(spans: list[dict]) -> str:
     return "".join(parts)
 
 
-def _clean_pages(pages: list[list[str | _PageLine]]) -> list[list[str | _PageLine]]:
+def _clean_pages(
+    pages: Sequence[Sequence[str | _PageLine]],
+) -> list[list[str | _PageLine]]:
     repeated = _repeated_lines(pages)
     cleaned: list[list[str | _PageLine]] = []
     for page in pages:
@@ -256,7 +262,9 @@ def _heading_name(line: str) -> str | None:
 
     numbered = _NUMBERED_HEADING_RE.match(stripped)
     if numbered:
-        lead = int(re.match(r"^\d+", stripped).group(0))
+        leading_number = re.match(r"^\d+", stripped)
+        assert leading_number is not None
+        lead = int(leading_number.group(0))
         candidate = numbered.group(1).strip(" :")
         # A plausible section number is small; a 4-digit "number" is a reference
         # year ("2020. Evaluating models' ...") and must not truncate a section.
@@ -357,7 +365,7 @@ def _references_text(sections: list[Section]) -> str:
     return ""
 
 
-def _repeated_lines(pages: list[list[str | _PageLine]]) -> set[str]:
+def _repeated_lines(pages: Sequence[Sequence[str | _PageLine]]) -> set[str]:
     if len(pages) < 2:
         return set()
     counts: Counter[str] = Counter()
@@ -404,7 +412,9 @@ def _detect_language(text: str) -> str:
     return "en" if hits / len(tokens) >= 0.08 else "unknown"
 
 
-def _parse_confidence(sections: list[Section], text: str, references: list[object]) -> float:
+def _parse_confidence(
+    sections: Sequence[Section], text: str, references: Sequence[object]
+) -> float:
     if not text.strip():
         return 0.0
     common = sum(1 for section in sections if section.name.lower() in COMMON_HEADINGS)

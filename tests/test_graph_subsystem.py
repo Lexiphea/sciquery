@@ -179,6 +179,7 @@ def test_builder_threshold_semantic_edges_and_persistence() -> None:
             ("b", "c", SEMANTICALLY_SIMILAR_TO),
         }
         cites_edge = next(edge for edge in edges if edge.edge_type == CITES)
+        assert isinstance(cites_edge.evidence, dict)
         assert cites_edge.evidence["resolver_method"] == "doi"
         assert cites_edge.evidence["source_marker"] == "[1]"
         assert cites_edge.evidence["parser_revision"]
@@ -214,6 +215,7 @@ def test_builder_legacy_rows_get_unknown_resolver_method() -> None:
         cites_edge = next(
             edge for edge in session.scalars(select(GraphEdge)) if edge.edge_type == CITES
         )
+        assert isinstance(cites_edge.evidence, dict)
         assert cites_edge.evidence["resolver_method"] == "unknown"
 
 

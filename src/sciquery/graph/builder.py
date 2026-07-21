@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import SupportsFloat
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -113,9 +114,12 @@ def _citation_confidence(citation: Citation) -> float:
 
 
 def _as_float(value: object) -> float | None:
-    if value is None:
+    if not isinstance(value, str | bytes | SupportsFloat):
         return None
-    return float(value)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _edge_evidence(attrs: dict[str, object]) -> dict[str, object] | None:

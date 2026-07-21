@@ -202,6 +202,7 @@ def _lifespan(app_state: AppState):
             yield
         finally:
             await app_state.close_pi_rpc_chat()
+            await app_state.close_llm_provider()
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

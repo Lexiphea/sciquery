@@ -37,11 +37,11 @@ def run_ablation(
 
     if baseline is not None:
         for key, result in results.items():
-            deltas = {
-                metric: value - baseline.metrics.get(metric, 0.0)
-                for metric, value in result.metrics.items()
-                if isinstance(value, int | float)
-            }
+            deltas: dict[str, float] = {}
+            for metric, value in result.metrics.items():
+                baseline_value = baseline.metrics.get(metric, 0.0)
+                if isinstance(value, int | float) and isinstance(baseline_value, int | float):
+                    deltas[metric] = value - baseline_value
             tests: dict[str, dict[str, float]] = {}
             perm_tests: dict[str, dict[str, float]] = {}
             ci95: dict[str, tuple[float, float]] = {}

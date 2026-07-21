@@ -116,17 +116,16 @@ def similar_papers(
             str(item.get("paper_id")),
         ),
     )[:8]
-    metadata = state.metadata_batch_lookup(
-        [str(candidate["paper_id"]) for candidate in ranked]
-    )
+    metadata = state.metadata_batch_lookup([str(candidate["paper_id"]) for candidate in ranked])
     papers = []
     for candidate in ranked:
         paper = metadata.get(str(candidate["paper_id"]), {})
+        authors = paper.get("authors")
         papers.append(
             {
                 **candidate,
                 "title": paper.get("title"),
-                "authors": list(paper.get("authors") or []),
+                "authors": list(authors) if isinstance(authors, list) else [],
                 "year": paper.get("year"),
             }
         )
@@ -135,10 +134,11 @@ def similar_papers(
 
 
 def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[str, object]:
+    authors = metadata.get("authors")
     return {
         "paper_id": result.paper_id,
         "title": metadata.get("title"),
-        "authors": list(metadata.get("authors") or []),
+        "authors": list(authors) if isinstance(authors, list) else [],
         "year": metadata.get("year"),
         "chunk_id": result.chunk_id,
         "text": " ".join(result.text.split())[:1200],

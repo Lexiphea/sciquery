@@ -6,6 +6,7 @@ import math
 import re
 import zipfile
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import numpy as np
@@ -71,8 +72,8 @@ from sciquery.models import (
     SnapshotSealedError,
     compute_corpus_manifest,
 )
-from sciquery.retrieval.base import BaseRetriever, RetrievalMode, RetrievedItem
-from sciquery.synthesis import MockLLMProvider, Synthesizer
+from sciquery.retrieval.base import BaseRetriever, ModePolicy, RetrievalMode, RetrievedItem
+from sciquery.synthesis import BaseLLMProvider, MockLLMProvider, Synthesizer
 from sciquery.synthesis.base import Claim, SourceRef, SynthesisResult
 
 
@@ -87,8 +88,10 @@ class FakeRetriever(BaseRetriever):
         top_k: int = 10,
         filters: dict | None = None,
         max_hops: int = 2,
+        policy: ModePolicy | None = None,
+        cancel_event: Event | None = None,
     ) -> list[RetrievedItem]:
-        del mode, filters, max_hops
+        del mode, filters, max_hops, policy, cancel_event
         return [
             RetrievedItem(paper_id=paper_id, text=paper_id, score=1.0 / (index + 1))
             for index, paper_id in enumerate(self.scripted.get(query, [])[:top_k])
@@ -1420,7 +1423,9 @@ def test_evaluate_context_relevance_zero_vectors_score_as_zero_similarity() -> N
         seed=1,
     )
     assert result["mean_context_relevance"] == 0.0
-    assert result["per_pair"][0]["similarity"] == 0.0
+    per_pair = result["per_pair"]
+    assert isinstance(per_pair, list)
+    assert per_pair[0]["similarity"] == 0.0
 
 
 # --- citation_pairs.py: masking edge cases and generation guards -----------
@@ -1558,7 +1563,7 @@ def test_run_ablation_falls_back_to_first_mode_as_baseline_without_hybrid() -> N
 # --- self_consistency.py: LLM provider failure falls back to heuristic -----
 
 
-class RaisingLLMProvider:
+class RaisingLLMProvider(BaseLLMProvider):
     def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         del system, prompt, max_tokens, temperature
         raise RuntimeError("provider unavailable")

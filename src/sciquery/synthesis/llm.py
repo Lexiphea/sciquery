@@ -2,27 +2,51 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Protocol
 
 import anthropic
 import httpx
-from anthropic import Anthropic
+from anthropic import Anthropic, AsyncAnthropic
 
 from sciquery.config import get_settings
 from sciquery.synthesis.base import BaseLLMProvider
 
 
+class _AnthropicMessages(Protocol):
+    def create(self, **kwargs: Any) -> Any: ...
+
+
+class _AnthropicClient(Protocol):
+    @property
+    def messages(self) -> _AnthropicMessages: ...
+
+    def close(self) -> None: ...
+
+
 class AnthropicProvider(BaseLLMProvider):
-    def __init__(self, model: str, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None = None,
+        client: _AnthropicClient | None = None,
+    ) -> None:
         self.model = model
         self.api_key = api_key
-        self._client: Anthropic | None = None
+        self._client: Anthropic | _AnthropicClient | None = client
+        self._owns_client = client is None
+        self._async_client: AsyncAnthropic | None = None
 
     @property
-    def client(self) -> Anthropic:
+    def client(self) -> Anthropic | _AnthropicClient:
         if self._client is None:
             self._client = Anthropic(api_key=self.api_key)
         return self._client
+
+    @property
+    def async_client(self) -> AsyncAnthropic:
+        if self._async_client is None:
+            self._async_client = AsyncAnthropic(api_key=self.api_key)
+        return self._async_client
 
     def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         kwargs: dict[str, Any] = {
@@ -41,6 +65,29 @@ class AnthropicProvider(BaseLLMProvider):
             kwargs.pop("temperature")
             response = self.client.messages.create(**kwargs)
         return "".join(block.text for block in response.content if block.type == "text")
+
+    async def acomplete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+        }
+        try:
+            response = await self.async_client.messages.create(**kwargs)
+        except anthropic.BadRequestError as exc:
+            if "temperature" not in str(exc).lower():
+                raise
+            kwargs.pop("temperature")
+            response = await self.async_client.messages.create(**kwargs)
+        return "".join(block.text for block in response.content if block.type == "text")
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            self._client.close()
+        if self._async_client is not None:
+            await self._async_client.close()
 
 
 class MockLLMProvider(BaseLLMProvider):
@@ -62,6 +109,9 @@ class MockLLMProvider(BaseLLMProvider):
             raise RuntimeError(msg)
         return self.responses.popleft()
 
+    async def acomplete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        return self.complete(system, prompt, max_tokens, temperature)
+
 
 class OpenAICompatibleProvider(BaseLLMProvider):
     def __init__(
@@ -72,18 +122,28 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         base_url: str = "https://api.openai.com/v1",
         timeout_seconds: float = 60.0,
         client: httpx.Client | None = None,
+        async_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.model = model
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self._client = client
+        self._async_client = async_client
+        self._owns_client = client is None
+        self._owns_async_client = async_client is None
 
     @property
     def client(self) -> httpx.Client:
         if self._client is None:
             self._client = httpx.Client(timeout=self.timeout_seconds)
         return self._client
+
+    @property
+    def async_client(self) -> httpx.AsyncClient:
+        if self._async_client is None:
+            self._async_client = httpx.AsyncClient(timeout=self.timeout_seconds)
+        return self._async_client
 
     def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         headers = {"Content-Type": "application/json"}
@@ -111,6 +171,38 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             msg = "OpenAI-compatible response did not include choices[0].message.content"
             raise RuntimeError(msg) from exc
         return _content_to_text(content)
+
+    async def acomplete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        response = await self.async_client.post(
+            f"{self.base_url}/chat/completions",
+            headers=headers,
+            json={
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            msg = "OpenAI-compatible response did not include choices[0].message.content"
+            raise RuntimeError(msg) from exc
+        return _content_to_text(content)
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            self._client.close()
+        if self._async_client is not None and self._owns_async_client:
+            await self._async_client.aclose()
 
 
 def get_provider(

@@ -5,10 +5,10 @@ import json
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from fastapi import Request, Response
 from sqlalchemy import delete, select
@@ -20,6 +20,17 @@ from sciquery.logging import get_logger
 from sciquery.models import IdempotencyRecord
 
 Handler = Callable[[Request], Awaitable[Response]]
+
+
+@runtime_checkable
+class _BodyStreamingResponse(Protocol):
+    body_iterator: AsyncIterable[bytes]
+
+
+async def _response_payload(response: Response) -> bytes:
+    assert isinstance(response, _BodyStreamingResponse)
+    return b"".join([chunk async for chunk in response.body_iterator])
+
 
 CORRELATION_ID_HEADER = "X-Correlation-ID"
 _correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=None)
@@ -174,7 +185,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             return replay
 
         response = await call_next(request)
-        payload = b"".join([chunk async for chunk in response.body_iterator])
+        payload = await _response_payload(response)
         if response.status_code < 500 and len(payload) <= self._MAX_BODY_BYTES:
             raced = self._db_store(
                 session_factory,
@@ -315,7 +326,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             )
 
         response = await call_next(request)
-        payload = b"".join([chunk async for chunk in response.body_iterator])
+        payload = await _response_payload(response)
         # 5xx outcomes are transient (a correctly-retrying client should get a
         # fresh attempt), so only cache deterministic 2xx/4xx outcomes.
         if response.status_code < 500:

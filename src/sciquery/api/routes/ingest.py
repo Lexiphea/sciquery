@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ import numpy as np
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState, ComponentUnavailable
@@ -21,6 +23,7 @@ from sciquery.errors import SciQueryError
 from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
+from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.dedup import normalize_doi, normalize_title
 from sciquery.ingestion.expand import (
     EXPANSION_SOURCE,
@@ -162,12 +165,16 @@ def upload_pdf(
         pdf_hash=pdf_hash,
         parsed=parsed,
     )
+    indexing = result["indexing"]
+    assert isinstance(indexing, dict)
+    indexed = indexing.get("indexed")
+    assert isinstance(indexed, bool)
     return {
         "paper_id": result["paper_id"],
         "chunks": result["chunks"],
         "citations": result["citations"],
-        "indexed": result["indexing"]["indexed"],
-        "indexing": result["indexing"],
+        "indexed": indexed,
+        "indexing": indexing,
     }
 
 
@@ -206,18 +213,17 @@ def process_ingested_paper(
         session.flush()
         _store_citations(session, paper.paper_id, parsed_paper)
         session.commit()
-        result = {
-            "paper_id": paper.paper_id,
-            "chunks": len(chunk_rows),
-            "citations": len(parsed_paper.references),
-        }
+        paper_id = paper.paper_id
+        chunk_count = len(chunk_rows)
+        citation_count = len(parsed_paper.references)
 
-    indexing = (
-        _index_uploaded_chunks(state, str(result["paper_id"]))
-        if refresh_indexes
-        else {"indexed": False}
-    )
-    return {**result, "indexing": indexing}
+    indexing = _index_uploaded_chunks(state, paper_id) if refresh_indexes else {"indexed": False}
+    return {
+        "paper_id": paper_id,
+        "chunks": chunk_count,
+        "citations": citation_count,
+        "indexing": indexing,
+    }
 
 
 def _parse_pdf(
@@ -405,6 +411,7 @@ def retry_job(
             .values(status="pending")
         )
         session.commit()
+        assert isinstance(result, CursorResult)
         if result.rowcount != 1:
             raise SciQueryError("JOB_NOT_RETRYABLE", detail="Job is not in a retryable state")
 
@@ -430,7 +437,7 @@ def retry_job(
 
 def _enqueue_source_job(
     state: AppState,
-    adapter: object,
+    adapter: BaseSourceAdapter,
     source: str,
     job_id: str,
     background_tasks: BackgroundTasks,
@@ -552,7 +559,7 @@ def _create_ingestion_job(
         return job.job_id
 
 
-def _run_source_job(state: AppState, adapter: object, job_id: str) -> None:
+def _run_source_job(state: AppState, adapter: BaseSourceAdapter, job_id: str) -> None:
     try:
         run_existing_source_job(state, adapter, job_id)
     except Exception as exc:
@@ -728,7 +735,7 @@ def _add_paper_vectors(state: AppState, session: Session, paper_id: str) -> None
         )
 
 
-def _assign_embedding_ids(session: Session, chunk_rows: list[Chunk], model: str) -> None:
+def _assign_embedding_ids(session: Session, chunk_rows: Sequence[Chunk], model: str) -> None:
     max_existing = session.scalar(select(func.max(Chunk.embedding_id)))
     next_id = (max_existing or -1) + 1
     for offset, chunk in enumerate(chunk_rows):

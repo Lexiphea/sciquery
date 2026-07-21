@@ -226,6 +226,7 @@ def test_reference_splitting_numbered_and_author_year_styles() -> None:
     assert numbered[0].doi == "10.1234/deep.query"
     assert numbered[0].title == "Deep Query Systems"
     assert numbered[0].venue == "Journal"
+    assert numbered[0].extraction_confidence is not None
     assert numbered[0].extraction_confidence > 0.8
     assert len(author_year) == 2
     assert author_year[1].authors[0].startswith("Smith")
@@ -799,8 +800,11 @@ def test_parse_and_extract_with_resolver_updates_references(sample_pdf: Path) ->
     assert resolved.resolution_confidence == 1.0
 
 
-class _RaisingResolver:
-    def resolve(self, reference: RawReference) -> dict[str, object]:
+class _RaisingResolver(ReferenceResolver):
+    def __init__(self) -> None:
+        pass
+
+    def resolve(self, ref: RawReference) -> dict[str, object]:
         raise ValueError("resolver blew up")
 
 
@@ -848,6 +852,7 @@ def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
     assert run.output_hash and len(run.output_hash) == 64
     assert run.duration_ms is not None and run.duration_ms >= 0
     assert isinstance(run.warnings, list)
+    assert run.quality_flags is not None
     assert run.quality_flags["reference_count"] == 3
 
 
@@ -873,6 +878,7 @@ def test_parse_and_extract_marks_fallback_distinctly(tmp_path: Path) -> None:
 
     assert run.fallback is True
     assert run.parser_name == "pymupdf-fallback"
+    assert run.warnings is not None
     assert "no_structured_sections" in run.warnings
 
 

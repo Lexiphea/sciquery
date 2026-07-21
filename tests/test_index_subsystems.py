@@ -506,7 +506,9 @@ def test_manager_get_vectors_maps_entity_ids() -> None:
     assert set(stored) == {"p1", "p2"}
     np.testing.assert_allclose(stored["p1"], vectors[0])
     np.testing.assert_allclose(stored["p2"], vectors[1])
-    np.testing.assert_allclose(manager.get_vector("papers", "p1"), vectors[0])
+    p1_vector = manager.get_vector("papers", "p1")
+    assert p1_vector is not None
+    np.testing.assert_allclose(p1_vector, vectors[0])
     assert manager.get_vector("papers", "missing") is None
 
 

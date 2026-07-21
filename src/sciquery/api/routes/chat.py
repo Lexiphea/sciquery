@@ -89,7 +89,7 @@ def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
             provider=state.llm_provider,
             metadata_lookup=state.metadata_lookup,
         )
-        content = (_sse(event, payload) for event, payload in fallback_events)
+        content = (_sse(event, payload) async for event, payload in fallback_events)
     return StreamingResponse(
         content,
         media_type="text/event-stream",

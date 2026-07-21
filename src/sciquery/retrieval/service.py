@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
+from threading import Event
 from typing import Any
 
 import numpy as np
@@ -101,11 +102,39 @@ class Retriever(BaseRetriever):
         filters: dict | None = None,
         max_hops: int = 2,
         policy: ModePolicy | None = None,
+        cancel_event: Event | None = None,
     ) -> list[RetrievedItem]:
         items, _report = self.retrieve_with_diagnostics(
-            query, mode, top_k=top_k, filters=filters, max_hops=max_hops, policy=policy
+            query,
+            mode,
+            top_k=top_k,
+            filters=filters,
+            max_hops=max_hops,
+            policy=policy,
+            cancel_event=cancel_event,
         )
         return items
+
+    def retrieve_cancellable(
+        self,
+        query: str,
+        mode: RetrievalMode,
+        top_k: int = 10,
+        filters: dict | None = None,
+        max_hops: int = 2,
+        policy: ModePolicy | None = None,
+        *,
+        cancel_event: Event,
+    ) -> list[RetrievedItem]:
+        return self.retrieve(
+            query,
+            mode=mode,
+            top_k=top_k,
+            filters=filters,
+            max_hops=max_hops,
+            policy=policy,
+            cancel_event=cancel_event,
+        )
 
     def retrieve_with_diagnostics(
         self,
@@ -115,8 +144,10 @@ class Retriever(BaseRetriever):
         filters: dict | None = None,
         max_hops: int = 2,
         policy: ModePolicy | None = None,
+        cancel_event: Event | None = None,
     ) -> tuple[list[RetrievedItem], RetrievalReport]:
         report = RetrievalReport()
+        _raise_if_cancelled(cancel_event)
         if top_k <= 0:
             return [], report
 
@@ -143,8 +174,15 @@ class Retriever(BaseRetriever):
             )
         elif mode == RetrievalMode.graph_expanded:
             items = self._graph_expanded_items(
-                query, fetch_k, resolved, report, filters, max_hops=hops
+                query,
+                fetch_k,
+                resolved,
+                report,
+                filters,
+                max_hops=hops,
+                cancel_event=cancel_event,
             )
+            _raise_if_cancelled(cancel_event)
             items = self._rerank_if_enabled(query, items, resolved, report)
         elif mode == RetrievalMode.ablation_no_graph:
             items = self._hybrid_items(
@@ -156,6 +194,7 @@ class Retriever(BaseRetriever):
                 include_graph=False,
                 rerank=True,
                 max_hops=hops,
+                cancel_event=cancel_event,
             )
         elif mode == RetrievalMode.ablation_no_reranker:
             items = self._hybrid_items(
@@ -167,6 +206,7 @@ class Retriever(BaseRetriever):
                 include_graph=True,
                 rerank=False,
                 max_hops=hops,
+                cancel_event=cancel_event,
             )
         else:
             items = self._hybrid_items(
@@ -178,8 +218,10 @@ class Retriever(BaseRetriever):
                 include_graph=True,
                 rerank=True,
                 max_hops=hops,
+                cancel_event=cancel_event,
             )
 
+        _raise_if_cancelled(cancel_event)
         report.candidate_counts["fused"] = len(items)
         final = self._finish(items, top_k, filters)
         # A filtered query that cannot fill top_k means the filter admitted fewer
@@ -329,9 +371,11 @@ class Retriever(BaseRetriever):
         filters: dict | None = None,
         *,
         max_hops: int,
+        cancel_event: Event | None,
     ) -> list[RetrievedItem]:
         with report.stage("semantic"):
             seeds = self._semantic_items(query, k, filters)
+        _raise_if_cancelled(cancel_event)
         if self.graph is None:
             report.degrade("graph_unavailable")
             return seeds
@@ -352,6 +396,7 @@ class Retriever(BaseRetriever):
                 semantic_scores,
                 citation_reachable=citation_reachable,
             )
+        _raise_if_cancelled(cancel_event)
         report.candidate_counts["graph"] = len(expanded)
         graph_paper_ids = [paper_id for paper_id in candidates if paper_id not in semantic_scores]
         explanations = self._graph_explanations(
@@ -386,6 +431,7 @@ class Retriever(BaseRetriever):
         include_graph: bool,
         rerank: bool,
         max_hops: int,
+        cancel_event: Event | None,
     ) -> list[RetrievedItem]:
         # Dense and sparse are independent channels; run them concurrently
         # (FR-003). hnswlib/numpy release the GIL, so a thread pool overlaps
@@ -395,6 +441,7 @@ class Retriever(BaseRetriever):
         def semantic_channel() -> list[RetrievedItem]:
             nonlocal query_vector
             query_vector = self.embedder.embed_query(query)
+            _raise_if_cancelled(cancel_event)
             return self._semantic_items(query, k, filters, query_vector=query_vector)
 
         channel_results = self._run_channels(
@@ -403,7 +450,9 @@ class Retriever(BaseRetriever):
                 "sparse": lambda: self._bm25_items(query, k, filters),
             },
             report,
+            cancel_event=cancel_event,
         )
+        _raise_if_cancelled(cancel_event)
         semantic = channel_results["semantic"]
         bm25 = channel_results["sparse"]
         report.candidate_counts["semantic"] = len(semantic)
@@ -436,6 +485,7 @@ class Retriever(BaseRetriever):
                     citation_reachable=citation_reachable,
                     query_vector=query_vector,
                 )
+            _raise_if_cancelled(cancel_event)
             report.candidate_counts["graph"] = len(candidates)
             explanations = self._graph_explanations(candidates, seed_ids, bridges, direct_citations)
             metadata = self._lookup_metadata(candidates)
@@ -452,9 +502,11 @@ class Retriever(BaseRetriever):
         elif include_graph:
             report.degrade("graph_unavailable")
 
+        _raise_if_cancelled(cancel_event)
         with report.stage("fusion"):
             items = self._merge_items([*semantic, *bm25, *graph_items], self.fusion_weights)
         if rerank:
+            _raise_if_cancelled(cancel_event)
             items = self._rerank_if_enabled(query, items, policy, report)
         elif self.reranker is not None:
             report.degrade("reranker_disabled")
@@ -464,6 +516,8 @@ class Retriever(BaseRetriever):
         self,
         channels: dict[str, Callable[[], list[RetrievedItem]]],
         report: RetrievalReport,
+        *,
+        cancel_event: Event | None = None,
     ) -> dict[str, list[RetrievedItem]]:
         """Run named retrieval channels and record per-channel wall timings.
 
@@ -475,6 +529,7 @@ class Retriever(BaseRetriever):
         results: dict[str, list[RetrievedItem]] = {}
         if not self.parallel_channels:
             for name, fn in channels.items():
+                _raise_if_cancelled(cancel_event)
                 items, elapsed, failed = _timed_call(fn)
                 results[name] = items
                 if failed:
@@ -482,9 +537,23 @@ class Retriever(BaseRetriever):
                 _record_stage(report, name, elapsed)
             return results
 
-        futures = {name: _CHANNEL_EXECUTOR.submit(_timed_call, fn) for name, fn in channels.items()}
+        futures = {_CHANNEL_EXECUTOR.submit(_timed_call, fn): name for name, fn in channels.items()}
+        pending = set(futures)
+        completed: dict[str, tuple[list[RetrievedItem], float, bool]] = {}
+        try:
+            while pending:
+                _raise_if_cancelled(cancel_event)
+                done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
+                for future in done:
+                    completed[futures[future]] = future.result()
+            _raise_if_cancelled(cancel_event)
+        except RetrievalCancelled:
+            for future in pending:
+                future.cancel()
+            raise
+
         for name in channels:
-            items, elapsed, failed = futures[name].result()
+            items, elapsed, failed = completed[name]
             results[name] = items
             if failed:
                 report.degrade(f"{name}_channel_failed")
@@ -1065,6 +1134,15 @@ class Retriever(BaseRetriever):
         return str(metadata.get("title") or paper_id)
 
 
+class RetrievalCancelled(RuntimeError):
+    """Raised when a caller abandons retrieval between non-interruptible stages."""
+
+
+def _raise_if_cancelled(cancel_event: Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise RetrievalCancelled("retrieval cancelled")
+
+
 def _timed_call(
     fn: Callable[[], list[RetrievedItem]],
 ) -> tuple[list[RetrievedItem], float, bool]:
@@ -1077,6 +1155,8 @@ def _timed_call(
     start = time.perf_counter()
     try:
         items = fn()
+    except RetrievalCancelled:
+        raise
     except Exception:  # noqa: BLE001 - a channel failure degrades, never aborts
         return [], (time.perf_counter() - start) * 1000, True
     return items, (time.perf_counter() - start) * 1000, False
