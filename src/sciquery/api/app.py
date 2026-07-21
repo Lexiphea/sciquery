@@ -3,13 +3,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -62,6 +62,16 @@ def create_app(state: AppState | None = None) -> FastAPI:
     # correlation id before idempotency replay and records every response.
     app.add_middleware(IdempotencyMiddleware)
     app.add_middleware(RequestLoggingMiddleware, metrics=metrics)
+
+    @app.middleware("http")
+    async def revalidate_frontend_assets(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        response = await call_next(request)
+        if request.url.path in ("/", "/static/css/app.css", "/static/js/app.js"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     _register_error_handlers(app)
 

@@ -3,12 +3,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
 
-vi.mock("/static/vendor/pdfjs/pdf.min.mjs", () => {
+vi.mock("pdfjs-dist", () => {
   class GlobalWorkerOptions {
     static workerSrc = "";
   }
   const page = {
-    getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale, scale }),
+    getViewport: ({ scale }: { scale: number }) => ({ width: 612 * scale, height: 792 * scale, scale }),
     render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
     streamTextContent: () => ({}),
   };
@@ -22,6 +22,7 @@ vi.mock("/static/vendor/pdfjs/pdf.min.mjs", () => {
 });
 
 beforeEach(() => {
+  vi.resetModules();
   document.documentElement.innerHTML = shell;
   localStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({
@@ -47,10 +48,13 @@ beforeEach(() => {
 });
 
 it("opens a PDF.js module whose GlobalWorkerOptions export is class-shaped", async () => {
-  const read = await import("../src/sciquery/api/static/js/read.js");
+  const read = await import("../frontend/read.js");
 
   await read.activate();
 
-  await vi.waitFor(() => expect(document.querySelector("#zoom-tools").hidden).toBe(false));
-  expect(document.querySelector("#reader-state").textContent).not.toContain("PDF engine failed");
+  const zoomTools = document.querySelector<HTMLElement>("#zoom-tools");
+  const readerState = document.querySelector<HTMLElement>("#reader-state");
+  if (!zoomTools || !readerState) throw new Error("Reader fixture is incomplete");
+  await vi.waitFor(() => expect(zoomTools.hidden).toBe(false));
+  expect(readerState.textContent).not.toContain("PDF engine failed");
 });

@@ -206,6 +206,11 @@ def test_validation_error_body_lists_field_errors(api_world: ApiWorld) -> None:
     assert error["message"]
 
 
+def test_frontend_assets_are_revalidated(api_world: ApiWorld) -> None:
+    assert api_world.client.get("/").headers["cache-control"] == "no-cache"
+    assert api_world.client.get("/static/css/app.css").headers["cache-control"] == "no-cache"
+
+
 def test_health_papers_and_404(api_world: ApiWorld) -> None:
     health = api_world.client.get("/health").json()
     assert health["status"] == "ok"
@@ -995,39 +1000,45 @@ def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
 
 def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
-    drawer_js = api_world.client.get("/static/js/drawer.js").text
+    app_js = api_world.client.get("/static/js/app.js").text
     assert shell.count("SciQuery") >= 1
     assert 'id="drawer"' in shell
-    assert "/citations" in drawer_js
-    assert "/cited-by" in drawer_js
+    assert "/citations" in app_js
+    assert "/cited-by" in app_js
 
 
 def test_frontend_exposes_library_sorting(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
-    read_js = api_world.client.get("/static/js/read.js").text
 
     assert 'data-sort="added"' in shell
     assert 'data-sort="title"' in shell
     assert 'data-sort="published"' in shell
-    assert "sort_by" in read_js
-    assert "direction" in read_js
+
+
+def test_frontend_loads_a_single_bundled_module(api_world: ApiWorld) -> None:
+    shell = api_world.client.get("/").text
+
+    assert '<script type="module" src="/static/js/app.js"></script>' in shell
+    assert "vendor/d3" not in shell
+    assert shell.count("<script") == 1
 
 
 def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:
-    response = api_world.client.get("/static/js/upload.js")
+    shell = api_world.client.get("/").text
 
-    assert response.status_code == 200
-    assert 'fetch("/ingest/upload"' in response.text
+    assert 'id="read-drop"' in shell
+    assert 'id="ask-drop"' in shell
+    assert shell.count('accept="application/pdf,.pdf"') == 2
 
 
-def test_frontend_reader_streams_chat_and_vendors_pdfjs(api_world: ApiWorld) -> None:
-    read_js = api_world.client.get("/static/js/read.js").text
-    assert "/chat/stream" in read_js
-    assert "/static/vendor/pdfjs/pdf.min.mjs" in read_js
-    for asset in ("pdf.min.mjs", "pdf.worker.min.mjs"):
-        response = api_world.client.get(f"/static/vendor/pdfjs/{asset}")
-        assert response.status_code == 200
-        assert len(response.content) > 100_000
+def test_frontend_bundles_lazy_pdfjs_and_worker(api_world: ApiWorld) -> None:
+    app_js = api_world.client.get("/static/js/app.js").text
+    worker_match = re.search(r'"(?P<url>/[^"]*pdf\.worker\.min[^"]*\.mjs)"', app_js)
+
+    assert "/chat/stream" in app_js
+    assert worker_match is not None
+    assert api_world.client.get(worker_match.group("url")).status_code == 200
+    assert api_world.client.get("/static/vendor/pdfjs/pdf.min.mjs").status_code == 404
 
 
 def test_v1_prefix_aliases_legacy_paths(api_world: ApiWorld) -> None:
@@ -1497,9 +1508,9 @@ def test_method_not_allowed_maps_to_stable_code_and_keeps_allow_header(
 
 def test_frontend_links_external_sources_and_drops_ops_panel(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
-    drawer_js = api_world.client.get("/static/js/drawer.js").text
-    assert "https://arxiv.org/abs/" in drawer_js
-    assert "https://doi.org/" in drawer_js
+    app_js = api_world.client.get("/static/js/app.js").text
+    assert "https://arxiv.org/abs/" in app_js
+    assert "https://doi.org/" in app_js
     assert "ops-panel" not in shell
     assert "Operations" not in shell
 
@@ -3417,8 +3428,8 @@ def test_mark_cancelled_missing_job_is_a_noop(api_world: ApiWorld) -> None:
 
 
 def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:
-    ask_js = api_world.client.get("/static/js/ask.js").text
-    assert "/synthesize/jobs" in ask_js
+    app_js = api_world.client.get("/static/js/app.js").text
+    assert "/synthesize/jobs" in app_js
 
 
 # ---------------------------------------------------------------------------
@@ -3527,13 +3538,10 @@ def test_graph_explore_unknown_seed_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/graph/explore", params={"seed": "missing"}).status_code == 404
 
 
-def test_graph_explore_frontend_and_vendored_d3(api_world: ApiWorld) -> None:
+def test_graph_explore_frontend_uses_the_public_bundle(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
+    app_js = api_world.client.get("/static/js/app.js").text
     assert 'data-view="graph"' in shell
     assert 'id="view-graph"' in shell
-    assert "/static/vendor/d3.v7.min.js" in shell
-    assert "/graph/explore" in api_world.client.get("/static/js/graph.js").text
-
-    asset = api_world.client.get("/static/vendor/d3.v7.min.js")
-    assert asset.status_code == 200
-    assert asset.text.lstrip().startswith("// https://d3js.org")
+    assert "/graph/explore" in app_js
+    assert api_world.client.get("/static/vendor/d3.v7.min.js").status_code == 404

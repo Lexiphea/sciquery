@@ -1,3 +1,4 @@
+import * as d3 from "d3";
 import type * as D3 from "d3";
 // Graph — force-directed citation + similarity explorer. Nodes are coloured
 // by cluster (muted print palette), soft hulls gather each cluster, and the
@@ -9,7 +10,6 @@ import type * as D3 from "d3";
 // full `both` / min_confidence=0 slice) so toggles, the confidence histogram,
 // edge fade-outs and the unconnected tray all react instantly without a
 // round-trip. Depth and seed still refetch.
-declare const d3: typeof D3;
 import { api } from "./api.js";
 import { $, el, esc, num, debounce, authorsLine, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";

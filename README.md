@@ -200,8 +200,11 @@ uv run pytest                 # Python tests
 npm ci
 npm run typecheck:frontend    # strict TypeScript check
 npm run test:frontend         # browser behavior tests
-npm run build:frontend        # emit src/sciquery/api/static/js/*.js
+npm run build:frontend        # bundle TypeScript and npm packages into static/js
 ```
+
+`src/sciquery/api/static/js` is generated, tracked build output. Do not edit it by
+hand. Rebuild it after frontend changes; CI rejects stale or non-deterministic output.
 
 CI runs the same checks on push and pull request
 (`.github/workflows/ci.yml`).
