@@ -1148,9 +1148,11 @@ def test_context_assembler_trims_chunks_then_truncates_remaining_text() -> None:
 
 def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"init": 0, "predict": 0}
+    devices: list[str | None] = []
 
     class FakeCrossEncoder:
-        def __init__(self, model_name: str) -> None:
+        def __init__(self, model_name: str, *, device: str | None = None) -> None:
+            devices.append(device)
             calls["init"] += 1
             self.model_name = model_name
 
@@ -1160,7 +1162,7 @@ def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.Mon
 
     monkeypatch.setattr("sentence_transformers.CrossEncoder", FakeCrossEncoder)
 
-    scorer = NliScorer(model_name="fake-model")
+    scorer = NliScorer(model_name="fake-model", device="cpu")
     first = scorer.score("premise", "hypothesis")
     second = scorer.score("premise", "hypothesis")
 
@@ -1168,6 +1170,7 @@ def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.Mon
     assert second > 0.9
     assert calls["init"] == 1  # model loaded once and cached across calls
     assert calls["predict"] == 2
+    assert devices == ["cpu"]
 
 
 def test_nli_scorer_batches_pairs_into_one_model_call(
@@ -1176,8 +1179,8 @@ def test_nli_scorer_batches_pairs_into_one_model_call(
     calls = 0
 
     class FakeCrossEncoder:
-        def __init__(self, _model_name: str) -> None:
-            pass
+        def __init__(self, _model_name: str, *, device: str | None = None) -> None:
+            del device
 
         def predict(self, pairs: list[tuple[str, str]]) -> list[list[float]]:
             nonlocal calls

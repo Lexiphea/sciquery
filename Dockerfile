@@ -21,10 +21,10 @@ RUN apt-get update \
 
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-install-project --no-dev --extra queue
+    uv sync --locked --no-install-project --no-dev --extra queue
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra queue
+    uv sync --locked --no-dev --extra queue
 
 
 FROM node:22-bookworm-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS pi-runtime
@@ -37,18 +37,39 @@ RUN npm ci --omit=dev \
     && rm -rf /root/.npm
 
 
-FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93
+FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93 AS runtime-base
 
 COPY --from=pi-runtime /usr/local/ /usr/local/
 COPY --from=pi-runtime /opt/pi /opt/pi
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 
-COPY --from=python-builder /app/.venv ./.venv
 COPY src ./src
 COPY --from=frontend-builder /build/src/sciquery/api/static/js ./src/sciquery/api/static/js
 COPY pi ./pi
 
 EXPOSE 8000
-
 CMD ["/app/.venv/bin/uvicorn", "sciquery.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+FROM python-builder AS cuda-python-builder
+
+COPY docker/cuda-requirements.txt /tmp/cuda-requirements.txt
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install \
+    --python /app/.venv/bin/python \
+    --torch-backend=cu130 \
+    --reinstall-package=torch \
+    --requirement=/tmp/cuda-requirements.txt \
+    && uv pip check --python /app/.venv/bin/python \
+    && /app/.venv/bin/python -c "import torch; assert torch.__version__ == '2.12.1+cu130'; assert torch.version.cuda == '13.0'"
+
+
+FROM runtime-base AS runtime-cuda
+
+COPY --from=cuda-python-builder /app/.venv ./.venv
+
+
+FROM runtime-base AS runtime-cpu
+
+COPY --from=python-builder /app/.venv ./.venv

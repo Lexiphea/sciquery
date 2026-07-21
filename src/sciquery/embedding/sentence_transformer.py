@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 
+from sciquery.accelerator import resolve_device
 from sciquery.embedding.base import BaseEmbedder
 
 
@@ -58,7 +59,10 @@ class SentenceTransformerEmbedder(BaseEmbedder):
             if self._model is None:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self.model_name, device=self.device)
+                self._model = SentenceTransformer(
+                    self.model_name,
+                    device=resolve_device(self.device),
+                )
         return self._model
 
 

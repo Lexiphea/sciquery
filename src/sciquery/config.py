@@ -23,10 +23,9 @@ class Settings(BaseSettings):
     general_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     enable_general_baseline_index: bool = False
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    # Torch device for the reranker ("mps", "cuda", "cpu"); None lets
-    # sentence-transformers pick. On macOS arm64 the CPU path can hit an
-    # Accelerate/NEWLAPACK alignment fault (SIGBUS), so hosts there should
-    # set SCIQUERY_CROSS_ENCODER_DEVICE=mps.
+    # None or "auto" selects CUDA, then Apple MPS, then CPU.
+    model_device: str | None = "auto"
+    # Optional reranker-only override retained for compatibility.
     cross_encoder_device: str | None = None
 
     llm_provider: str = "anthropic"

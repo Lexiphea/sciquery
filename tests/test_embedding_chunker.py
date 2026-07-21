@@ -140,11 +140,12 @@ def test_sentence_transformer_model_is_constructed_once_across_threads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     constructed = 0
+    devices: list[str | None] = []
 
     class Model:
         def __init__(self, _name: str, *, device: str | None = None) -> None:
             nonlocal constructed
-            del device
+            devices.append(device)
             constructed += 1
             time.sleep(0.02)
 
@@ -153,12 +154,13 @@ def test_sentence_transformer_model_is_constructed_once_across_threads(
         "sentence_transformers",
         SimpleNamespace(SentenceTransformer=Model),
     )
-    embedder = SentenceTransformerEmbedder("fake-model")
+    embedder = SentenceTransformerEmbedder("fake-model", device="cuda:1")
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         models = list(executor.map(lambda _index: embedder._get_model(), range(8)))
 
     assert constructed == 1
+    assert devices == ["cuda:1"]
     assert all(model is models[0] for model in models)
 
 

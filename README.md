@@ -75,9 +75,12 @@ docker compose up --build
 
 # Development: bind-mount src and reload on changes
 docker compose -f docker-compose.yml -f compose.dev.yml up --build
+
+# NVIDIA GPU: requires the NVIDIA Container Toolkit
+docker compose -f docker-compose.yml -f compose.cuda.yml up --build
 ```
 
-Both commands serve the API on `:8000` and mount `./data`. The image runs
+All commands serve the API on `:8000` and mount `./data`. The image runs
 `uvicorn sciquery.api.app:app` on `0.0.0.0:8000`. See
 [docs/deployment.md](docs/deployment.md).
 
@@ -165,6 +168,8 @@ from the process environment or a `.env` file. Defaults come from
 | `SCIQUERY_GENERAL_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | General-purpose embedding model |
 | `SCIQUERY_ENABLE_GENERAL_BASELINE_INDEX` | `false` | Build the optional `general_papers` dense baseline namespace |
 | `SCIQUERY_CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for reranking |
+| `SCIQUERY_MODEL_DEVICE` | `auto` | ML accelerator: `auto` selects CUDA, then Apple MPS, then CPU |
+| `SCIQUERY_CROSS_ENCODER_DEVICE` | (unset) | Optional reranker-only device override |
 | `SCIQUERY_EMBEDDING_TARGET_DIM` | (unset) | Optional Matryoshka truncation dimension for embeddings; truncated vectors are re-normalized |
 | `SCIQUERY_LLM_PROVIDER` | `anthropic` | Synthesis provider: `anthropic`, `openai`, `openai_compatible`, or `mock` |
 | `SCIQUERY_ANTHROPIC_MODEL` | `claude-sonnet-5` | Anthropic model for synthesis |

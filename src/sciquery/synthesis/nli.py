@@ -14,6 +14,8 @@ import math
 import threading
 from collections.abc import Callable, Sequence
 
+from sciquery.accelerator import resolve_device
+
 # Injected per-pair scorer used by tests: (premise, hypothesis) -> P(entailment).
 ScoreFn = Callable[[str, str], float]
 
@@ -25,9 +27,15 @@ _ENTAILMENT_INDEX = 1
 
 
 class NliScorer:
-    def __init__(self, model_name: str = DEFAULT_NLI_MODEL, scorer: ScoreFn | None = None) -> None:
+    def __init__(
+        self,
+        model_name: str = DEFAULT_NLI_MODEL,
+        scorer: ScoreFn | None = None,
+        device: str | None = None,
+    ) -> None:
         self.model_name = model_name
         self._scorer = scorer
+        self.device = device
         self._model: object | None = None
         self._model_lock = threading.Lock()
 
@@ -52,7 +60,10 @@ class NliScorer:
             if self._model is None:
                 from sentence_transformers import CrossEncoder
 
-                self._model = CrossEncoder(self.model_name)
+                self._model = CrossEncoder(
+                    self.model_name,
+                    device=resolve_device(self.device),
+                )
         return self._model
 
 

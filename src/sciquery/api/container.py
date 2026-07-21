@@ -126,6 +126,7 @@ class AppState:
         if self._embedder is _UNSET:
             self._embedder = SentenceTransformerEmbedder(
                 self.settings.paper_embedding_model,
+                device=self.settings.model_device,
                 target_dim=self.settings.embedding_target_dim,
             )
         return self._embedder
@@ -134,7 +135,8 @@ class AppState:
     def general_embedder(self) -> Any:
         if self._general_embedder is _UNSET:
             self._general_embedder = SentenceTransformerEmbedder(
-                self.settings.general_embedding_model
+                self.settings.general_embedding_model,
+                device=self.settings.model_device,
             )
         return self._general_embedder
 
@@ -228,7 +230,11 @@ class AppState:
         if self._reranker is _UNSET:
             self._reranker = CrossEncoderReranker(
                 self.settings.cross_encoder_model,
-                device=self.settings.cross_encoder_device,
+                device=(
+                    self.settings.cross_encoder_device
+                    if self.settings.cross_encoder_device is not None
+                    else self.settings.model_device
+                ),
             )
         return self._reranker
 
@@ -301,7 +307,10 @@ class AppState:
     def synthesizer(self) -> Any:
         if self._synthesizer is _UNSET:
             nli_scorer = (
-                NliScorer(self.settings.synthesis_nli_model)
+                NliScorer(
+                    self.settings.synthesis_nli_model,
+                    device=self.settings.model_device,
+                )
                 if self.settings.synthesis_nli_enabled
                 else None
             )
