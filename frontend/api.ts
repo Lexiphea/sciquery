@@ -45,17 +45,21 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   return data as T;
 }
 
-const probeCache = new Map<string, boolean>();
-export async function headOk(path: string): Promise<boolean> {
-  if (probeCache.has(path)) return probeCache.get(path) ?? false;
-  let ok = false;
-  try {
-    const res = await fetch(path, { headers: { Range: "bytes=0-0" } });
-    ok = res.ok;
-    if (res.body) res.body.cancel().catch(() => {});
-  } catch { /* offline — treat as absent */ }
-  probeCache.set(path, ok);
-  return ok;
+const probeCache = new Map<string, Promise<boolean>>();
+export function headOk(path: string): Promise<boolean> {
+  const cached = probeCache.get(path);
+  if (cached) return cached;
+  const probe = (async () => {
+    try {
+      const res = await fetch(path, { headers: { Range: "bytes=0-0" } });
+      if (res.body) res.body.cancel().catch(() => {});
+      return res.ok;
+    } catch {
+      return false;
+    }
+  })();
+  probeCache.set(path, probe);
+  return probe;
 }
 export function forgetHead(path: string): void { probeCache.delete(path); }
 

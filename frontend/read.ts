@@ -131,7 +131,6 @@ import { renderMarkdown } from "./md.js";
 import { Worklog } from "./worklog.js";
 import { wireDropzone } from "./upload.js";
 import { openPaperDrawer } from "./drawer.js";
-import { on } from "./bus.js";
 const STAGE_LABELS = {
     thinking: "thinking",
     searching_paper: "searching this paper",
@@ -255,6 +254,8 @@ function changeLibrarySort(sortBy: LibrarySort): void {
     loadLibrary($<HTMLInputElement>("lib-search").value.trim());
 }
 async function loadLibrary(query?: string): Promise<void> {
+    libraryLoaded = true;
+    forgetPreloadedLibrary();
     const token = ++libToken;
     const list = $("lib-list");
     try {
@@ -272,6 +273,7 @@ async function loadLibrary(query?: string): Promise<void> {
 }
 function renderLibrary(papers: PaperSummary[], query?: string): void {
     const list = $("lib-list");
+    pdfBadgeObserver?.disconnect();
     list.innerHTML = "";
     if (!papers.length) {
         list.appendChild(el('<div class="lib-empty">' +
@@ -317,8 +319,23 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
         menu.addEventListener("keydown", (event) => handlePaperMenuKeydown(event, menu));
         row.append(item, menuButton, menu);
         list.appendChild(row);
-        markPdfBadge(item, p.paper_id);
+        queuePdfBadge(item, p.paper_id);
     }
+}
+let pdfBadgeObserver: IntersectionObserver | null | undefined;
+function queuePdfBadge(item: HTMLElement, paperId: string): void {
+    if (pdfBadgeObserver === undefined) {
+        pdfBadgeObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
+                pdfBadgeObserver?.unobserve(entry.target);
+                const id = entry.target.dataset.paperId;
+                if (id) void markPdfBadge(entry.target, id);
+            }
+        }, { root: $("lib-list"), rootMargin: "100px" });
+    }
+    if (pdfBadgeObserver) pdfBadgeObserver.observe(item);
+    else void markPdfBadge(item, paperId);
 }
 async function markPdfBadge(item: HTMLElement, paperId: string): Promise<void> {
     if (await headOk("/papers/" + encodeURIComponent(paperId) + "/pdf")) {
@@ -1410,8 +1427,16 @@ export function init() {
     syncLibToggle();
     narrowMq.addEventListener("change", syncLibToggle);
     $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
-    on("open-reader", (paperId) => requestFocus(paperId));
 }
+let initialLibrary: Promise<PaperSummary[]> | null = null;
+export function preloadLibrary(): Promise<PaperSummary[]> {
+    initialLibrary ??= api<unknown>(libraryPath("")).then(parsePapers);
+    return initialLibrary;
+}
+export function forgetPreloadedLibrary(): void {
+    initialLibrary = null;
+}
+
 export async function activate() {
     if (libraryLoaded)
         return;
@@ -1422,15 +1447,17 @@ export async function activate() {
     const token = ++libToken;
     let papers: PaperSummary[] = [];
     try {
-        papers = parsePapers(await api<unknown>(libraryPath("")));
+        papers = await preloadLibrary();
     }
     catch (e) {
+        forgetPreloadedLibrary();
         if (token !== libToken)
             return;
         list.innerHTML = "";
         list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
         return;
     }
+    forgetPreloadedLibrary();
     if (token === libToken)
         renderLibrary(papers);
     let remembered = null;

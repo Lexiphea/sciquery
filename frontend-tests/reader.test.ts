@@ -58,6 +58,17 @@ beforeEach(() => {
   }));
 });
 
+it("coalesces the startup library preload", async () => {
+  const read = await import("../frontend/read.js");
+
+  const first = read.preloadLibrary();
+  const second = read.preloadLibrary();
+
+  await Promise.all([first, second]);
+  const calls = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/papers?"));
+  expect(calls).toHaveLength(1);
+});
+
 it("opens a PDF.js module whose GlobalWorkerOptions export is class-shaped", async () => {
   const read = await import("../frontend/read.js");
 

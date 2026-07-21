@@ -8,6 +8,7 @@ data
 docs
 reports
 tests
+src/sciquery/api/static/js
 __pycache__
 *.pyc
 *.pyo

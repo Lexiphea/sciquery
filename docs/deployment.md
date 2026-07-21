@@ -6,8 +6,11 @@ metrics endpoints, and logging.
 
 ## Docker
 
-The `Dockerfile` builds on `python:3.11-slim`, installs dependencies with `uv`
-from the locked `uv.lock`, copies `src/`, and starts the app:
+The multi-stage `Dockerfile` builds the frontend and Python environment separately,
+then copies only runtime artifacts into `python:3.11-slim`. Compilers, `uv`, npm build
+dependencies, and source frontend files are excluded from the final image. The default
+image uses CPU-only PyTorch because Compose does not expose a GPU; GPU deployments
+should use a separate CUDA image target. The app starts with:
 
 ```
 uvicorn sciquery.api.app:app --host 0.0.0.0 --port 8000
