@@ -32,7 +32,11 @@ from sciquery.ingestion.expand import (
     estimate_expansion,
     run_expansion_job,
 )
-from sciquery.ingestion.pipeline import paper_index_text, run_existing_source_job
+from sciquery.ingestion.pipeline import (
+    group_chunks_by_paper,
+    paper_index_text,
+    run_existing_source_job,
+)
 from sciquery.models import Chunk, Citation, IngestionJob, Paper, ScheduledQuery
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.parsing.pipeline import record_parser_run
@@ -600,6 +604,8 @@ def _metadata_from_upload(
 
 
 def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> None:
+    if not parsed.references:
+        return
     contexts = _citation_contexts(parsed.citation_contexts)
     # Build and normalize the candidate corpus once per paper, not per reference
     # (references × corpus would otherwise be quadratic on ingestion).
@@ -653,8 +659,7 @@ def _index_uploaded_chunks(state: AppState, paper_id: str) -> dict[str, object]:
             _index_paper_incrementally(state, paper_id)
         else:
             _rebuild_vector_indexes(state)
-            _rebuild_bm25(state)
-            _rebuild_tfidf(state)
+            _rebuild_keyword_indexes(state)
             _rebuild_general_baseline_index(state)
             state.rebuild_graph()
     except Exception as exc:
@@ -676,8 +681,7 @@ def _index_paper_incrementally(state: AppState, paper_id: str) -> None:
             _add_paper_vectors(state, session, paper_id)
             session.commit()
         state.index_manager.save_all(Path(state.settings.index_dir))
-        _rebuild_bm25(state)
-        _rebuild_tfidf(state)
+        _rebuild_keyword_indexes(state)
         state.add_paper_to_graph(paper_id)
         state.refresh_retrieval()
 
@@ -774,11 +778,12 @@ def _rebuild_vector_indexes(state: AppState) -> None:
             [chunk.chunk_id for chunk in chunk_rows],
             [chunk.text for chunk in chunk_rows],
         )
+        chunks_by_paper = group_chunks_by_paper(chunk_rows)
         paper_vectors = _rebuild_namespace(
             state,
             "papers",
             [paper.paper_id for paper in papers],
-            [paper_index_text(paper, chunk_rows) for paper in papers],
+            [paper_index_text(paper, chunks_by_paper.get(paper.paper_id, ())) for paper in papers],
         )
         context_vectors = _rebuild_namespace(
             state,
@@ -834,22 +839,18 @@ def _set_registry_entry(
     )
 
 
-def _rebuild_bm25(state: AppState) -> None:
+def _rebuild_keyword_indexes(state: AppState) -> None:
     with state.session_factory() as session:
-        chunks = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
-        bm25 = Bm25Index()
-        bm25.build([chunk.chunk_id for chunk in chunks], [chunk.text for chunk in chunks])
-        bm25.save(Path(state.settings.index_dir) / "bm25")
-        state.set_bm25(bm25)
-
-
-def _rebuild_tfidf(state: AppState) -> None:
-    with state.session_factory() as session:
-        chunks = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
-        tfidf = TfidfKeywordIndex()
-        tfidf.build([chunk.chunk_id for chunk in chunks], [chunk.text for chunk in chunks])
-        tfidf.save(Path(state.settings.index_dir) / "tfidf")
-        state.set_tfidf(tfidf)
+        rows = list(session.execute(select(Chunk.chunk_id, Chunk.text).order_by(Chunk.chunk_id)))
+    chunk_ids = [chunk_id for chunk_id, _text in rows]
+    texts = [text for _chunk_id, text in rows]
+    bm25 = Bm25Index()
+    tfidf = TfidfKeywordIndex()
+    bm25.build(chunk_ids, texts)
+    tfidf.build(chunk_ids, texts)
+    bm25.save(Path(state.settings.index_dir) / "bm25")
+    tfidf.save(Path(state.settings.index_dir) / "tfidf")
+    state.set_keyword_indexes(bm25, tfidf)
 
 
 def _rebuild_general_baseline_index(state: AppState) -> None:

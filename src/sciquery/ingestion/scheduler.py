@@ -34,6 +34,7 @@ def run_due_schedules(
     now = (clock or _now)()
     due = _due_schedules(session_factory, now)
     jobs: list[IngestionJob] = []
+    ran_schedule_ids: list[str] = []
     for schedule in due:
         try:
             adapter = adapter_resolver(schedule.source)
@@ -47,15 +48,17 @@ def run_due_schedules(
             )
             _mark_schedule_run(session_factory, schedule.id, now)
             jobs.append(job)
-            if after_job is not None:
-                try:
-                    after_job()
-                except Exception:
-                    logger.exception(
-                        "scheduled_after_job_failed", extra={"schedule_id": schedule.id}
-                    )
+            ran_schedule_ids.append(schedule.id)
         except Exception:
             logger.exception("scheduled_ingestion_failed", extra={"schedule_id": schedule.id})
+    if ran_schedule_ids and after_job is not None:
+        try:
+            after_job()
+        except Exception:
+            logger.exception(
+                "scheduled_after_job_failed",
+                extra={"schedule_ids": ran_schedule_ids},
+            )
     return jobs
 
 

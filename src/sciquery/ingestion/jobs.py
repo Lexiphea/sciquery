@@ -449,7 +449,7 @@ class IngestionJobRunner:
         pdf_path: Path,
         blob_store: BlobStore,
     ) -> tuple[Path, str]:
-        pdf_hash = blob_store.put(pdf_path.read_bytes())
+        pdf_hash = blob_store.put_file(pdf_path)
         with session_factory() as session:
             upsert_paper(session, meta, pdf_hash=pdf_hash)
             session.commit()

@@ -42,18 +42,23 @@ def process_paper_callback(state: AppState, *, resolve_references: bool = True):
 
 def rebuild_ingestion_indexes(state: AppState) -> None:
     from sciquery.api.routes.ingest import (
-        _rebuild_bm25,
         _rebuild_general_baseline_index,
-        _rebuild_tfidf,
+        _rebuild_keyword_indexes,
         _rebuild_vector_indexes,
     )
 
     _rebuild_vector_indexes(state)
-    _rebuild_bm25(state)
-    _rebuild_tfidf(state)
+    _rebuild_keyword_indexes(state)
     _rebuild_general_baseline_index(state)
     state.rebuild_graph()
     state.bump_index_generation()
+
+
+def group_chunks_by_paper(chunks: Sequence[Chunk]) -> dict[str, list[Chunk]]:
+    grouped: dict[str, list[Chunk]] = {}
+    for chunk in chunks:
+        grouped.setdefault(chunk.paper_id, []).append(chunk)
+    return grouped
 
 
 def paper_index_text(paper: Paper, chunks: Sequence[Chunk]) -> str:

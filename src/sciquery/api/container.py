@@ -26,7 +26,7 @@ from sciquery.ingestion import (
     SemanticScholarAdapter,
 )
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.ingestion.pipeline import paper_index_text
+from sciquery.ingestion.pipeline import group_chunks_by_paper, paper_index_text
 from sciquery.models import Chunk, Citation, EvidencePackageRecord, Paper
 from sciquery.parsing import parse_and_extract
 from sciquery.parsing.base import ParsedPaper
@@ -579,6 +579,11 @@ class AppState:
         self._tfidf = tfidf
         self.refresh_retrieval()
 
+    def set_keyword_indexes(self, bm25: Bm25Index | None, tfidf: TfidfKeywordIndex | None) -> None:
+        self._bm25 = bm25
+        self._tfidf = tfidf
+        self.refresh_retrieval()
+
     def set_graph(self, graph: NetworkXKnowledgeGraph | None) -> None:
         self._graph = graph
         self.refresh_retrieval()
@@ -766,7 +771,11 @@ class AppState:
         missing_papers = [paper for paper in papers if paper.paper_id not in vectors_by_paper_id]
         if missing_papers:
             chunks = session.scalars(select(Chunk).order_by(Chunk.chunk_id)).all()
-            texts = [paper_index_text(paper, chunks) for paper in missing_papers]
+            chunks_by_paper = group_chunks_by_paper(chunks)
+            texts = [
+                paper_index_text(paper, chunks_by_paper.get(paper.paper_id, ()))
+                for paper in missing_papers
+            ]
             missing_vectors = self.embedder.embed_texts(texts)
             vectors_by_paper_id.update(
                 {

@@ -113,6 +113,38 @@ def test_run_due_schedules_uses_clock_and_updates_last_run(tmp_path: Path) -> No
     assert after_jobs == 2
 
 
+def test_due_schedules_share_one_index_rebuild(tmp_path: Path) -> None:
+    factory = session_factory()
+    adapter = SchedulerAdapter()
+    rebuilds = 0
+    with factory() as session:
+        session.add_all(
+            [
+                ScheduledQuery(
+                    source="arxiv", query=f"query-{index}", max_results=1, interval_hours=24
+                )
+                for index in range(3)
+            ]
+        )
+        session.commit()
+
+    def after_job() -> None:
+        nonlocal rebuilds
+        rebuilds += 1
+
+    jobs = run_due_schedules(
+        session_factory=factory,
+        job_runner=IngestionJobRunner(requests_per_second=0, sleep=lambda _: None),
+        adapter_resolver=lambda _source: adapter,
+        data_dir=tmp_path,
+        clock=lambda: datetime(2026, 1, 1, tzinfo=UTC),
+        after_job=after_job,
+    )
+
+    assert [job.status for job in jobs] == ["completed"] * 3
+    assert rebuilds == 1
+
+
 def test_run_due_schedules_marks_run_even_when_after_job_raises(tmp_path: Path) -> None:
     factory = session_factory()
     adapter = SchedulerAdapter()
