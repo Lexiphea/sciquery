@@ -33,7 +33,7 @@
             <button type="button" data-sort="published" aria-pressed="false">Date Published <span aria-hidden="true">↓</span></button>
           </div>
         </div>
-        <div id="lib-list" class="lib-list" role="listbox" aria-label="Papers"></div>
+        <div id="lib-list" class="lib-list" role="list" aria-label="Papers"></div>
         <div class="lib-foot">
           <label class="dropzone" id="read-drop" for="read-file" role="button" tabindex="0">
             <span><strong>Add a PDF</strong> — drop it here or browse</span>
@@ -238,6 +238,27 @@
 
   <div class="scrim" id="scrim" hidden></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Paper detail" hidden></aside>
+  <dialog class="paper-edit-dialog" id="paper-edit-dialog" aria-labelledby="paper-edit-heading">
+    <form id="paper-edit-form">
+      <div class="paper-edit-head">
+        <h2 id="paper-edit-heading">Edit paper details</h2>
+        <button type="button" class="icon-btn" id="paper-edit-close" aria-label="Close">×</button>
+      </div>
+      <input id="paper-edit-id" type="hidden">
+      <label>Title<input id="paper-edit-title" required maxlength="500"></label>
+      <label>Authors <span>Separate names with commas</span><input id="paper-edit-authors"></label>
+      <div class="paper-edit-row">
+        <label>Publication year<input id="paper-edit-year" type="number" min="1000" max="3000"></label>
+        <label>Venue or journal<input id="paper-edit-venue" maxlength="500"></label>
+      </div>
+      <label>DOI<input id="paper-edit-doi" maxlength="500" placeholder="10.xxxx/…"></label>
+      <div class="status-line" id="paper-edit-status" role="status" aria-live="polite"></div>
+      <div class="paper-edit-actions">
+        <button type="button" class="btn ghost" id="paper-edit-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="paper-edit-save">Save changes</button>
+      </div>
+    </form>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="/static/js/app.js"></script>

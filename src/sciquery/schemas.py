@@ -137,6 +137,14 @@ class PaperOut(BaseModel):
     content_hash: str | None = None
 
 
+class PaperUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=500)
+    authors: list[str] | None = None
+    year: int | None = Field(default=None, ge=1000, le=3000)
+    venue: str | None = Field(default=None, max_length=500)
+    doi: str | None = Field(default=None, max_length=500)
+
+
 class ChunkOut(BaseModel):
     chunk_id: str
     paper_id: str
