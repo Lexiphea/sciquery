@@ -21,6 +21,7 @@ from sciquery.api.routes.ingest import (
     _compose_source_query,
     _context_for_reference,
     _inferred_title,
+    _metadata_from_upload,
     _rebuild_general_baseline_index,
     _rebuild_keyword_indexes,
     _rebuild_namespace,
@@ -638,6 +639,51 @@ def test_context_for_reference_falls_back_to_title_search_in_sentence(
 
 def test_context_for_reference_returns_none_when_no_title_or_marker_match() -> None:
     assert _context_for_reference({}, RawReference(raw_text="anonymous ref")) is None
+
+
+def test_upload_metadata_uses_pdf_values_and_explicit_overrides() -> None:
+    parsed = ParsedPaper(
+        title="Embedded title",
+        authors=["Embedded Author"],
+        doi="10.1234/embedded",
+        arxiv_id="2501.12345",
+        sections=[Section(name="Abstract", text="Embedded abstract")],
+    )
+
+    inferred = _metadata_from_upload(
+        parsed,
+        filename="fallback.pdf",
+        title="  ",
+        abstract="  ",
+        authors="  ",
+        venue=None,
+        year=None,
+        doi="  ",
+        arxiv_id="  ",
+        source="upload",
+    )
+    overridden = _metadata_from_upload(
+        parsed,
+        filename="fallback.pdf",
+        title="Provided title",
+        abstract=None,
+        authors="Provided One, Provided Two",
+        venue=None,
+        year=None,
+        doi="10.1234/provided",
+        arxiv_id="2502.54321",
+        source="upload",
+    )
+
+    assert inferred.title == "Embedded title"
+    assert inferred.authors == ["Embedded Author"]
+    assert inferred.abstract == "Embedded abstract"
+    assert inferred.doi == "10.1234/embedded"
+    assert inferred.arxiv_id == "2501.12345"
+    assert overridden.title == "Provided title"
+    assert overridden.authors == ["Provided One", "Provided Two"]
+    assert overridden.doi == "10.1234/provided"
+    assert overridden.arxiv_id == "2502.54321"
 
 
 def test_inferred_title_skips_blank_and_overlong_first_lines() -> None:

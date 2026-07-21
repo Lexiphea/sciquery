@@ -37,6 +37,10 @@ class CitationContext(BaseModel):
 
 
 class ParsedPaper(BaseModel):
+    title: str | None = None
+    authors: list[str] = Field(default_factory=list)
+    doi: str | None = None
+    arxiv_id: str | None = None
     sections: list[Section] = Field(default_factory=list)
     references: list[RawReference] = Field(default_factory=list)
     citation_contexts: list[CitationContext] = Field(default_factory=list)

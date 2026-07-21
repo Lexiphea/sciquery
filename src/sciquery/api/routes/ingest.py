@@ -590,15 +590,20 @@ def _metadata_from_upload(
     arxiv_id: str | None,
     source: str | None,
 ) -> PaperMetadata:
+    title = title.strip() if title and title.strip() else None
+    abstract = abstract.strip() if abstract and abstract.strip() else None
+    authors = authors.strip() if authors and authors.strip() else None
+    doi = doi.strip() if doi and doi.strip() else None
+    arxiv_id = arxiv_id.strip() if arxiv_id and arxiv_id.strip() else None
     abstract_text = abstract or _section_text(parsed, "abstract")
     return PaperMetadata(
-        title=title or _inferred_title(parsed) or Path(filename).stem,
+        title=title or parsed.title or _inferred_title(parsed) or Path(filename).stem,
         abstract=abstract_text,
-        authors=_split_authors(authors),
+        authors=_split_authors(authors) if authors else parsed.authors,
         venue=venue,
         year=year,
-        doi=doi,
-        arxiv_id=arxiv_id,
+        doi=doi or parsed.doi,
+        arxiv_id=arxiv_id or parsed.arxiv_id,
         source=source,
     )
 

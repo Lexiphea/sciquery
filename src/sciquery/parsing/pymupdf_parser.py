@@ -6,13 +6,21 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeVar
+from xml.etree import ElementTree
 
 import fitz
 
 from sciquery.parsing.base import BasePdfParser, ParsedPaper, Section
-from sciquery.parsing.references import extract_references
+from sciquery.parsing.references import (
+    ARXIV_OLD_RE,
+    ARXIV_PREFIX_RE,
+    ARXIV_URL_RE,
+    DOI_RE,
+    extract_references,
+)
 
 _T = TypeVar("_T")
 
@@ -109,12 +117,26 @@ _POST_REFERENCES_HEADING_RE = re.compile(
 _HANGING_INDENT_MIN = 5.0
 _HANGING_INDENT_MAX = 18.0
 _INDENT_CLUSTER_TOLERANCE = 1.5
+_AUTHOR_SPLIT_RE = re.compile(r"\s*(?:;|\n)\s*")
+_XMP_MAX_CHARS = 1_000_000
+_DC_NAMESPACE = "http://purl.org/dc/elements/1.1/"
+_PRISM_NAMESPACES = {
+    "http://prismstandard.org/namespaces/basic/2.0/",
+    "http://prismstandard.org/namespaces/basic/3.0/",
+}
 
 
 @dataclass(frozen=True)
 class _PageLine:
     text: str
     x0: float
+
+
+@dataclass(frozen=True)
+class _DocumentMetadata:
+    title: str | None
+    authors: list[str]
+    identifier_text: str
 
 
 class PyMuPdfParser(BasePdfParser):
@@ -128,17 +150,153 @@ class PyMuPdfParser(BasePdfParser):
 
     def _parse(self, pdf_path: Path) -> ParsedPaper:
         pages = _extract_page_lines(pdf_path)
+        document_metadata = _extract_document_metadata(pdf_path)
         cleaned_pages = _clean_pages(pages)
         sections = _detect_sections(cleaned_pages)
         full_text = "\n\n".join(section.text for section in sections)
         references_text = _references_text(sections)
         references = extract_references(references_text) if references_text else []
+        first_page_text = "\n".join(_line_text(line) for page in pages[:2] for line in page)
+        metadata_dois = _doi_candidates(document_metadata.identifier_text)
+        metadata_arxiv_ids = _arxiv_candidates(document_metadata.identifier_text)
         return ParsedPaper(
+            title=document_metadata.title,
+            authors=document_metadata.authors,
+            doi=_select_candidate(metadata_dois, _doi_candidates(first_page_text)),
+            arxiv_id=_select_candidate(
+                metadata_arxiv_ids,
+                _arxiv_candidates(first_page_text),
+            ),
             sections=sections,
             references=references,
             language=_detect_language(full_text),
             parse_confidence=_parse_confidence(sections, full_text, references),
         )
+
+
+def _extract_document_metadata(pdf_path: Path) -> _DocumentMetadata:
+    with fitz.open(pdf_path) as doc:
+        info = doc.metadata or {}
+        xmp = _parse_xmp_metadata(doc.get_xml_metadata())
+
+    info_title = _metadata_title(_clean_metadata_value(info.get("title")))
+    info_authors = _metadata_authors(info.get("author"))
+    identifier_values = [
+        _clean_metadata_value(info.get(key)) for key in ("title", "subject", "keywords")
+    ]
+    return _DocumentMetadata(
+        title=xmp.title or info_title,
+        authors=xmp.authors or info_authors,
+        identifier_text="\n".join(
+            value for value in [*identifier_values, xmp.identifier_text] if value
+        ),
+    )
+
+
+def _parse_xmp_metadata(xml: str) -> _DocumentMetadata:
+    if not xml or len(xml) > _XMP_MAX_CHARS:
+        return _DocumentMetadata(None, [], "")
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError:
+        return _DocumentMetadata(None, [], "")
+
+    titles = _xmp_values(root, _DC_NAMESPACE, "title")
+    authors = _xmp_values(root, _DC_NAMESPACE, "creator")
+    identifier_text = "\n".join(_xmp_identifier_values(root))
+    return _DocumentMetadata(
+        title=_metadata_title(titles[0] if titles else None),
+        authors=list(dict.fromkeys(authors)),
+        identifier_text=identifier_text,
+    )
+
+
+def _xmp_values(root: ElementTree.Element, namespace: str, field: str) -> list[str]:
+    values: list[str] = []
+    for node in root.iter(f"{{{namespace}}}{field}"):
+        descendants = [
+            value for value in (_clean_metadata_value(text) for text in node.itertext()) if value
+        ]
+        values.extend(descendants)
+    return list(dict.fromkeys(values))
+
+
+def _xmp_identifier_values(root: ElementTree.Element) -> list[str]:
+    tags = {f"{{{_DC_NAMESPACE}}}identifier"}
+    tags.update(f"{{{namespace}}}doi" for namespace in _PRISM_NAMESPACES)
+    return [
+        value
+        for node in root.iter()
+        if node.tag in tags
+        for value in (_clean_metadata_value(text) for text in node.itertext())
+        if value
+    ]
+
+
+def _clean_metadata_value(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.replace("\x00", " ").split())
+    return cleaned[:500] if cleaned else None
+
+
+def _metadata_title(value: str | None) -> str | None:
+    if value is None or value.casefold() in {"untitled", "unknown"}:
+        return None
+    return value
+
+
+def _metadata_authors(value: object) -> list[str]:
+    if not isinstance(value, str):
+        return []
+    authors = [
+        cleaned
+        for part in _AUTHOR_SPLIT_RE.split(value)
+        if (cleaned := _clean_metadata_value(part)) is not None
+    ]
+    return list(dict.fromkeys(authors))
+
+
+def _doi_candidates(text: str) -> set[str]:
+    candidates: set[str] = set()
+    for match in DOI_RE.finditer(text):
+        candidate = match.group(0).rstrip(".,;]")
+        while candidate.endswith(")") and candidate.count(")") > candidate.count("("):
+            candidate = candidate[:-1]
+        if candidate:
+            candidates.add(candidate.casefold())
+    return candidates
+
+
+def _arxiv_candidates(text: str) -> set[str]:
+    doi_spans = [match.span() for match in DOI_RE.finditer(text)]
+    candidates: set[str] = set()
+    for pattern in (ARXIV_PREFIX_RE, ARXIV_URL_RE, ARXIV_OLD_RE):
+        for match in pattern.finditer(text):
+            if match.end() < len(text) and text[match.end()].isalnum():
+                continue
+            if any(match.start() < end and match.end() > start for start, end in doi_spans):
+                continue
+            candidate = match.group("id")
+            if _valid_arxiv_id(candidate):
+                candidates.add(candidate.casefold())
+    return candidates
+
+
+def _valid_arxiv_id(candidate: str) -> bool:
+    yymm = candidate.rsplit("/", 1)[-1][:4] if "/" in candidate else candidate.split(".", 1)[0]
+    stamp = int(yymm)
+    if not 1 <= int(yymm[2:]) <= 12:
+        return False
+    if "/" in candidate:
+        return stamp >= 9108 or stamp <= 703
+    now = datetime.now(UTC)
+    return 704 <= stamp <= (now.year % 100) * 100 + now.month
+
+
+def _select_candidate(metadata: set[str], page_text: set[str]) -> str | None:
+    candidates = metadata | page_text
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def _extract_page_lines(pdf_path: Path) -> list[list[_PageLine]]:
