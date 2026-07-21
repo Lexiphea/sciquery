@@ -1,1 +1,0 @@
-{"query_id":"example-q1","query":"We build on transformer self-attention to model long-range dependencies without recurrence.","positive_arxiv_ids":["1706.03762"],"source_citing_arxiv_id":"synthetic-example","leakage_checks":{"title":true,"authors":true,"identifier":true},"split":"example"}
