@@ -25,6 +25,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Frontend Biome check
+        run: npm run check:frontend
+
       - name: Frontend typecheck
         run: npm run typecheck:frontend
 

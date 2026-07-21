@@ -37,25 +37,27 @@ describe("paper library sorting", () => {
     read.init();
 
     const choices: Array<[string, "asc" | "desc"]> = [
-      ["title", "asc"], ["published", "desc"], ["added", "desc"],
+      ["title", "asc"],
+      ["published", "desc"],
+      ["added", "desc"],
     ];
     for (const [sort, firstDirection] of choices) {
       const button = document.querySelector<HTMLElement>(`[data-sort="${sort}"]`);
       if (!button) throw new Error(`Missing sort button: ${sort}`);
       button.click();
       await vi.waitFor(() => {
-        expect(fetchMock.mock.calls.some(([url]) =>
-          String(url).includes(`sort_by=${sort}&direction=${firstDirection}`)
-        )).toBe(true);
+        expect(
+          fetchMock.mock.calls.some(([url]) => String(url).includes(`sort_by=${sort}&direction=${firstDirection}`)),
+        ).toBe(true);
       });
       expect(button.getAttribute("aria-pressed")).toBe("true");
 
       button.click();
       const reverse = firstDirection === "asc" ? "desc" : "asc";
       await vi.waitFor(() => {
-        expect(fetchMock.mock.calls.some(([url]) =>
-          String(url).includes(`sort_by=${sort}&direction=${reverse}`)
-        )).toBe(true);
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`sort_by=${sort}&direction=${reverse}`))).toBe(
+          true,
+        );
       });
     }
   });

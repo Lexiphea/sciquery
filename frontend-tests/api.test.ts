@@ -4,13 +4,12 @@ import { ApiError, api, forgetHead, headOk, sseStream } from "../frontend/api.js
 
 describe("frontend API client", () => {
   it("surfaces structured API errors", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
-      Response.json({ detail: [{ msg: "query is required" }] }, { status: 422 }),
-    ));
-
-    await expect(api("/ask")).rejects.toEqual(
-      expect.objectContaining({ message: "query is required", status: 422 }),
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ detail: [{ msg: "query is required" }] }, { status: 422 })),
     );
+
+    await expect(api("/ask")).rejects.toEqual(expect.objectContaining({ message: "query is required", status: 422 }));
   });
 
   it("turns network failures into ApiError without hiding aborts", async () => {
@@ -25,9 +24,12 @@ describe("frontend API client", () => {
     let resolveResponse: (response: Response) => void = () => {
       throw new Error("Probe did not start");
     };
-    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => {
-      resolveResponse = resolve;
-    }));
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveResponse = resolve;
+        }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     forgetHead("/papers/p1/pdf");
 

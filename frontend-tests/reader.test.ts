@@ -17,7 +17,9 @@ vi.mock("pdfjs-dist", () => {
     getDocument: () => ({
       promise: Promise.resolve({ numPages: 1, getPage: async () => page, destroy: async () => {} }),
     }),
-    TextLayer: class { async render() {} },
+    TextLayer: class {
+      async render() {}
+    },
   };
 });
 
@@ -30,32 +32,47 @@ beforeEach(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   });
-  vi.stubGlobal("IntersectionObserver", class {
-    observe() {}
-    disconnect() {}
-  });
-  let paper = { paper_id: "paper-1", title: "Typed PDF", authors: [] as string[], year: 2025, venue: null as string | null, doi: null as string | null };
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let paper = {
+    paper_id: "paper-1",
+    title: "Typed PDF",
+    authors: [] as string[],
+    year: 2025,
+    venue: null as string | null,
+    doi: null as string | null,
+  };
   let deleted = false;
-  vi.stubGlobal("fetch", vi.fn((input, init?: RequestInit) => {
-    const path = String(input);
-    if (path.startsWith("/papers?")) {
-      return Promise.resolve(Response.json([
-        ...(deleted ? [] : [paper]),
-        { paper_id: "paper-2", title: "Other Paper", authors: [], year: 2024 },
-      ]));
-    }
-    if (path === "/papers/paper-1" && init?.method === "PATCH") {
-      paper = { ...paper, ...JSON.parse(String(init.body)) };
-      return Promise.resolve(Response.json(paper));
-    }
-    if (path === "/papers/paper-1" && init?.method === "DELETE") {
-      deleted = true;
-      return Promise.resolve(new Response(null, { status: 204 }));
-    }
-    if (path.endsWith("/conversations")) return Promise.resolve(Response.json([]));
-    if (path.endsWith("/pdf")) return Promise.resolve(new Response(null, { status: 200 }));
-    return Promise.resolve(Response.json({}));
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith("/papers?")) {
+        return Promise.resolve(
+          Response.json([
+            ...(deleted ? [] : [paper]),
+            { paper_id: "paper-2", title: "Other Paper", authors: [], year: 2024 },
+          ]),
+        );
+      }
+      if (path === "/papers/paper-1" && init?.method === "PATCH") {
+        paper = { ...paper, ...JSON.parse(String(init.body)) };
+        return Promise.resolve(Response.json(paper));
+      }
+      if (path === "/papers/paper-1" && init?.method === "DELETE") {
+        deleted = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (path.endsWith("/conversations")) return Promise.resolve(Response.json([]));
+      if (path.endsWith("/pdf")) return Promise.resolve(new Response(null, { status: 200 }));
+      return Promise.resolve(Response.json({}));
+    }),
+  );
 });
 
 it("coalesces the startup library preload", async () => {
@@ -112,7 +129,9 @@ it("edits paper metadata from its library-row options menu", async () => {
   year.value = "2026";
   venue.value = "Journal of Useful Tests";
   doi.value = "10.1000/example";
-  document.querySelector<HTMLFormElement>("#paper-edit-form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  document
+    .querySelector<HTMLFormElement>("#paper-edit-form")
+    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
   await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Renamed Paper"));
   expect(document.querySelector(".lib-item .li-title")?.textContent).toBe("Renamed Paper");

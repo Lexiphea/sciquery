@@ -39,9 +39,15 @@ it("keeps user navigation made during the startup preload", async () => {
   let resolvePapers: (response: Response) => void = () => {
     throw new Error("Library preload did not start");
   };
-  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
-    resolvePapers = resolve;
-  })));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvePapers = resolve;
+        }),
+    ),
+  );
   await import("../frontend/app.js");
   const askButton = document.querySelector<HTMLElement>('[data-view="ask"]');
   if (!askButton) throw new Error("Shell fixture is incomplete");

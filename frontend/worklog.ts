@@ -2,9 +2,14 @@
 import { el, esc } from "./dom.js";
 
 const WHIMSY = [
-  "riffling the stacks…", "chasing citations…", "cross-referencing…",
-  "consulting the bibliography…", "dog-earing pages…", "untangling footnotes…",
-  "weighing the evidence…", "collating margins…",
+  "riffling the stacks…",
+  "chasing citations…",
+  "cross-referencing…",
+  "consulting the bibliography…",
+  "dog-earing pages…",
+  "untangling footnotes…",
+  "weighing the evidence…",
+  "collating margins…",
 ];
 const WHIMSY_AFTER_MS = 2500;
 
@@ -25,8 +30,12 @@ export class Worklog {
 
   constructor(container: HTMLElement) {
     this.root = el<HTMLDivElement>('<div class="worklog"></div>');
-    this.marginalia = el<HTMLDetailsElement>('<details class="marginalia" hidden><summary>§ 0 steps</summary><div class="marginalia-steps"></div></details>');
-    this.line = el<HTMLDivElement>('<div class="worklog-line">▸ <span class="line-text cursor"></span><span class="elapsed mono"></span></div>');
+    this.marginalia = el<HTMLDetailsElement>(
+      '<details class="marginalia" hidden><summary>§ 0 steps</summary><div class="marginalia-steps"></div></details>',
+    );
+    this.line = el<HTMLDivElement>(
+      '<div class="worklog-line">▸ <span class="line-text cursor"></span><span class="elapsed mono"></span></div>',
+    );
     this.root.append(this.marginalia, this.line);
     container.appendChild(this.root);
 
@@ -42,12 +51,16 @@ export class Worklog {
 
     this.startedAt = performance.now();
     this.whimsyIdx = Math.floor(Math.random() * WHIMSY.length);
-    this.tickTimer = setInterval(() => { this.elapsedEl.textContent = this.elapsed(); }, 150);
+    this.tickTimer = setInterval(() => {
+      this.elapsedEl.textContent = this.elapsed();
+    }, 150);
     this.armWhimsy();
     this.status("working");
   }
 
-  private elapsed(): string { return ((performance.now() - this.startedAt) / 1000).toFixed(1) + "s"; }
+  private elapsed(): string {
+    return ((performance.now() - this.startedAt) / 1000).toFixed(1) + "s";
+  }
 
   private armWhimsy(): void {
     if (this.whimsyTimer) clearInterval(this.whimsyTimer);
@@ -93,6 +106,13 @@ export class Worklog {
     } else this.root.remove();
   }
 
-  fail(): void { this.stopTimers(); this.line.remove(); if (this.stepCount === 0) this.root.remove(); }
-  destroy(): void { this.stopTimers(); this.root.remove(); }
+  fail(): void {
+    this.stopTimers();
+    this.line.remove();
+    if (this.stepCount === 0) this.root.remove();
+  }
+  destroy(): void {
+    this.stopTimers();
+    this.root.remove();
+  }
 }
