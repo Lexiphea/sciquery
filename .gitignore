@@ -20,6 +20,7 @@ data/backups/
 # Downloaded benchmark corpora and archives
 # Keep curated benchmark metadata such as citation_gold tracked.
 data/benchmarks/*.zip
+data/benchmarks/scidocs/
 data/benchmarks/scifact/
 data/benchmarks/trec-covid/
 

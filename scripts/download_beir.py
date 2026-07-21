@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 
-DATASET_NAMES = {"scifact", "trec-covid"}
+DATASET_NAMES = {"scidocs", "scifact", "trec-covid"}
 BASE_URL = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets"
 
 

@@ -11,7 +11,7 @@ from sciquery.config import get_settings
 from sciquery.evaluation.base import BaseBenchmark, EvalResult
 from sciquery.evaluation.citation_quality import bootstrap_ci
 from sciquery.evaluation.metrics import mean_aggregate, retrieval_metrics_at_k
-from sciquery.ingestion.beir import load_corpus, load_qrels, load_queries
+from sciquery.ingestion.beir import load_qrels, load_queries
 from sciquery.models import Paper
 from sciquery.retrieval.base import BaseRetriever, RetrievalMode
 
@@ -33,9 +33,10 @@ def _resolve_data_dir(data_dir: str | Path) -> Path:
     return path if path.is_absolute() else _repo_root() / path
 
 
-# Short names ("scifact") keep working via resolve_beir_dataset below.
+# Dataset short names keep working via resolve_beir_dataset below.
 _BENCHMARK_ROOT = _resolve_data_dir(get_settings().data_dir) / "benchmarks"
 DATASET_REGISTRY = {
+    "scidocs": _BENCHMARK_ROOT / "scidocs",
     "scifact": _BENCHMARK_ROOT / "scifact",
     "trec-covid": _BENCHMARK_ROOT / "trec-covid",
 }
@@ -86,8 +87,9 @@ class BeirBenchmark(BaseBenchmark):
         self.id_mapper = id_mapper or (lambda paper_id: paper_id)
         self.clock = clock
         self.ci_seed = ci_seed
-        self.corpus = load_corpus(self.dataset_dir)
         self.qrels = load_qrels(self.dataset_dir, split=split)
+        if not self.qrels:
+            raise ValueError(f"BEIR dataset {self.dataset_dir.name!r} has no {split!r} qrels")
         # Standard BEIR protocol scores only queries with judgments in the
         # chosen split; queries.jsonl also carries other splits' queries,
         # which would otherwise contribute all-zero rows and deflate means.
@@ -96,9 +98,13 @@ class BeirBenchmark(BaseBenchmark):
             for query_id, query in load_queries(self.dataset_dir).items()
             if query_id in self.qrels
         }
+        if not self.queries:
+            raise ValueError(
+                f"BEIR dataset {self.dataset_dir.name!r} has no queries covered by {split!r} qrels"
+            )
 
     def run(self, retriever: BaseRetriever, mode: RetrievalMode, k: int = 10) -> EvalResult:
-        per_query: dict[str, dict] = {}
+        per_query: dict[str, dict[str, object]] = {}
         metric_rows: dict[str, dict[str, float]] = {}
         latencies: list[float] = []
 
@@ -121,7 +127,7 @@ class BeirBenchmark(BaseBenchmark):
                 "latency_sec": latency,
             }
 
-        metrics = mean_aggregate(metric_rows)
+        metrics: dict[str, float | tuple[float, float]] = {**mean_aggregate(metric_rows)}
         metrics["ndcg_ci95"] = bootstrap_ci(
             [row.get("ndcg_at_k", 0.0) for row in metric_rows.values()],
             seed=self.ci_seed,

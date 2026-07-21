@@ -36,6 +36,7 @@ from sciquery.evaluation import (
     fleiss_kappa,
     generate_citation_pairs,
     git_provenance,
+    hit_rate_at_k,
     load_citation_gold,
     load_multihop_queries,
     mask_leakage,
@@ -128,6 +129,8 @@ def test_metrics_correctness_and_edge_cases() -> None:
 
     assert precision_at_k(["x"], qrels, 1) == 0.0
     assert recall_at_k(["x"], qrels, 1) == 0.0
+    assert hit_rate_at_k(["x", "d4"], qrels, 1) == 0.0
+    assert hit_rate_at_k(["x", "d4"], qrels, 2) == 1.0
     assert ndcg_at_k(["x"], qrels, 1) == 0.0
     assert mrr(["x"], qrels) == 0.0
     assert mean_aggregate({"q1": {"a": 1.0}, "q2": {"a": 3.0}}) == {"a": 2.0}
@@ -185,6 +188,25 @@ def test_beir_benchmark_end_to_end(tmp_path: Path) -> None:
     assert _ci_tuple(result.metrics["mrr_ci95"])
     assert result.metrics["mean_latency_sec"] == 0.15
     assert result.per_query["q2"]["ranked_doc_ids"] == ["d3", "d2"]
+    assert not hasattr(benchmark, "corpus")
+
+
+def test_beir_benchmark_rejects_empty_qrels(tmp_path: Path) -> None:
+    _write_beir_fixture(tmp_path)
+    (tmp_path / "qrels" / "test.tsv").write_text("query-id\tcorpus-id\tscore\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="no 'test' qrels"):
+        BeirBenchmark(tmp_path)
+
+
+def test_beir_benchmark_rejects_qrels_without_matching_queries(tmp_path: Path) -> None:
+    _write_beir_fixture(tmp_path)
+    (tmp_path / "queries.jsonl").write_text(
+        json.dumps({"_id": "other", "text": "unjudged"}), encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="no queries covered"):
+        BeirBenchmark(tmp_path)
 
 
 def test_beir_benchmark_scores_only_qrels_covered_queries(tmp_path: Path) -> None:
@@ -203,6 +225,10 @@ def test_beir_benchmark_scores_only_qrels_covered_queries(tmp_path: Path) -> Non
     assert "q-train-only" not in result.per_query
     # Means are unchanged by the unjudged query's presence in queries.jsonl.
     assert result.metrics["recall_at_k"] == 1.0
+
+
+def test_beir_dataset_registry_includes_scidocs() -> None:
+    assert DATASET_REGISTRY["scidocs"].name == "scidocs"
 
 
 def test_beir_dataset_registry_actionable_error(tmp_path: Path) -> None:
@@ -255,6 +281,7 @@ def test_download_beir_extract_zip_safe(tmp_path: Path) -> None:
     extracted = extract_zip(zip_path, tmp_path / "out")
 
     assert dataset_url("scifact").endswith("/scifact.zip")
+    assert dataset_url("scidocs").endswith("/scidocs.zip")
     assert (extracted / "corpus.jsonl").read_text(encoding="utf-8") == "{}\n"
 
 

@@ -15,6 +15,7 @@ from sciquery.evaluation.context_relevance import evaluate_context_relevance
 from sciquery.evaluation.load_test import run_load_test
 from sciquery.evaluation.metrics import (
     average_precision_at_k,
+    hit_rate_at_k,
     mean_aggregate,
     mean_average_precision,
     mrr,
@@ -54,6 +55,7 @@ __all__ = [
     "generate_citation_pairs",
     "git_provenance",
     "hardware_descriptor",
+    "hit_rate_at_k",
     "load_multihop_queries",
     "load_citation_gold",
     "mask_leakage",
