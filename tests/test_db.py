@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 import sqlite3.dbapi2 as sqlite3_dbapi2
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 import sciquery.db as db_module
 from sciquery.config import Settings
@@ -117,7 +118,8 @@ def test_migrate_identifier_keys_backfills_and_replaces_raw_unique_indexes(
                 "INSERT INTO papers VALUES "
                 "('p1', 'crossref', 'HTTPS://DOI.ORG/10.5555/Mixed', "
                 "'Math.GT/0309136V2', NULL), "
-                "('upload', 'manual', '10.5555/ParserGuess', '2501.12345', 'pdf-hash')"
+                "('legacy-pdf', 'crossref', '10.5555/AdapterValue', "
+                "'2501.12345', 'pdf-hash')"
             )
         )
 
@@ -128,8 +130,8 @@ def test_migrate_identifier_keys_backfills_and_replaces_raw_unique_indexes(
         row = conn.execute(
             text("SELECT doi_key, arxiv_id_key FROM papers WHERE paper_id = 'p1'")
         ).one()
-        legacy_upload_keys = conn.execute(
-            text("SELECT doi_key, arxiv_id_key FROM papers WHERE paper_id = 'upload'")
+        legacy_pdf_keys = conn.execute(
+            text("SELECT doi_key, arxiv_id_key FROM papers WHERE paper_id = 'legacy-pdf'")
         ).one()
         indexes = {
             item[1]: bool(item[2]) for item in conn.execute(text("PRAGMA index_list(papers)")).all()
@@ -149,7 +151,7 @@ def test_migrate_identifier_keys_backfills_and_replaces_raw_unique_indexes(
         ).one()
 
     assert row == ("10.5555/mixed", "math.gt/0309136")
-    assert legacy_upload_keys == (None, None)
+    assert legacy_pdf_keys == ("10.5555/adaptervalue", "2501.12345")
     assert untrusted_keys == (None, None)
     assert indexes["ix_papers_doi"] is False
     assert indexes["ix_papers_arxiv_id"] is False
@@ -157,7 +159,11 @@ def test_migrate_identifier_keys_backfills_and_replaces_raw_unique_indexes(
     assert indexes["ix_papers_arxiv_id_key"] is True
 
 
-def test_migrate_identifier_keys_rejects_normalized_collisions(tmp_path: Path) -> None:
+def test_migrate_identifier_keys_keeps_first_normalized_collision(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'identifier-conflict.db'}", future=True)
     with engine.begin() as conn:
         conn.execute(
@@ -170,13 +176,70 @@ def test_migrate_identifier_keys_rejects_normalized_collisions(tmp_path: Path) -
             text(
                 "INSERT INTO papers VALUES "
                 "('p1', 'crossref', '10.5555/Mixed', NULL, NULL), "
-                "('p2', 'openalex', '10.5555/mixed', NULL, NULL)"
+                "('p2', 'openalex', 'https://doi.org/10.5555/mixed', NULL, NULL)"
             )
         )
 
-    db_module._add_missing_sqlite_columns(engine)
-    with pytest.raises(RuntimeError, match="normalized DOI key"):
-        db_module._migrate_identifier_keys(engine)
+    settings = Settings(
+        db_url=str(engine.url),
+        data_dir=str(tmp_path),
+        index_dir=str(tmp_path / "index"),
+    )
+    monkeypatch.setattr(db_module, "get_engine", lambda _settings=None: engine)
+    with caplog.at_level(logging.WARNING, logger="sciquery.db"):
+        assert db_module.init_db(settings) is engine
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT paper_id, doi_key FROM papers ORDER BY paper_id")
+        ).all()
+
+    assert rows == [("p1", "10.5555/mixed"), ("p2", None)]
+    warning = next(
+        record
+        for record in caplog.records
+        if record.getMessage() == "identifier_key_migration_collision"
+    )
+    assert warning.__dict__["identifier_key"] == "10.5555/mixed"
+    assert warning.__dict__["owner_paper_id"] == "p1"
+    assert warning.__dict__["conflicting_paper_id"] == "p2"
+
+
+def test_second_init_db_skips_identifier_row_updates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'already-migrated.db'}", future=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE papers (paper_id VARCHAR PRIMARY KEY, source VARCHAR, "
+                "doi VARCHAR, arxiv_id VARCHAR, pdf_hash VARCHAR)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO papers VALUES "
+                "('p1', 'crossref', '10.5555/Mixed', '2501.12345', 'pdf-hash')"
+            )
+        )
+    settings = Settings(
+        db_url=str(engine.url),
+        data_dir=str(tmp_path),
+        index_dir=str(tmp_path / "index"),
+    )
+    monkeypatch.setattr(db_module, "get_engine", lambda _settings=None: engine)
+    db_module.init_db(settings)
+
+    statements: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def record_statement(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+        statements.append(statement)
+
+    db_module.init_db(settings)
+
+    assert not any("UPDATE papers SET doi_key" in statement for statement in statements)
 
 
 def test_add_missing_sqlite_columns_links_legacy_evidence_packages(tmp_path: Path) -> None:
