@@ -1,6 +1,7 @@
 {
   "name": "sciquery-frontend",
   "private": true,
+  "packageManager": "bun@1.3.14",
   "scripts": {
     "build:frontend": "vite build",
     "check:frontend": "biome check frontend frontend-tests vite.config.ts",

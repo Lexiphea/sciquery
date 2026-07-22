@@ -7,7 +7,7 @@ metrics endpoints, and logging.
 ## Docker
 
 The multi-stage `Dockerfile` builds the frontend and Python environment separately,
-then copies only runtime artifacts into `python:3.11-slim`. Compilers, `uv`, npm build
+then copies only runtime artifacts into `python:3.11-slim`. Compilers, `uv`, Bun build
 dependencies, and source frontend files are excluded from the final image. The default
 image uses CPU-only PyTorch because Compose does not expose a GPU; GPU deployments
 should use a separate CUDA image target. The app starts with:
