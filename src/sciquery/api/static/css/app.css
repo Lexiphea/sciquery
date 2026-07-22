@@ -479,6 +479,26 @@ details.marginalia > summary:hover { color: var(--muted); }
 }
 .textLayer ::selection { background: rgba(27, 79, 179, 0.3); }
 
+/* PDF link annotations. Invisible until hovered — the typeset "[64]" is the
+   affordance — then the same wash the rest of the app uses for links: green
+   for a jump inside this document, red for one that leaves it. Above the text
+   layer, so a citation click wins over starting a selection. */
+.linkLayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.linkLayer a {
+  position: absolute; display: block; pointer-events: auto;
+  border-radius: 2px; cursor: pointer;
+  background: transparent; transition: background-color 110ms ease;
+}
+.linkLayer a:hover { background: color-mix(in srgb, var(--jump) 15%, transparent); }
+.linkLayer a[data-link="external"]:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.linkLayer a:focus-visible { outline: 2px solid var(--jump); outline-offset: 1px; }
+.linkLayer a[data-link="external"]:focus-visible { outline-color: var(--accent); }
+@media (prefers-color-scheme: dark) {
+  /* The page itself stays white, so the lighter dark-mode inks need more of it. */
+  .linkLayer a:hover { background: color-mix(in srgb, var(--jump) 22%, transparent); }
+  .linkLayer a[data-link="external"]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+}
+
 .reader-state {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -1039,7 +1059,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer, .scrim, .toast, .view-read .library, .view-read .chat,
-  .dropzone, details.fold > summary::before { transition: none; }
+  .dropzone, details.fold > summary::before, .linkLayer a { transition: none; }
   .gnode, .gnode circle, .gnode text, .glink, .cluster-hull, .hull-labels .hlab,
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }
   .worklog-line .cursor::after { animation: none; width: auto; }

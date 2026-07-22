@@ -8,9 +8,16 @@ vi.mock("pdfjs-dist", () => {
     static workerSrc = "";
   }
   const page = {
-    getViewport: ({ scale }: { scale: number }) => ({ width: 612 * scale, height: 792 * scale, scale }),
+    getViewport: ({ scale }: { scale: number }) => ({
+      width: 612 * scale,
+      height: 792 * scale,
+      scale,
+      convertToViewportRectangle: (rect: number[]) => rect.map((v) => v * scale),
+      convertToViewportPoint: (x: number, y: number) => [x * scale, (792 - y) * scale],
+    }),
     render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
     streamTextContent: () => ({}),
+    getAnnotations: async () => [],
   };
   return {
     GlobalWorkerOptions,
