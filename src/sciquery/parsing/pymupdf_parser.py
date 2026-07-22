@@ -132,15 +132,23 @@ _INFO_TITLE_EXTENSIONS = {
 }
 _INFO_TITLE_PREFIXES = ("microsoft powerpoint", "microsoft word -", "powerpoint")
 _ORGANIZATION_AUTHOR_WORDS = {
+    "advanced",
+    "artificial",
     "center",
     "centre",
+    "computing",
+    "data",
     "department",
     "development",
     "faculty",
     "institute",
+    "intelligence",
+    "intelligent",
     "laboratory",
     "research",
     "school",
+    "science",
+    "systems",
     "university",
 }
 _XMP_MAX_CHARS = 1_000_000
@@ -337,9 +345,18 @@ def _looks_like_person_name(value: str) -> bool:
 
 
 def _repair_identifier_wraps(text: str) -> str:
-    continuation = r"(?=(?:[A-Za-z0-9]*[._/-][A-Za-z0-9._/-]*|\d{5,})(?:\s|$))"
-    repaired = re.sub(rf"(?<=[/-])\r?\n[ \t]*{continuation}", "", text)
-    return re.sub(r"(?<=\d)\.\r?\n[ \t]*(?=\d{5,}(?:\s|$))", ".", repaired)
+    token = r"[A-Za-z0-9]+(?:[._/-][A-Za-z0-9]+)+"
+    line_end = r"[ \t]*(?:\r?\n|$)"
+    repaired = re.sub(
+        rf"(?<=[/-])\r?\n[ \t]*(?={token}{line_end})",
+        "",
+        text,
+    )
+    return re.sub(
+        rf"(?<=\d)\.\r?\n[ \t]*(?=\d{{5,}}{line_end})",
+        ".",
+        repaired,
+    )
 
 
 def _doi_candidates(text: str) -> set[str]:
