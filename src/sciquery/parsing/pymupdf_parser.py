@@ -151,6 +151,8 @@ _ORGANIZATION_AUTHOR_WORDS = {
     "systems",
     "university",
 }
+_VISIBLE_ABSTRACT_RE = re.compile(r"^(?:\d+(?:\.\d+)*\s+)?abstract(?:\s*[:—-].*)?$", re.IGNORECASE)
+_VISIBLE_TEAM_AUTHOR_RE = re.compile(r"^[\w.-]+\s+team$", re.IGNORECASE)
 _XMP_MAX_CHARS = 1_000_000
 _MAX_AUTHORS = 50
 _MAX_DOI_LEN = 256
@@ -173,6 +175,17 @@ class _DocumentMetadata:
     title_source: str | None
     authors: list[str]
     identifier_text: str
+
+
+@dataclass(frozen=True)
+class _VisibleLine:
+    text: str
+    size: float
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+    bold: bool
 
 
 class PyMuPdfParser(BasePdfParser):
@@ -215,20 +228,94 @@ def _extract_document_metadata(pdf_path: Path) -> _DocumentMetadata:
     with fitz.open(pdf_path) as doc:
         info = doc.metadata or {}
         xmp = _parse_xmp_metadata(doc.get_xml_metadata())
+        info_title = _info_title(_clean_metadata_value(info.get("title")))
+        info_authors = _metadata_authors(info.get("author"))
+        visible = (
+            _visible_first_page_metadata(doc[0])
+            if doc.page_count
+            and (not (xmp.title or info_title) or not (xmp.authors or info_authors))
+            else _DocumentMetadata(None, None, [], "")
+        )
 
-    info_title = _info_title(_clean_metadata_value(info.get("title")))
-    info_authors = _metadata_authors(info.get("author"))
     identifier_values = [
         _clean_metadata_value(info.get(key)) for key in ("title", "subject", "keywords")
     ]
     return _DocumentMetadata(
-        title=xmp.title or info_title,
-        title_source="xmp" if xmp.title else "info" if info_title else None,
-        authors=xmp.authors or info_authors,
+        title=xmp.title or info_title or visible.title,
+        title_source=(
+            "xmp" if xmp.title else "info" if info_title else "visible" if visible.title else None
+        ),
+        authors=xmp.authors or info_authors or visible.authors,
         identifier_text="\n".join(
             value for value in [*identifier_values, xmp.identifier_text] if value
         ),
     )
+
+
+def _visible_first_page_metadata(page: fitz.Page) -> _DocumentMetadata:
+    page_data = page.get_text("dict", sort=True)
+    assert isinstance(page_data, dict)
+    lines: list[_VisibleLine] = []
+    for block in page_data.get("blocks", []):
+        for line in block.get("lines", []):
+            spans = line.get("spans", [])
+            text = _clean_metadata_value(_join_spans(spans))
+            if text:
+                lines.append(
+                    _VisibleLine(
+                        text=text,
+                        size=max(float(span.get("size") or 0.0) for span in spans),
+                        x0=float(line["bbox"][0]),
+                        x1=float(line["bbox"][2]),
+                        y0=float(line["bbox"][1]),
+                        y1=float(line["bbox"][3]),
+                        bold=any(int(span.get("flags") or 0) & 16 for span in spans),
+                    )
+                )
+
+    abstract = next((line for line in lines if _VISIBLE_ABSTRACT_RE.match(line.text)), None)
+    if abstract is None:
+        return _DocumentMetadata(None, None, [], "")
+
+    prominent = sorted(
+        (
+            line
+            for line in lines
+            if line.y0 < abstract.y0
+            and line.size >= abstract.size * 1.25
+            and line.text.casefold() not in COMMON_HEADINGS
+        ),
+        key=lambda line: line.y0,
+    )
+    if not prominent:
+        return _DocumentMetadata(None, None, [], "")
+    title_groups: list[list[_VisibleLine]] = []
+    for line in prominent:
+        if title_groups and line.y0 - title_groups[-1][-1].y1 <= line.size * 0.8:
+            title_groups[-1].append(line)
+        else:
+            title_groups.append([line])
+    title_lines = title_groups[-1]
+    title = " ".join(line.text for line in title_lines)
+    if not 2 <= len(title.split()) <= 30:
+        return _DocumentMetadata(None, None, [], "")
+
+    title_end = max(line.y1 for line in title_lines)
+    title_tokens = {token.strip(".,:;()[]").casefold() for token in title.split()}
+    group_author = next(
+        (
+            line.text
+            for line in reversed(lines)
+            if title_end < line.y0 < abstract.y0
+            and line.bold
+            and not line.text.isupper()
+            and abs((line.x0 + line.x1) / 2 - page.rect.width / 2) <= page.rect.width * 0.1
+            and _VISIBLE_TEAM_AUTHOR_RE.fullmatch(line.text)
+            and line.text.split()[0].casefold() in title_tokens
+        ),
+        None,
+    )
+    return _DocumentMetadata(title, "visible", [group_author] if group_author else [], "")
 
 
 def _parse_xmp_metadata(xml: str) -> _DocumentMetadata:
