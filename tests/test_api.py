@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, inspect, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -291,6 +292,32 @@ def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
     assert api_world.client.patch("/papers/p1", json={"title": "   "}).status_code == 422
     assert api_world.client.patch("/papers/p1", json={}).status_code == 422
     assert api_world.client.patch("/papers/missing", json={"title": "Title"}).status_code == 404
+
+
+def test_paper_edit_reports_doi_conflict(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p2"))
+        paper.doi = "10.1000/b"
+        paper.doi_key = "10.1000/b"
+        session.commit()
+
+    response = api_world.client.patch("/papers/p1", json={"doi": "10.1000/b"})
+
+    assert response.status_code == 409
+    assert "DOI" in response.json()["detail"]
+
+
+def test_paper_edit_does_not_mislabel_unrelated_integrity_error(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_commit(_session: Session) -> None:
+        raise IntegrityError("unrelated constraint", {}, RuntimeError("boom"))
+
+    monkeypatch.setattr(Session, "commit", fail_commit)
+
+    with pytest.raises(IntegrityError, match="unrelated constraint"):
+        api_world.client.patch("/papers/p1", json={"title": "Still valid"})
 
 
 def test_paper_can_be_deleted_with_related_data(api_world: ApiWorld) -> None:

@@ -6,7 +6,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
@@ -104,13 +103,22 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
             paper.venue = update.venue.strip() if update.venue and update.venue.strip() else None
         if "doi" in fields:
             doi = update.doi.strip() if update.doi and update.doi.strip() else None
-            paper.doi = doi
-            paper.doi_key = normalize_doi(doi) if doi else None
-        try:
-            session.commit()
-        except IntegrityError as exc:
-            session.rollback()
-            raise HTTPException(status_code=409, detail="DOI is already assigned") from exc
+            doi_key = normalize_doi(doi) if doi else None
+            if doi_key is not None:
+                conflict = session.scalar(
+                    select(Paper.paper_id).where(
+                        Paper.doi_key == doi_key,
+                        Paper.paper_id != paper_id,
+                    )
+                )
+                if conflict is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="DOI is already assigned to another paper",
+                    )
+            paper.doi = doi if doi_key is not None else None
+            paper.doi_key = doi_key
+        session.commit()
         session.refresh(paper)
         if state.active_graph is not None:
             state.active_graph.add_paper_node(
