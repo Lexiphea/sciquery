@@ -152,6 +152,8 @@ _ORGANIZATION_AUTHOR_WORDS = {
     "university",
 }
 _XMP_MAX_CHARS = 1_000_000
+_MAX_AUTHORS = 50
+_MAX_DOI_LEN = 256
 _DC_NAMESPACE = "http://purl.org/dc/elements/1.1/"
 _PRISM_NAMESPACES = {
     "http://prismstandard.org/namespaces/basic/2.0/",
@@ -242,7 +244,7 @@ def _parse_xmp_metadata(xml: str) -> _DocumentMetadata:
         return _DocumentMetadata(None, None, [], "")
 
     titles = _xmp_titles(root)
-    authors = _xmp_values(root, _DC_NAMESPACE, "creator")
+    authors = _xmp_values(root, _DC_NAMESPACE, "creator", limit=_MAX_AUTHORS)
     identifier_text = "\n".join(_xmp_identifier_values(root))
     title = _metadata_title(titles[0] if titles else None)
     return _DocumentMetadata(
@@ -269,14 +271,25 @@ def _xmp_titles(root: ElementTree.Element) -> list[str]:
     return list(dict.fromkeys([*default_titles, *other_titles]))
 
 
-def _xmp_values(root: ElementTree.Element, namespace: str, field: str) -> list[str]:
+def _xmp_values(
+    root: ElementTree.Element,
+    namespace: str,
+    field: str,
+    *,
+    limit: int | None = None,
+) -> list[str]:
     values: list[str] = []
+    seen: set[str] = set()
     for node in root.iter(f"{{{namespace}}}{field}"):
-        descendants = [
-            value for value in (_clean_metadata_value(text) for text in node.itertext()) if value
-        ]
-        values.extend(descendants)
-    return list(dict.fromkeys(values))
+        for text in node.itertext():
+            value = _clean_metadata_value(text)
+            if value is None or value in seen:
+                continue
+            seen.add(value)
+            values.append(value)
+            if limit is not None and len(values) >= limit:
+                return values
+    return values
 
 
 def _xmp_identifier_values(root: ElementTree.Element) -> list[str]:
@@ -322,16 +335,25 @@ def _metadata_authors(value: object) -> list[str]:
     if not isinstance(value, str):
         return []
     authors: list[str] = []
+    seen: set[str] = set()
     for part in _AUTHOR_SPLIT_RE.split(value):
         cleaned = _clean_metadata_value(part)
         if cleaned is None:
             continue
         joined = [item.strip() for item in _AUTHOR_AND_RE.split(cleaned)]
-        if len(joined) > 1 and all(_looks_like_person_name(item) for item in joined):
-            authors.extend(joined)
-        else:
-            authors.append(cleaned)
-    return list(dict.fromkeys(authors))
+        candidates = (
+            joined
+            if len(joined) > 1 and all(_looks_like_person_name(item) for item in joined)
+            else [cleaned]
+        )
+        for candidate in candidates:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            authors.append(candidate)
+            if len(authors) >= _MAX_AUTHORS:
+                return authors
+    return authors
 
 
 def _looks_like_person_name(value: str) -> bool:
@@ -345,11 +367,11 @@ def _looks_like_person_name(value: str) -> bool:
 
 
 def _repair_identifier_wraps(text: str) -> str:
-    token = r"[A-Za-z0-9]+(?:[._/-][A-Za-z0-9]+)+"
+    token = r"[A-Za-z0-9]+(?:[._/-][A-Za-z0-9]+)*"
     line_end = r"[ \t]*(?:\r?\n|$)"
     repaired = re.sub(
-        rf"(?<=[/-])\r?\n[ \t]*(?={token}{line_end})",
-        "",
+        rf"(?P<separator>[/-])(?P<wrap>\r?\n[ \t]*)(?P<continuation>{token})(?={line_end})",
+        _repair_identifier_continuation,
         text,
     )
     return re.sub(
@@ -359,13 +381,29 @@ def _repair_identifier_wraps(text: str) -> str:
     )
 
 
+def _repair_identifier_continuation(match: re.Match[str]) -> str:
+    separator = match.group("separator")
+    continuation = match.group("continuation")
+    if any(character in "._/-" for character in continuation):
+        return separator + continuation
+    if separator == "/" and re.fullmatch(r"[A-Z][a-z]+", continuation) is None:
+        return separator + continuation
+    if separator == "-" and any(character.isdigit() for character in continuation):
+        return separator + continuation
+    return match.group(0)
+
+
 def _doi_candidates(text: str) -> set[str]:
     candidates: set[str] = set()
     for match in DOI_RE.finditer(_repair_identifier_wraps(text)):
         candidate = match.group(0).rstrip(".,;]")
         while candidate.endswith(")") and candidate.count(")") > candidate.count("("):
             candidate = candidate[:-1]
-        if candidate and not candidate.endswith(("/", "-")):
+        if (
+            candidate
+            and len(candidate) <= _MAX_DOI_LEN
+            and not candidate.endswith(("/", "-"))
+        ):
             candidates.add(candidate)
     return candidates
 

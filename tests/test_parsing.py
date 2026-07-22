@@ -25,6 +25,7 @@ from sciquery.parsing.pymupdf_parser import (
     _detect_sections,
     _doi_candidates,
     _heading_name,
+    _metadata_authors,
     _parse_xmp_metadata,
     _select_candidate,
 )
@@ -186,7 +187,12 @@ def test_metadata_helpers_are_precision_first() -> None:
     assert _doi_candidates("DOI: 10.5555/report/\n2024-results follow") == set()
     assert _doi_candidates("DOI: 10.5555/draft-\nIntroduction starts here") == set()
     assert _doi_candidates("DOI: 10.5555/draft-\nIntroduction.pdf follows") == set()
+    assert _doi_candidates("DOI: 10.5555/draft-\nIntroduction") == set()
+    assert _doi_candidates("DOI: 10.5555/foo/\nIntroduction") == set()
+    assert _doi_candidates("The method (10.5555/pre-\nprint\ndiscussion) works") == set()
+    assert _doi_candidates("DOI: 10.5555/foo-\nv2") == {"10.5555/foo-v2"}
     assert _doi_candidates("DOI: 10.5555/alpha-\nbeta.1") == {"10.5555/alpha-beta.1"}
+    assert _doi_candidates("DOI: 10.5555/foo/\nbar") == {"10.5555/foo/bar"}
     assert _parse_xmp_metadata("<broken").title is None
     assert unrelated_xmp.title is None
     assert unrelated_xmp.identifier_text == ""
@@ -198,6 +204,15 @@ def test_metadata_helpers_are_precision_first() -> None:
     assert _arxiv_candidates(invalid_arxiv) == set()
     assert _arxiv_candidates("arXiv:0704.1234") == {"0704.1234"}
     assert _select_candidate({"10.1111/metadata"}, {"10.2222/page"}) == "10.1111/metadata"
+
+
+def test_metadata_author_and_doi_candidate_caps() -> None:
+    authors = _metadata_authors(";".join(f"Author {index}" for index in range(1000)))
+    oversized_doi = "DOI: 10.5555/" + "a" * 300
+
+    assert len(authors) == 50
+    assert all(";" not in author for author in authors)
+    assert _doi_candidates(oversized_doi) == set()
 
 
 def test_parser_rejects_ambiguous_or_late_page_identifiers(tmp_path: Path) -> None:
@@ -1004,7 +1019,7 @@ def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
     assert run.paper_id == "paper-1"
     assert run.parser_name == "pymupdf"
     assert run.fallback is False
-    assert run.parser_revision == "pymupdf-2026-07-29.1"
+    assert run.parser_revision == "pymupdf-2026-07-29.2"
     assert run.input_sha256 and len(run.input_sha256) == 64
     assert run.output_hash and len(run.output_hash) == 64
     assert run.duration_ms is not None and run.duration_ms >= 0
