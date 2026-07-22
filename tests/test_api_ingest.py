@@ -143,6 +143,70 @@ def test_upload_explicit_identifier_can_update_existing_paper(api_world: ApiWorl
     assert response.json()["paper_id"] == existing_id
 
 
+def test_upload_empty_identifiers_do_not_merge(api_world: ApiWorld) -> None:
+    api_world.state.parser = lambda _path: ParsedPaper(
+        sections=[Section(name="Body", text="Upload content.")],
+    )
+    responses = []
+    for filename, title, doi in (
+        ("empty-prefix.pdf", "Empty Prefix One", "doi:"),
+        ("empty-url.pdf", "Empty Prefix Two", "https://doi.org/"),
+    ):
+        pdf_path = api_world.tmp_path / filename
+        _write_pdf(pdf_path, title)
+        with pdf_path.open("rb") as handle:
+            responses.append(
+                api_world.client.post(
+                    "/ingest/upload",
+                    data={"title": title, "doi": doi},
+                    files={"file": (filename, handle.read(), "application/pdf")},
+                )
+            )
+
+    assert all(response.status_code == 200 for response in responses)
+    paper_ids = [response.json()["paper_id"] for response in responses]
+    assert len(set(paper_ids)) == 2
+    with api_world.session_factory() as session:
+        papers = [session.get(Paper, paper_id) for paper_id in paper_ids]
+        assert all(
+            paper is not None and paper.doi is None and paper.doi_key is None for paper in papers
+        )
+
+
+def test_upload_parser_title_does_not_drive_title_year_dedup(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        existing = Paper(
+            title="Colliding XMP Title",
+            year=2026,
+            pdf_hash="existing-pdf-hash",
+        )
+        session.add(existing)
+        session.commit()
+        existing_id = existing.paper_id
+
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Colliding XMP Title",
+        title_source="xmp",
+        sections=[Section(name="Body", text="Unrelated upload content.")],
+    )
+    pdf_path = api_world.tmp_path / "unrelated.pdf"
+    _write_pdf(pdf_path, "Unrelated upload content.")
+    with pdf_path.open("rb") as handle:
+        response = api_world.client.post(
+            "/ingest/upload",
+            data={"year": "2026"},
+            files={"file": ("unrelated.pdf", handle.read(), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["paper_id"] != existing_id
+    with api_world.session_factory() as session:
+        existing = session.scalar(select(Paper).where(Paper.paper_id == existing_id))
+        assert existing is not None
+        assert existing.pdf_hash == "existing-pdf-hash"
+        assert session.scalar(select(Paper).where(Paper.title == "Colliding XMP Title").offset(1))
+
+
 def test_upload_rejects_pdf_without_header(api_world: ApiWorld) -> None:
     response = api_world.client.post(
         "/ingest/upload",

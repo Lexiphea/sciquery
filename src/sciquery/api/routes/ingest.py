@@ -169,6 +169,7 @@ def upload_pdf(
         pdf_hash=pdf_hash,
         parsed=parsed,
         dedupe_identifiers=(_clean_upload_value(doi), _clean_upload_value(arxiv_id)),
+        untrusted_title=_clean_upload_value(title) is None,
     )
     indexing = result["indexing"]
     assert isinstance(indexing, dict)
@@ -191,6 +192,7 @@ def process_ingested_paper(
     parsed: ParsedPaper | None = None,
     refresh_indexes: bool = True,
     dedupe_identifiers: tuple[str | None, str | None] | None = None,
+    untrusted_title: bool = False,
 ) -> dict[str, object]:
     pdf_path = (
         state.blob_store.path_for(pdf_hash)
@@ -207,6 +209,7 @@ def process_ingested_paper(
             metadata,
             pdf_hash=pdf_hash,
             dedupe_identifiers=dedupe_identifiers,
+            untrusted_title=untrusted_title,
         )
         paper.language = parsed_paper.language
         paper.metadata_confidence = parsed_paper.parse_confidence or paper.metadata_confidence
@@ -1002,13 +1005,17 @@ class _ResolverCorpus:
         Ambiguous heuristic matches stay unresolved so no false edge is created.
         """
         if reference.doi:
-            paper_id = self.by_doi.get(normalize_doi(reference.doi))
-            if paper_id is not None:
-                return paper_id, CONFIDENCE_DOI, RESOLVER_DOI
+            doi_key = normalize_doi(reference.doi)
+            if doi_key is not None:
+                paper_id = self.by_doi.get(doi_key)
+                if paper_id is not None:
+                    return paper_id, CONFIDENCE_DOI, RESOLVER_DOI
         if reference.arxiv_id:
-            paper_id = self.by_arxiv.get(normalize_arxiv(reference.arxiv_id))
-            if paper_id is not None:
-                return paper_id, CONFIDENCE_ARXIV, RESOLVER_ARXIV
+            arxiv_id_key = normalize_arxiv(reference.arxiv_id)
+            if arxiv_id_key is not None:
+                paper_id = self.by_arxiv.get(arxiv_id_key)
+                if paper_id is not None:
+                    return paper_id, CONFIDENCE_ARXIV, RESOLVER_ARXIV
         return self._resolve_heuristic(reference)
 
     def _heuristic_candidates(self, reference: RawReference) -> list[_ResolverCandidate]:
@@ -1076,7 +1083,9 @@ def _build_resolver_corpus(session: Session, citing_paper_id: str) -> _ResolverC
             corpus.token_index[token].append(index)
         for doi in (paper.doi_key, *(paper.external_ids or {}).values()):
             if doi:
-                corpus.by_doi.setdefault(normalize_doi(str(doi)), paper.paper_id)
+                doi_key = normalize_doi(str(doi))
+                if doi_key is not None:
+                    corpus.by_doi.setdefault(doi_key, paper.paper_id)
         for arxiv_id in _paper_arxiv_ids(paper):
             corpus.by_arxiv.setdefault(arxiv_id, paper.paper_id)
     return corpus
@@ -1103,7 +1112,11 @@ def _paper_arxiv_ids(paper: Paper) -> set[str]:
         external_ids.get("ArXiv"),
         external_ids.get("arxiv"),
     ]
-    return {normalize_arxiv(str(candidate)) for candidate in candidates if candidate}
+    return {
+        normalized
+        for candidate in candidates
+        if candidate and (normalized := normalize_arxiv(str(candidate))) is not None
+    }
 
 
 def _job_status(job: IngestionJob) -> JobStatusOut:

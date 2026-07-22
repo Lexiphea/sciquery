@@ -25,14 +25,18 @@ def find_duplicate(
     year = _get(meta_or_hashes, "year")
 
     if doi:
-        paper = session.scalar(select(Paper).where(Paper.doi_key == normalize_doi(doi)))
-        if paper:
-            return paper
+        doi_key = normalize_doi(doi)
+        if doi_key is not None:
+            paper = session.scalar(select(Paper).where(Paper.doi_key == doi_key))
+            if paper:
+                return paper
 
     if arxiv_id:
-        paper = session.scalar(select(Paper).where(Paper.arxiv_id_key == normalize_arxiv(arxiv_id)))
-        if paper:
-            return paper
+        arxiv_id_key = normalize_arxiv(arxiv_id)
+        if arxiv_id_key is not None:
+            paper = session.scalar(select(Paper).where(Paper.arxiv_id_key == arxiv_id_key))
+            if paper:
+                return paper
 
     if pdf_hash:
         paper = session.scalar(select(Paper).where(Paper.pdf_hash == pdf_hash))

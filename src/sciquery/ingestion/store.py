@@ -26,9 +26,15 @@ def upsert_paper(
     pdf_hash: str | None = None,
     *,
     dedupe_identifiers: tuple[str | None, str | None] | None = None,
+    untrusted_title: bool = False,
 ) -> Paper:
     resolved_hash = pdf_hash
-    duplicate_lookup = _duplicate_lookup(meta, resolved_hash, dedupe_identifiers)
+    duplicate_lookup = _duplicate_lookup(
+        meta,
+        resolved_hash,
+        dedupe_identifiers,
+        untrusted_title=untrusted_title,
+    )
     paper = find_duplicate(session, duplicate_lookup)
     effective_meta = _effective_metadata(meta, paper, dedupe_identifiers)
     content_hash = (
@@ -75,13 +81,15 @@ def _duplicate_lookup(
     meta: PaperMetadata,
     pdf_hash: str | None,
     identifiers: tuple[str | None, str | None] | None,
+    *,
+    untrusted_title: bool,
 ) -> dict[str, object]:
     doi, arxiv_id = identifiers if identifiers is not None else (meta.doi, meta.arxiv_id)
     return {
         "doi": doi,
         "arxiv_id": arxiv_id,
         "pdf_hash": pdf_hash,
-        "title": meta.title,
+        "title": None if untrusted_title else meta.title,
         "year": meta.year,
     }
 
@@ -150,9 +158,15 @@ def _apply_identifiers(
     for (field, key_field, normalize), trusted_value in zip(fields, trusted, strict=True):
         value = getattr(meta, field)
         if trusted_value is not None:
-            setattr(paper, field, value)
-            setattr(paper, key_field, normalize(trusted_value))
-        elif trusted_identifiers is not None and getattr(paper, key_field) is None:
+            normalized = normalize(trusted_value)
+            if normalized is not None:
+                setattr(paper, field, value)
+                setattr(paper, key_field, normalized)
+        elif (
+            trusted_identifiers is not None
+            and getattr(paper, key_field) is None
+            and value is not None
+        ):
             setattr(paper, field, value)
     if meta.external_ids:
         paper.external_ids = {**(paper.external_ids or {}), **meta.external_ids}
