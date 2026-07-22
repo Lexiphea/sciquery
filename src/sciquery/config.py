@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     citation_confidence_threshold: float = 0.7
     enable_reference_resolution: bool = True
     resolve_references_on_upload: bool = False
+    enrich_metadata_on_upload: bool = True
     # Single-paper uploads index the new paper incrementally (embed/add only its
     # vectors, extend the graph with its edges) instead of rebuilding every
     # namespace, keyword index and the whole graph inside the request. Set False

@@ -28,6 +28,7 @@ from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.dedup import normalize_title
+from sciquery.ingestion.enrich import enrich_metadata, has_enrichment_identifier
 from sciquery.ingestion.expand import (
     EXPANSION_SOURCE,
     ExpansionAdapter,
@@ -149,20 +150,32 @@ def upload_pdf(
         pdf_path,
         resolve_references=state.settings.resolve_references_on_upload,
     )
+    metadata = _metadata_from_upload(
+        parsed,
+        filename=file.filename or filename,
+        title=title,
+        abstract=abstract,
+        authors=authors,
+        venue=venue,
+        year=year,
+        doi=doi,
+        arxiv_id=arxiv_id,
+        source=source,
+    )
+    metadata = _enrich_upload_metadata(
+        state,
+        metadata,
+        title=title,
+        abstract=abstract,
+        authors=authors,
+        venue=venue,
+        year=year,
+        doi=doi,
+        arxiv_id=arxiv_id,
+    )
     result = process_ingested_paper(
         state,
-        _metadata_from_upload(
-            parsed,
-            filename=file.filename or filename,
-            title=title,
-            abstract=abstract,
-            authors=authors,
-            venue=venue,
-            year=year,
-            doi=doi,
-            arxiv_id=arxiv_id,
-            source=source,
-        ),
+        metadata,
         pdf_hash=pdf_hash,
         parsed=parsed,
         dedupe_identifiers=(_clean_upload_value(doi), _clean_upload_value(arxiv_id)),
@@ -228,6 +241,19 @@ def upload_pdf_stream(
                 arxiv_id=arxiv_id,
                 source=source,
             )
+            if state.settings.enrich_metadata_on_upload and has_enrichment_identifier(metadata):
+                yield sse_event("stage", {"stage": "enriching"})
+                metadata = _enrich_upload_metadata(
+                    state,
+                    metadata,
+                    title=title,
+                    abstract=abstract,
+                    authors=authors,
+                    venue=venue,
+                    year=year,
+                    doi=doi,
+                    arxiv_id=arxiv_id,
+                )
             yield sse_event("stage", {"stage": "storing"})
             result = process_ingested_paper(
                 state,
@@ -705,6 +731,41 @@ def _metadata_from_upload(
         arxiv_id=arxiv_id or parsed.arxiv_id,
         source=source,
     )
+
+
+def _enrich_upload_metadata(
+    state: AppState,
+    metadata: PaperMetadata,
+    *,
+    title: str | None,
+    abstract: str | None,
+    authors: str | None,
+    venue: str | None,
+    year: int | None,
+    doi: str | None,
+    arxiv_id: str | None,
+) -> PaperMetadata:
+    if not state.settings.enrich_metadata_on_upload or not has_enrichment_identifier(metadata):
+        return metadata
+    protected_fields = {
+        field
+        for field, value in (
+            ("title", _clean_upload_value(title)),
+            ("abstract", _clean_upload_value(abstract)),
+            ("authors", _clean_upload_value(authors)),
+            ("venue", _clean_upload_value(venue)),
+            ("year", year),
+            ("doi", _clean_upload_value(doi)),
+            ("arxiv_id", _clean_upload_value(arxiv_id)),
+        )
+        if value is not None
+    }
+    enriched = enrich_metadata(
+        metadata,
+        state.adapter_for,
+        protected_fields=protected_fields,
+    )
+    return enriched if enriched is not None else metadata
 
 
 def _clean_upload_value(value: str | None) -> str | None:

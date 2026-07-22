@@ -15,6 +15,7 @@ from typing import Protocol, TypeVar, cast
 from unittest.mock import Mock
 
 import fitz
+import httpx
 import numpy as np
 import pytest
 from fastapi import FastAPI
@@ -38,7 +39,7 @@ from sciquery.errors import SciQueryError
 from sciquery.evaluation import generate_citation_pairs
 from sciquery.graph import CITES, SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
-from sciquery.ingestion import IngestionJobRunner
+from sciquery.ingestion import CrossrefAdapter, IngestionJobRunner, OpenAlexAdapter
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.models import (
     Base,
@@ -159,6 +160,7 @@ def api_world(tmp_path: Path) -> ApiWorld:
         index_dir=str(tmp_path / "index"),
         llm_provider="mock",
         enable_general_baseline_index=True,
+        enrich_metadata_on_upload=False,
     )
     embedder = FakeEmbedder()
     manager, bm25, graph = _seed_indexes(factory, embedder)
@@ -302,6 +304,130 @@ def test_paper_edit_reports_doi_conflict(api_world: ApiWorld) -> None:
         session.commit()
 
     response = api_world.client.patch("/papers/p1", json={"doi": "10.1000/b"})
+
+    assert response.status_code == 409
+    assert "DOI" in response.json()["detail"]
+
+
+def test_paper_can_be_enriched_by_stored_identifier(api_world: ApiWorld) -> None:
+    payload = {
+        "message": {
+            "DOI": "10.1000/enrich",
+            "title": ["Canonical Retrieval"],
+            "abstract": "<jats:p>Canonical abstract.</jats:p>",
+            "author": [{"given": "External", "family": "Author"}],
+            "container-title": ["Metadata Journal"],
+            "issued": {"date-parts": [[2023]]},
+            "URL": "https://doi.org/10.1000/enrich",
+        }
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/works/10.1000/enrich")
+        return httpx.Response(200, json=payload)
+
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.abstract = None
+        paper.venue = None
+        paper.doi = "10.1000/enrich"
+        paper.doi_key = "10.1000/enrich"
+        session.commit()
+
+    response = api_world.client.post("/papers/p1/enrich")
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Canonical Retrieval"
+    assert response.json()["abstract"] == "Canonical abstract."
+    assert response.json()["venue"] == "Metadata Journal"
+    assert response.json()["authors"] == ["External Author"]
+    assert isinstance(api_world.state.active_graph, NetworkXKnowledgeGraph)
+    assert api_world.state.active_graph.graph.nodes["p1"]["title"] == "Canonical Retrieval"
+
+
+def test_paper_enrich_keeps_values_the_api_omits(api_world: ApiWorld) -> None:
+    payload = {"message": {"DOI": "10.1000/sparse", "title": ["Sparse Canonical Title"]}}
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.abstract = "Kept abstract."
+        paper.venue = "Kept Venue"
+        paper.authors = ["Kept Author"]
+        paper.year = 2019
+        paper.doi = "10.1000/sparse"
+        paper.doi_key = "10.1000/sparse"
+        session.commit()
+
+    response = api_world.client.post("/papers/p1/enrich")
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Sparse Canonical Title"
+    assert response.json()["abstract"] == "Kept abstract."
+    assert response.json()["venue"] == "Kept Venue"
+    assert response.json()["authors"] == ["Kept Author"]
+    assert response.json()["year"] == 2019
+
+
+def test_paper_enrich_reports_a_lookup_that_found_nothing(api_world: ApiWorld) -> None:
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("provider is unavailable", request=request)
+
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(unavailable))
+    )
+    api_world.state.source_adapters["openalex"] = OpenAlexAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(unavailable))
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.doi = "10.1000/offline"
+        paper.doi_key = "10.1000/offline"
+        session.commit()
+
+    response = api_world.client.post("/papers/p1/enrich")
+
+    assert response.status_code == 502
+    with api_world.session_factory() as session:
+        assert _required(session.get(Paper, "p1")).doi == "10.1000/offline"
+
+
+def test_paper_enrich_requires_an_identifier(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/papers/p2/enrich")
+
+    assert response.status_code == 422
+    assert "arXiv ID or DOI" in response.json()["detail"]
+    assert api_world.client.post("/papers/missing/enrich").status_code == 404
+
+
+def test_paper_enrich_reports_fetched_identifier_conflict(api_world: ApiWorld) -> None:
+    payload = {
+        "message": {
+            "DOI": "10.1000/taken",
+            "title": ["Conflicting Work"],
+        }
+    }
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+    with api_world.session_factory() as session:
+        first = _required(session.get(Paper, "p1"))
+        first.doi = "10.1000/query"
+        first.doi_key = "10.1000/query"
+        second = _required(session.get(Paper, "p2"))
+        second.doi = "10.1000/taken"
+        second.doi_key = "10.1000/taken"
+        session.commit()
+
+    response = api_world.client.post("/papers/p1/enrich")
 
     assert response.status_code == 409
     assert "DOI" in response.json()["detail"]

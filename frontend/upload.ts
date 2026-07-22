@@ -15,9 +15,10 @@ interface Stage {
 // arrival and then creeps toward `to` over `ms` so a slow stage still reads as live.
 const STAGES: Record<string, Stage> = {
   parsing: { label: "Parsing PDF…", from: 15, to: 60, ms: 12000 },
-  metadata: { label: "Extracting metadata…", from: 60, to: 70, ms: 2500 },
-  storing: { label: "Storing chunks…", from: 70, to: 80, ms: 3000 },
-  indexing: { label: "Building search index…", from: 80, to: 95, ms: 9000 },
+  metadata: { label: "Extracting metadata…", from: 60, to: 68, ms: 2500 },
+  enriching: { label: "Fetching metadata…", from: 68, to: 76, ms: 5000 },
+  storing: { label: "Storing chunks…", from: 76, to: 83, ms: 3000 },
+  indexing: { label: "Building search index…", from: 83, to: 95, ms: 9000 },
 };
 
 function uploadResult(value: unknown): UploadResult | null {

@@ -30,7 +30,7 @@ function sseResponse(blocks: string[]): Response {
   );
 }
 
-const STAGE_EVENTS = ["parsing", "metadata", "storing", "indexing"].map(
+const STAGE_EVENTS = ["parsing", "metadata", "enriching", "storing", "indexing"].map(
   (stage) => `event: stage\ndata: {"stage":"${stage}"}\n\n`,
 );
 
@@ -77,7 +77,7 @@ describe("PDF upload", () => {
     const encoder = new TextEncoder();
     const body = new ReadableStream({
       async start(controller) {
-        for (const block of STAGE_EVENTS.slice(0, 2)) controller.enqueue(encoder.encode(block));
+        for (const block of STAGE_EVENTS.slice(0, 3)) controller.enqueue(encoder.encode(block));
         await held;
         controller.enqueue(encoder.encode('event: result\ndata: {"paper_id":"paper-1","chunks":3}\n\n'));
         controller.close();
@@ -88,11 +88,11 @@ describe("PDF upload", () => {
     choose(input, new File(["%PDF"], "study.pdf", { type: "application/pdf" }));
 
     expect(status.textContent).toBe("Uploading study.pdf…");
-    await vi.waitFor(() => expect(status.textContent).toBe("Extracting metadata…"));
+    await vi.waitFor(() => expect(status.textContent).toBe("Fetching metadata…"));
     const bar = document.querySelector(".progress");
     expect(bar?.getAttribute("role")).toBe("progressbar");
-    expect(bar?.getAttribute("aria-valuenow")).toBe("60");
-    expect(bar?.querySelector<HTMLElement>(".progress-fill")?.style.width).toBe("70%");
+    expect(bar?.getAttribute("aria-valuenow")).toBe("68");
+    expect(bar?.querySelector<HTMLElement>(".progress-fill")?.style.width).toBe("76%");
 
     release();
     await vi.waitFor(() => expect(status.textContent).toBe("Added study.pdf · 3 searchable chunks"));
