@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
-from tests.test_api import ApiWorld, _write_pdf, api_world  # noqa: F401, F811
+from tests.test_api import ApiWorld, _read_sse, _write_pdf, api_world  # noqa: F401, F811
 
 import sciquery.api.routes.ingest as ingest_routes
 from sciquery.api.container import AppState
@@ -210,6 +210,74 @@ def test_upload_parser_title_does_not_drive_title_year_dedup(api_world: ApiWorld
 def test_upload_rejects_pdf_without_header(api_world: ApiWorld) -> None:
     response = api_world.client.post(
         "/ingest/upload",
+        files={"file": ("fake.pdf", b"not really a pdf body", "application/pdf")},
+    )
+    assert response.status_code == 422
+    assert "PDF header" in response.json()["detail"]
+
+
+def test_upload_stream_reports_each_stage_and_the_upload_result(api_world: ApiWorld) -> None:
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Streamed Paper",
+        sections=[Section(name="Body", text="Streamed upload content.")],
+    )
+    pdf_path = api_world.tmp_path / "streamed.pdf"
+    _write_pdf(pdf_path, "Streamed Paper")
+    payload = pdf_path.read_bytes()
+
+    stream = api_world.client.post(
+        "/ingest/upload/stream",
+        files={"file": ("streamed.pdf", payload, "application/pdf")},
+    )
+    assert stream.status_code == 200
+    events = _read_sse(stream.iter_lines())
+    assert [name for name, _payload in events] == [
+        "stage",
+        "stage",
+        "stage",
+        "stage",
+        "result",
+    ]
+    assert [event["stage"] for name, event in events if name == "stage"] == [
+        "parsing",
+        "metadata",
+        "storing",
+        "indexing",
+    ]
+
+    plain = api_world.client.post(
+        "/ingest/upload",
+        files={"file": ("streamed.pdf", payload, "application/pdf")},
+    )
+    assert plain.status_code == 200
+    streamed_result = events[-1][1]
+    assert streamed_result.keys() == plain.json().keys()
+    # Re-uploading the same bytes dedupes onto the paper the stream created.
+    assert streamed_result["paper_id"] == plain.json()["paper_id"]
+    assert streamed_result["chunks"] == plain.json()["chunks"]
+
+
+def test_upload_stream_reports_pipeline_failure_as_an_error_event(api_world: ApiWorld) -> None:
+    def _explode(_path: Path) -> ParsedPaper:
+        raise HTTPException(status_code=409, detail="Paper already exists")
+
+    api_world.state.parser = _explode
+    pdf_path = api_world.tmp_path / "conflict.pdf"
+    _write_pdf(pdf_path, "Conflicting Paper")
+
+    stream = api_world.client.post(
+        "/ingest/upload/stream",
+        files={"file": ("conflict.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+    assert stream.status_code == 200
+    events = _read_sse(stream.iter_lines())
+    assert [name for name, _payload in events] == ["stage", "error"]
+    assert events[-1][1]["detail"] == "Paper already exists"
+
+
+def test_upload_stream_rejects_bad_pdf_before_streaming(api_world: ApiWorld) -> None:
+    response = api_world.client.post(
+        "/ingest/upload/stream",
         files={"file": ("fake.pdf", b"not really a pdf body", "application/pdf")},
     )
     assert response.status_code == 422
