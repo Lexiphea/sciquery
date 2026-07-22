@@ -101,6 +101,8 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
         paper = session.get(Paper, paper_id)
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
+        doi_changed = False
+        arxiv_id_changed = False
         if "title" in fields and update.title is not None:
             paper.title = update.title.strip()
         if "authors" in fields:
@@ -124,8 +126,29 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
                         status_code=409,
                         detail="DOI is already assigned to another paper",
                     )
+            doi_changed = doi_key is not None and doi_key != paper.doi_key
             paper.doi = doi if doi_key is not None else None
             paper.doi_key = doi_key
+        if "arxiv_id" in fields:
+            arxiv_id = (
+                update.arxiv_id.strip() if update.arxiv_id and update.arxiv_id.strip() else None
+            )
+            arxiv_id_key = normalize_arxiv(arxiv_id) if arxiv_id else None
+            if arxiv_id_key is not None:
+                conflict = session.scalar(
+                    select(Paper.paper_id).where(
+                        Paper.arxiv_id_key == arxiv_id_key,
+                        Paper.paper_id != paper_id,
+                    )
+                )
+                if conflict is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="arXiv ID is already assigned to another paper",
+                    )
+            arxiv_id_changed = arxiv_id_key is not None and arxiv_id_key != paper.arxiv_id_key
+            paper.arxiv_id = arxiv_id if arxiv_id_key is not None else None
+            paper.arxiv_id_key = arxiv_id_key
         session.commit()
         session.refresh(paper)
         if state.active_graph is not None:
@@ -136,7 +159,29 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
                 venue=paper.venue,
                 doi=paper.doi,
             )
-        return _paper_out(paper)
+        patched = _paper_out(paper)
+        current = _paper_metadata(paper)
+
+    # The flag gates automatic enrichment (upload and this PATCH); the explicit
+    # POST /papers/{id}/enrich always runs.
+    if not state.settings.enrich_metadata_on_upload or not (doi_changed or arxiv_id_changed):
+        return patched
+    if doi_changed and not arxiv_id_changed:
+        current = current.model_copy(update={"arxiv_id": None})
+    # The patch is already committed, so nothing below may fail the request.
+    try:
+        metadata = enrich_metadata(
+            current,
+            state.adapter_for,
+            protected_fields=fields,
+        )
+        if metadata is None:
+            logger.warning("Metadata enrichment failed after updating paper %s", paper_id)
+            return patched
+        return _apply_enrichment(state, paper_id, metadata)
+    except Exception:
+        logger.exception("Applying enrichment after updating paper %s failed", paper_id)
+        return patched
 
 
 @router.post("/{paper_id}/enrich", response_model=PaperOut)
@@ -147,10 +192,10 @@ def enrich_paper(paper_id: str, state: StateDep) -> PaperOut:
         paper = session.get(Paper, paper_id)
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
-        if not paper.arxiv_id and not paper.doi:
+        if not paper.arxiv_id and not paper.doi and not (paper.title and paper.title.strip()):
             raise HTTPException(
                 status_code=422,
-                detail="Paper needs an arXiv ID or DOI before it can be enriched",
+                detail="Paper needs an arXiv ID, DOI, or title before it can be enriched",
             )
         current = _paper_metadata(paper)
 
@@ -158,9 +203,16 @@ def enrich_paper(paper_id: str, state: StateDep) -> PaperOut:
     if metadata is None:
         raise HTTPException(
             status_code=502,
-            detail="No metadata could be fetched for this paper's identifier",
+            detail="No metadata could be fetched for this paper",
         )
+    return _apply_enrichment(state, paper_id, metadata)
 
+
+def _apply_enrichment(
+    state: AppState,
+    paper_id: str,
+    metadata: PaperMetadata,
+) -> PaperOut:
     with state.session_factory() as session:
         paper = session.get(Paper, paper_id)
         if paper is None:

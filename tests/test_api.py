@@ -18,7 +18,7 @@ import fitz
 import httpx
 import numpy as np
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, inspect, select
@@ -39,7 +39,7 @@ from sciquery.errors import SciQueryError
 from sciquery.evaluation import generate_citation_pairs
 from sciquery.graph import CITES, SEMANTICALLY_SIMILAR_TO, NetworkXKnowledgeGraph
 from sciquery.index import Bm25Index, IndexManager
-from sciquery.ingestion import CrossrefAdapter, IngestionJobRunner, OpenAlexAdapter
+from sciquery.ingestion import ArxivAdapter, CrossrefAdapter, IngestionJobRunner, OpenAlexAdapter
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.models import (
     Base,
@@ -276,6 +276,7 @@ def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
             "year": 2026,
             "venue": "  Journal of Useful Tests  ",
             "doi": "  10.1000/example  ",
+            "arxiv_id": "  2607.12345v2  ",
         },
     )
 
@@ -285,8 +286,11 @@ def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
     assert response.json()["year"] == 2026
     assert response.json()["venue"] == "Journal of Useful Tests"
     assert response.json()["doi"] == "10.1000/example"
+    assert response.json()["arxiv_id"] == "2607.12345v2"
     with api_world.session_factory() as session:
-        assert _required(session.get(Paper, "p1")).doi_key == "10.1000/example"
+        paper = _required(session.get(Paper, "p1"))
+        assert paper.doi_key == "10.1000/example"
+        assert paper.arxiv_id_key == "2607.12345"
     assert api_world.client.get("/papers/p1").json()["title"] == "A Better Title"
     assert isinstance(api_world.state.active_graph, NetworkXKnowledgeGraph)
     assert api_world.state.active_graph.graph.nodes["p1"]["year"] == 2026
@@ -398,12 +402,190 @@ def test_paper_enrich_reports_a_lookup_that_found_nothing(api_world: ApiWorld) -
         assert _required(session.get(Paper, "p1")).doi == "10.1000/offline"
 
 
-def test_paper_enrich_requires_an_identifier(api_world: ApiWorld) -> None:
+def test_paper_with_only_a_title_can_be_enriched(api_world: ApiWorld) -> None:
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>https://arxiv.org/abs/2607.01234v1</id>
+        <title>Citation Graphs</title>
+        <summary>Canonical graph abstract.</summary>
+        <published>2023-01-02T00:00:00Z</published>
+        <updated>2023-01-03T00:00:00Z</updated>
+        <author><name>Canonical Author</name></author>
+      </entry>
+    </feed>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["search_query"] == 'ti:"Citation Graphs"'
+        if request.url.params["start"] != "0":
+            return httpx.Response(
+                200,
+                text='<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+            )
+        assert request.url.params["max_results"] == "5"
+        return httpx.Response(200, text=xml)
+
+    api_world.state.source_adapters["arxiv"] = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+
+    response = api_world.client.post("/papers/p2/enrich")
+
+    assert response.status_code == 200
+    assert response.json()["abstract"] == "Canonical graph abstract."
+    assert response.json()["authors"] == ["Canonical Author"]
+    assert response.json()["year"] == 2023
+    assert response.json()["arxiv_id"] == "2607.01234"
+
+
+def test_paper_enrich_requires_a_title_or_identifier(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p2"))
+        paper.title = None
+        paper.doi = None
+        paper.doi_key = None
+        paper.arxiv_id = None
+        paper.arxiv_id_key = None
+        session.commit()
+
     response = api_world.client.post("/papers/p2/enrich")
 
     assert response.status_code == 422
-    assert "arXiv ID or DOI" in response.json()["detail"]
+    assert "arXiv ID, DOI, or title" in response.json()["detail"]
     assert api_world.client.post("/papers/missing/enrich").status_code == 404
+
+
+def test_paper_edit_enriches_a_new_doi_and_protects_patch_fields(
+    api_world: ApiWorld,
+) -> None:
+    payload = {
+        "message": {
+            "DOI": "10.1000/patched",
+            "title": ["Provider Title"],
+            "abstract": "<jats:p>Provider abstract.</jats:p>",
+            "author": [{"given": "Provider", "family": "Author"}],
+            "container-title": ["Provider Journal"],
+            "issued": {"date-parts": [[2025]]},
+        }
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/works/10.1000/patched")
+        return httpx.Response(200, json=payload)
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.arxiv_id = "2501.00001"
+        paper.arxiv_id_key = "2501.00001"
+        session.commit()
+
+    response = api_world.client.patch(
+        "/papers/p1",
+        json={
+            "doi": "10.1000/patched",
+            "title": "User Title",
+            "authors": ["User Author"],
+            "year": 2026,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["doi"] == "10.1000/patched"
+    assert response.json()["title"] == "User Title"
+    assert response.json()["authors"] == ["User Author"]
+    assert response.json()["year"] == 2026
+    assert response.json()["abstract"] == "Provider abstract."
+    assert response.json()["venue"] == "Provider Journal"
+    # The DOI path suppresses the arXiv id to pick the provider; it must not
+    # clear the stored one.
+    assert response.json()["arxiv_id"] == "2501.00001"
+
+
+def test_paper_edit_does_not_enrich_an_unchanged_doi(api_world: ApiWorld) -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(500)
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.doi = "10.1000/existing"
+        paper.doi_key = "10.1000/existing"
+        session.commit()
+
+    # Same DOI in a different surface form: the change check is on the
+    # normalized key, so this must not re-fetch.
+    response = api_world.client.patch(
+        "/papers/p1", json={"doi": "https://doi.org/10.1000/Existing"}
+    )
+
+    assert response.status_code == 200
+    assert calls == 0
+
+
+def test_paper_edit_succeeds_when_identifier_enrichment_is_unavailable(
+    api_world: ApiWorld,
+) -> None:
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("provider is unavailable", request=request)
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(unavailable))
+    )
+    api_world.state.source_adapters["openalex"] = OpenAlexAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(unavailable))
+    )
+
+    response = api_world.client.patch(
+        "/papers/p1",
+        json={"doi": "10.1000/offline-patch", "title": "Patched While Offline"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["doi"] == "10.1000/offline-patch"
+    assert response.json()["title"] == "Patched While Offline"
+    assert response.json()["abstract"] == "Neural retrieval improves academic search."
+    assert response.json()["venue"] is None
+
+
+def test_paper_edit_survives_a_conflict_raised_while_applying_enrichment(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {"message": {"DOI": "10.1000/conflicted", "title": ["Provider Title"]}}
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+        )
+    )
+
+    def conflict(*_args: object, **_kwargs: object) -> None:
+        raise HTTPException(status_code=409, detail="Fetched DOI is already assigned")
+
+    monkeypatch.setattr(papers_module, "_apply_enrichment", conflict)
+
+    response = api_world.client.patch(
+        "/papers/p1",
+        json={"doi": "10.1000/conflicted", "title": "Patched Despite Conflict"},
+    )
+
+    # The patch is already committed, so enrichment failures cannot fail it.
+    assert response.status_code == 200
+    assert response.json()["doi"] == "10.1000/conflicted"
+    assert response.json()["title"] == "Patched Despite Conflict"
 
 
 def test_paper_enrich_reports_fetched_identifier_conflict(api_world: ApiWorld) -> None:

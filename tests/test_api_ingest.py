@@ -36,6 +36,7 @@ from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.ingestion import ArxivAdapter, CrossrefAdapter, OpenAlexAdapter
 from sciquery.ingestion.base import BaseSourceAdapter
+from sciquery.ingestion.enrich import _first_accepted_title_match
 from sciquery.ingestion.expand import EXPANSION_SOURCE, ExpansionAdapter
 from sciquery.ingestion.pipeline import group_chunks_by_paper, paper_index_text
 from sciquery.models import Base, Chunk, Citation, IngestionJob, Paper, SourceRecord
@@ -325,6 +326,221 @@ def test_upload_enriches_arxiv_metadata_and_reports_sse_stage(api_world: ApiWorl
         assert source_record is not None
         assert (source_record.adapter_revision or "").startswith("arxiv")
         assert source_record.raw_payload is not None
+
+
+def test_upload_without_identifiers_enriches_by_title_and_reports_sse_stage(
+    api_world: ApiWorld,
+) -> None:
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>https://arxiv.org/abs/2607.12345v2</id>
+        <title>Title-Search Enrichment</title>
+        <summary>Found by exact normalized title.</summary>
+        <published>2026-07-02T00:00:00Z</published>
+        <updated>2026-07-03T00:00:00Z</updated>
+        <author><name>Title Searcher</name></author>
+      </entry>
+    </feed>
+    """
+
+    requests = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        assert request.url.params["search_query"] == 'ti:"Title Search Enrichment"'
+        assert request.url.params["max_results"] == "5"
+        assert request.url.params["start"] == "0"
+        return httpx.Response(200, text=xml)
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["arxiv"] = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Title Search Enrichment",
+        sections=[Section(name="Body", text="Title search upload.")],
+    )
+    pdf_path = api_world.tmp_path / "title-search.pdf"
+    _write_pdf(pdf_path, "Title Search Enrichment")
+
+    stream = api_world.client.post(
+        "/ingest/upload/stream",
+        files={"file": ("title-search.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+
+    assert stream.status_code == 200
+    events = _read_sse(stream.iter_lines())
+    assert [event["stage"] for name, event in events if name == "stage"] == [
+        "parsing",
+        "metadata",
+        "enriching",
+        "storing",
+        "indexing",
+    ]
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, events[-1][1]["paper_id"])
+        assert paper is not None
+        assert paper.title == "Title-Search Enrichment"
+        assert paper.abstract == "Found by exact normalized title."
+        assert paper.authors == ["Title Searcher"]
+        assert paper.year == 2026
+        assert paper.arxiv_id == "2607.12345"
+    assert requests == 1
+
+
+def test_upload_title_enrichment_rejects_an_uncorroborated_near_match(
+    api_world: ApiWorld,
+) -> None:
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>https://arxiv.org/abs/2607.54321v1</id>
+        <title>A Study of Neural Search System</title>
+        <summary>Wrong work abstract.</summary>
+        <published>2026-07-02T00:00:00Z</published>
+        <author><name>Wrong Author</name></author>
+      </entry>
+    </feed>
+    """
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["arxiv"] = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=xml)))
+    )
+    api_world.state.source_adapters["openalex"] = OpenAlexAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"results": []}))
+        )
+    )
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="A Study of Neural Search Systems",
+        sections=[Section(name="Abstract", text="Parsed-only abstract.")],
+    )
+    pdf_path = api_world.tmp_path / "near-title.pdf"
+    _write_pdf(pdf_path, "A Study of Neural Search Systems")
+
+    response = api_world.client.post(
+        "/ingest/upload",
+        files={"file": ("near-title.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, response.json()["paper_id"])
+        assert paper is not None
+        assert paper.title == "A Study of Neural Search Systems"
+        assert paper.abstract == "Parsed-only abstract."
+        assert paper.authors is None
+        assert paper.arxiv_id is None
+
+
+def test_upload_title_enrichment_falls_back_to_openalex_with_year_corroboration(
+    api_world: ApiWorld,
+) -> None:
+    work = {
+        "id": "https://openalex.org/W-title",
+        "doi": "https://doi.org/10.5555/title-fallback",
+        "title": "Robust Neural Retrieval for Scientific Literatures",
+        "abstract_inverted_index": {"OpenAlex": [0], "fallback.": [1]},
+        "authorships": [{"author": {"display_name": "Fallback Author"}}],
+        "publication_year": 2025,
+        "primary_location": {"source": {"display_name": "Fallback Venue"}},
+    }
+
+    def openalex_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["filter"] == (
+            "title.search:Robust Neural Retrieval for Scientific Literature"
+        )
+        assert request.url.params["per-page"] == "5"
+        return httpx.Response(200, json={"results": [work]})
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["arxiv"] = ArxivAdapter(
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    text='<feed xmlns="http://www.w3.org/2005/Atom"></feed>',
+                )
+            )
+        )
+    )
+    api_world.state.source_adapters["openalex"] = OpenAlexAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(openalex_handler))
+    )
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Robust Neural Retrieval for Scientific Literature",
+        sections=[Section(name="Body", text="OpenAlex fallback upload.")],
+    )
+    pdf_path = api_world.tmp_path / "openalex-title.pdf"
+    _write_pdf(pdf_path, "Robust Neural Retrieval for Scientific Literature")
+
+    response = api_world.client.post(
+        "/ingest/upload",
+        data={"year": "2024"},
+        files={"file": ("openalex-title.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, response.json()["paper_id"])
+        assert paper is not None
+        assert paper.title == "Robust Neural Retrieval for Scientific Literatures"
+        assert paper.abstract == "OpenAlex fallback."
+        assert paper.authors == ["Fallback Author"]
+        assert paper.year == 2024
+        assert paper.venue == "Fallback Venue"
+        assert paper.doi == "10.5555/title-fallback"
+
+
+def test_title_gate_prefers_an_exact_match_over_an_earlier_fuzzy_candidate() -> None:
+    query = PaperMetadata(title="Qwen2 Technical Report", year=2024)
+    fuzzy = PaperMetadata(title="Qwen2 Technical Reports", year=2024, arxiv_id="2412.99999")
+    exact = PaperMetadata(title="Qwen2 Technical Report", year=2024, arxiv_id="2407.10671")
+
+    # Providers order by recency, so the near-title candidate arrives first.
+    assert _first_accepted_title_match(query, [fuzzy]) is fuzzy
+    assert _first_accepted_title_match(query, [fuzzy, exact]) is exact
+
+
+@pytest.mark.parametrize(
+    ("title", "sibling_title"),
+    [
+        ("Qwen2 Technical Report", "Qwen2.5 Technical Report"),
+        ("GPT-4 Technical Report", "GPT-4o Technical Report"),
+    ],
+)
+def test_title_gate_rejects_a_version_sibling(title: str, sibling_title: str) -> None:
+    query = PaperMetadata(title=title, year=2024, authors=["Ada Lovelace"])
+    sibling = PaperMetadata(title=sibling_title, year=2024, authors=["Ada Lovelace"])
+
+    # Matching authors and year cannot rescue a differing version token.
+    assert _first_accepted_title_match(query, [sibling]) is None
+
+
+def test_title_gate_requires_corroboration_for_a_generic_title() -> None:
+    query = PaperMetadata(title="Introduction")
+    candidate = PaperMetadata(title="Introduction", year=2010, authors=["Someone Else"])
+
+    assert _first_accepted_title_match(query, [candidate]) is None
+    dated = query.model_copy(update={"year": 2010})
+    assert _first_accepted_title_match(dated, [candidate]) is candidate
+
+
+def test_title_gate_matches_surnames_across_author_name_orders() -> None:
+    query = PaperMetadata(title="Deep Learning", authors=["Vaswani, Ashish"])
+    candidate = PaperMetadata(title="Deep Learning", authors=["Ashish Vaswani"])
+
+    assert _first_accepted_title_match(query, [candidate]) is candidate
+
+
+def test_title_gate_does_not_corroborate_a_surname_inside_another_name() -> None:
+    query = PaperMetadata(title="Deep Learning", authors=["Wei Li"])
+    candidate = PaperMetadata(title="Deep Learning", authors=["Elizabeth Olivier"])
+
+    assert _first_accepted_title_match(query, [candidate]) is None
 
 
 def test_upload_doi_enrichment_falls_back_to_openalex(api_world: ApiWorld) -> None:
