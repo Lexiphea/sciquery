@@ -213,6 +213,20 @@ select { cursor: pointer; }
 .dropzone.dragging strong, .dropzone:hover strong { color: var(--accent); }
 .dropzone.uploading { cursor: wait; opacity: 0.6; }
 
+/* Ingestion progress: the fill width is driven per stage from upload.ts. */
+.progress {
+  margin-top: 6px; height: 3px; overflow: hidden;
+  background: var(--hair); border-radius: 2px;
+}
+.progress-fill {
+  display: block; width: 5%; height: 100%; border-radius: 2px;
+  background-color: var(--accent);
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-ink) 55%, transparent), transparent);
+  background-size: 45% 100%; background-repeat: no-repeat;
+  animation: progress-sheen 1.5s ease-in-out infinite;
+}
+@keyframes progress-sheen { from { background-position: -45% 0; } to { background-position: 145% 0; } }
+
 details.fold { margin-top: 12px; }
 details.fold > summary {
   list-style: none; cursor: pointer; user-select: none;
@@ -499,9 +513,24 @@ details.marginalia > summary:hover { color: var(--muted); }
 .turn-a ul, .turn-a ol { margin: 0 0 9px; padding-left: 20px; }
 .turn-a li { margin-bottom: 3px; }
 .turn-a h4 { margin: 10px 0 5px; font-size: 14px; font-weight: 700; }
+/* Second-tier heading as a running-head label rather than a smaller title —
+   the panel is too narrow for a size ladder to read as hierarchy. */
+.turn-a h5 {
+  margin: 12px 0 5px;
+  font-family: var(--sans); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+}
+.turn-a blockquote {
+  margin: 0 0 9px; padding-left: 10px;
+  border-left: 2px solid var(--hair-strong); color: var(--muted);
+}
+.turn-a hr { border: 0; border-top: 1px solid var(--hair); margin: 12px 0; }
 .turn-a code { font-family: var(--mono); font-size: 0.82em; background: var(--well); padding: 1px 4px; border-radius: 3px; }
 .turn-a pre { margin: 0 0 9px; padding: 8px 10px; background: var(--well); border-radius: 4px; overflow-x: auto; }
 .turn-a pre code { background: none; padding: 0; }
+/* While the answer streams its markers have no sources resolved behind them
+   yet, so they render as chips but must not offer a click that goes nowhere. */
+.turn-a.streaming .cite { pointer-events: none; }
 .turn-err {
   margin-top: 8px; padding: 8px 10px;
   border-left: 2px solid var(--bad);
@@ -584,6 +613,16 @@ details.marginalia > summary:hover { color: var(--muted); }
 .answer-block ul, .answer-block ol { margin: 0 0 12px; padding-left: 22px; }
 .answer-block li { margin-bottom: 4px; }
 .answer-block h4 { margin: 16px 0 6px; font-size: 15px; font-weight: 700; }
+.answer-block h5 {
+  margin: 14px 0 6px;
+  font-family: var(--sans); font-size: 11.5px; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+}
+.answer-block blockquote {
+  margin: 0 0 12px; padding-left: 12px;
+  border-left: 2px solid var(--hair-strong); color: var(--muted);
+}
+.answer-block hr { border: 0; border-top: 1px solid var(--hair); margin: 16px 0; }
 .answer-block code { font-family: var(--mono); font-size: 0.8em; background: var(--well); padding: 1px 4px; border-radius: 3px; }
 .answer-block pre { margin: 0 0 12px; padding: 10px 12px; background: var(--well); border-radius: 5px; overflow-x: auto; }
 
@@ -593,14 +632,33 @@ details.marginalia > summary:hover { color: var(--muted); }
 .verdict.partial { color: var(--warn); }
 .verdict.failed { color: var(--bad); }
 
-.no-answer {
+/* Status cards (a refusal, a failure) are notes, not alert boxes: the same
+   hairline card as everything else, and the only status colour is a hollow ring
+   sitting on the baseline of the serif heading, like an open full stop. Filled
+   dots are reserved for .verdict, so the ring never reads as a support status. */
+.no-answer, .error-state {
   padding: 16px 18px;
-  border: 1px solid var(--hair-strong); border-left: 3px solid var(--warn);
+  background: var(--card);
+  border: 1px solid var(--hair);
   border-radius: 6px;
+  font-size: 13px;
 }
-.no-answer h2 { margin: 0 0 6px; font-family: var(--serif); font-size: 17px; font-weight: 600; }
+.no-answer h2, .error-state strong {
+  display: flex; align-items: baseline; gap: 9px;
+  margin: 0 0 6px; font-family: var(--serif); font-weight: 600; color: var(--ink);
+}
+.no-answer h2::before, .error-state strong::before {
+  content: ""; flex: none; width: 7px; height: 7px;
+  border: 1.5px solid var(--warn); border-radius: 50%;
+}
+.no-answer h2 { font-size: 17px; }
 .no-answer p { margin: 0 0 10px; font-size: 13px; color: var(--muted); line-height: 1.55; }
 .no-answer .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* A failure wears the same card in the failure hue: nothing else changes. */
+.error-state { color: var(--muted); line-height: 1.55; }
+.error-state strong { font-size: 15px; }
+.error-state strong::before { border-color: var(--bad); }
 
 .callout { margin: 12px 0 0; padding: 9px 12px; border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 6%, transparent); font-size: 12.5px; border-radius: 0 4px 4px 0; }
 .callout strong { color: var(--warn); }
@@ -659,11 +717,6 @@ details.marginalia > summary:hover { color: var(--muted); }
 .metric .m-lbl { font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); }
 .metric.warn .m-val { color: var(--bad); }
 
-.error-state {
-  padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent);
-  border-radius: 6px; font-size: 13px;
-}
-.error-state strong { display: block; margin-bottom: 3px; font-family: var(--serif); }
 .state-quiet { padding: 20px 4px; font-size: 13px; color: var(--muted); }
 
 /* Long unbroken tokens (raw references, URLs) must wrap, not clip: the page
@@ -991,5 +1044,6 @@ details.marginalia > summary:hover { color: var(--muted); }
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }
   .worklog-line .cursor::after { animation: none; width: auto; }
   .spinner { animation-duration: 1.6s; }
+  .progress-fill { background-image: none; animation: none; transition: none; }
   .pdf-page.flash, .source-row.flash { animation: none; }
 }

@@ -77,14 +77,15 @@ export function forgetHead(path: string): void {
 
 export async function sseStream<TPayload = unknown>(
   path: string,
-  body: JsonValue,
+  body: JsonValue | FormData,
   onEvent: (event: string, payload: TPayload) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  const isForm = body instanceof FormData;
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    headers: isForm ? undefined : { "Content-Type": "application/json" },
+    body: isForm ? body : JSON.stringify(body),
     signal,
   });
   if (!res.ok) {

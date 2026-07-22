@@ -941,7 +941,14 @@ function citationsFor(text: string, items: Citation[] = []): Citation[] {
     return marker !== undefined && markers.has(marker);
   });
 }
-function renderChatAnswer(turn: ChatTurn, data: { text: string; citations?: Citation[]; sources?: Citation[] }): void {
+// `target` lets a finished answer replace the live streaming element in place,
+// so the citation-resolved render settles into the text the reader is already
+// looking at instead of tearing it down and appending a fresh copy.
+function renderChatAnswer(
+  turn: ChatTurn,
+  data: { text: string; citations?: Citation[]; sources?: Citation[] },
+  target?: HTMLDivElement | null,
+): void {
   const citations = citationsFor(data.text, data.citations || data.sources);
   const byMarker = new Map(
     citations.flatMap((c) => {
@@ -949,7 +956,8 @@ function renderChatAnswer(turn: ChatTurn, data: { text: string; citations?: Cita
       return marker ? [[marker, c] as const] : [];
     }),
   );
-  const ans = el('<div class="turn-a"></div>');
+  const ans = target || el<HTMLDivElement>('<div class="turn-a"></div>');
+  ans.classList.remove("streaming");
   ans.innerHTML = renderMarkdown(data.text, { validMarker: (marker: string) => byMarker.has(marker) });
   ans.querySelectorAll<HTMLElement>(".cite[data-marker]").forEach((chip) => {
     const marker = chip.dataset.marker;
@@ -963,7 +971,7 @@ function renderChatAnswer(turn: ChatTurn, data: { text: string; citations?: Cita
       else if (!inPaper && cit.paper_id) openPaperDrawer(cit.paper_id);
     });
   });
-  turn.appendChild(ans);
+  if (!target) turn.appendChild(ans);
 }
 function chatError(turn: ChatTurn, message: string, onRetry: () => void): void {
   const box = el(
@@ -1292,6 +1300,27 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
   let answered = false;
   let streamError: unknown = null;
   let streamingAnswer: HTMLDivElement | null = null;
+  // Deltas land far faster than the panel needs to repaint, so the raw markdown
+  // accumulates in a buffer and the answer is re-rendered from it once per
+  // frame. Re-rendering the whole buffer rather than appending text is what
+  // lets a heading or list item take its shape the moment its line completes.
+  let answerText = "";
+  let paintPending = false;
+  // Follow the newest text only while the reader is already at the bottom. If
+  // they scrolled up to re-read something, streaming must not yank them back.
+  const atBottom = (): boolean => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const paintAnswer = (): void => {
+    paintPending = false;
+    if (!streamingAnswer) return;
+    const follow = atBottom();
+    streamingAnswer.innerHTML = renderMarkdown(answerText);
+    if (follow) log.scrollTop = log.scrollHeight;
+  };
+  const schedulePaint = (): void => {
+    if (paintPending) return;
+    paintPending = true;
+    requestAnimationFrame(paintAnswer);
+  };
   const convId = turn.__conv || null;
   const body: JsonValue = convId
     ? { conversation_id: convId, message: turn.__msg || "" }
@@ -1328,22 +1357,32 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
             streamingAnswer = el<HTMLDivElement>('<div class="turn-a streaming"></div>');
             turn.appendChild(streamingAnswer);
           }
-          streamingAnswer.textContent += data.text || "";
-          log.scrollTop = log.scrollHeight;
+          answerText += data.text || "";
+          schedulePaint();
         } else if (event === "answer") {
           if (typeof data.text !== "string") {
             // Malformed payload (api.js degrades unparseable JSON to {raw});
             // never present it as an empty successful answer.
+            streamingAnswer?.remove();
+            streamingAnswer = null;
             streamError = new Error("The server sent a malformed answer payload.");
           } else {
             answered = true;
             if (!convId) st.messages.push({ role: "assistant", content: data.text });
-            if (streamingAnswer) streamingAnswer.remove();
-            renderChatAnswer(turn, { text: data.text, citations: data.citations, sources: data.sources });
-            log.scrollTop = log.scrollHeight;
+            const follow = atBottom();
+            // Settle the streamed text in place: same element, now re-rendered
+            // with the citations resolved and its chips wired up.
+            renderChatAnswer(
+              turn,
+              { text: data.text, citations: data.citations, sources: data.sources },
+              streamingAnswer,
+            );
+            streamingAnswer = null;
+            if (follow) log.scrollTop = log.scrollHeight;
           }
         } else if (event === "error") {
-          if (streamingAnswer) streamingAnswer.remove();
+          streamingAnswer?.remove();
+          streamingAnswer = null;
           streamError = new Error(data.message || "The server reported an error.");
         }
       },
@@ -1354,6 +1393,10 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
   }
   st.streaming = false;
   st.controller = null;
+  // A stopped turn keeps whatever text arrived, but as settled prose: drop the
+  // live class so its unresolved citation chips stop inviting a click.
+  turn.querySelector(".turn-a.streaming")?.classList.remove("streaming");
+  const followEnd = atBottom();
   $<HTMLButtonElement>("chat-send").disabled = false;
   if (answered && !streamError) {
     wl.done();
@@ -1387,7 +1430,7 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
       chatError(turn, msg, () => runChatTurn(paperId, turn));
     }
   }
-  log.scrollTop = log.scrollHeight;
+  if (followEnd) log.scrollTop = log.scrollHeight;
 }
 async function sendChat() {
   const input = $<HTMLTextAreaElement>("chat-input");
