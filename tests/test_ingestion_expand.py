@@ -90,7 +90,11 @@ def test_discover_ranks_and_dedups() -> None:
         p1 = Paper(title="Citing One")
         p2 = Paper(title="Citing Two")
         # Already in the corpus: a candidate referencing it must be skipped.
-        existing = Paper(title="Already Here", arxiv_id="2001.11111")
+        existing = Paper(
+            title="Already Here",
+            arxiv_id="2001.11111",
+            arxiv_id_key="2001.11111",
+        )
         session.add_all([p1, p2, existing])
         session.flush()
         # 2301.00001 is cited by two distinct papers -> highest rank.

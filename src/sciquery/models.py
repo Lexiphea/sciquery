@@ -41,7 +41,9 @@ class Paper(Base):
     venue: Mapped[str | None] = mapped_column(String)
     year: Mapped[int | None] = mapped_column(Integer)
     doi: Mapped[str | None] = mapped_column(String)
+    doi_key: Mapped[str | None] = mapped_column(String)
     arxiv_id: Mapped[str | None] = mapped_column(String)
+    arxiv_id_key: Mapped[str | None] = mapped_column(String)
     source: Mapped[str | None] = mapped_column(String)
     source_url: Mapped[str | None] = mapped_column(String)
     pdf_url: Mapped[str | None] = mapped_column(String)
@@ -66,8 +68,10 @@ class Paper(Base):
     )
 
     __table_args__ = (
-        Index("ix_papers_doi", "doi", unique=True),
-        Index("ix_papers_arxiv_id", "arxiv_id", unique=True),
+        Index("ix_papers_doi", "doi"),
+        Index("ix_papers_doi_key", "doi_key", unique=True),
+        Index("ix_papers_arxiv_id", "arxiv_id"),
+        Index("ix_papers_arxiv_id_key", "arxiv_id_key", unique=True),
         Index("ix_papers_pdf_hash", "pdf_hash"),
         Index("ix_papers_content_hash", "content_hash"),
     )

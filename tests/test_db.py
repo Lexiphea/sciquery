@@ -99,6 +99,86 @@ def test_add_missing_sqlite_columns_adds_column_to_existing_table(tmp_path: Path
     assert "license" in columns
 
 
+def test_migrate_identifier_keys_backfills_and_replaces_raw_unique_indexes(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-identifiers.db'}", future=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE papers (paper_id VARCHAR PRIMARY KEY, source VARCHAR, "
+                "doi VARCHAR, arxiv_id VARCHAR, pdf_hash VARCHAR)"
+            )
+        )
+        conn.execute(text("CREATE UNIQUE INDEX ix_papers_doi ON papers (doi)"))
+        conn.execute(text("CREATE UNIQUE INDEX ix_papers_arxiv_id ON papers (arxiv_id)"))
+        conn.execute(
+            text(
+                "INSERT INTO papers VALUES "
+                "('p1', 'crossref', 'HTTPS://DOI.ORG/10.5555/Mixed', "
+                "'Math.GT/0309136V2', NULL), "
+                "('upload', 'manual', '10.5555/ParserGuess', '2501.12345', 'pdf-hash')"
+            )
+        )
+
+    db_module._add_missing_sqlite_columns(engine)
+    db_module._migrate_identifier_keys(engine)
+
+    with engine.begin() as conn:
+        row = conn.execute(
+            text("SELECT doi_key, arxiv_id_key FROM papers WHERE paper_id = 'p1'")
+        ).one()
+        legacy_upload_keys = conn.execute(
+            text("SELECT doi_key, arxiv_id_key FROM papers WHERE paper_id = 'upload'")
+        ).one()
+        indexes = {
+            item[1]: bool(item[2]) for item in conn.execute(text("PRAGMA index_list(papers)")).all()
+        }
+        conn.execute(
+            text(
+                "INSERT INTO papers (paper_id, source, doi, arxiv_id, pdf_hash) "
+                "VALUES ('p2', '', 'HTTPS://DOI.ORG/10.5555/Mixed', "
+                "'Math.GT/0309136V2', 'other-pdf-hash')"
+            )
+        )
+
+    db_module._migrate_identifier_keys(engine)
+    with engine.connect() as conn:
+        untrusted_keys = conn.execute(
+            text("SELECT doi_key, arxiv_id_key FROM papers WHERE paper_id = 'p2'")
+        ).one()
+
+    assert row == ("10.5555/mixed", "math.gt/0309136")
+    assert legacy_upload_keys == (None, None)
+    assert untrusted_keys == (None, None)
+    assert indexes["ix_papers_doi"] is False
+    assert indexes["ix_papers_arxiv_id"] is False
+    assert indexes["ix_papers_doi_key"] is True
+    assert indexes["ix_papers_arxiv_id_key"] is True
+
+
+def test_migrate_identifier_keys_rejects_normalized_collisions(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'identifier-conflict.db'}", future=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE papers (paper_id VARCHAR PRIMARY KEY, source VARCHAR, "
+                "doi VARCHAR, arxiv_id VARCHAR, pdf_hash VARCHAR)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO papers VALUES "
+                "('p1', 'crossref', '10.5555/Mixed', NULL, NULL), "
+                "('p2', 'openalex', '10.5555/mixed', NULL, NULL)"
+            )
+        )
+
+    db_module._add_missing_sqlite_columns(engine)
+    with pytest.raises(RuntimeError, match="normalized DOI key"):
+        db_module._migrate_identifier_keys(engine)
+
+
 def test_add_missing_sqlite_columns_links_legacy_evidence_packages(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy-evidence.db"
     engine = create_engine(f"sqlite:///{db_path}", future=True)

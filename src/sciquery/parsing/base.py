@@ -38,6 +38,7 @@ class CitationContext(BaseModel):
 
 class ParsedPaper(BaseModel):
     title: str | None = None
+    title_source: str | None = None
     authors: list[str] = Field(default_factory=list)
     doi: str | None = None
     arxiv_id: str | None = None

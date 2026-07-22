@@ -30,12 +30,14 @@ def _seed(engine) -> dict[str, str]:
             authors=["Vaswani", "Shazeer"],
             year=2017,
             doi="10.1234/attn",
+            doi_key="10.1234/attn",
         )
         arxiv_paper = Paper(
             title="Deep Residual Learning for Image Recognition",
             authors=["He", "Zhang"],
             year=2015,
             arxiv_id="1512.03385",
+            arxiv_id_key="1512.03385",
         )
         heuristic_paper = Paper(
             title="A Distinctive Study of Quantum Entanglement Networks",
