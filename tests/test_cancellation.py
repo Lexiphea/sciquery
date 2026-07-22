@@ -245,7 +245,7 @@ def test_pi_provider_timeout_kills_children_that_ignore_termination(tmp_path: Pa
         "time.sleep(60)\n"
     )
     executable.chmod(0o755)
-    provider = PiSynthesisProvider(pi_path=str(executable), timeout_seconds=0.2)
+    provider = PiSynthesisProvider(pi_path=str(executable), timeout_seconds=1.0)
 
     with pytest.raises(ComponentUnavailable, match="timed out"):
         provider.complete("system", "prompt", 10, 0.0)
