@@ -1,7 +1,8 @@
 // Ask — corpus-wide grounded synthesis. Async job flow with polling and
 // cancel (sync fallback for older servers), a worklog with staged progress,
 // and an honest "no grounded answer" state instead of dressing a refusal up
-// as an answer.
+// as an answer. Ask and Search are independent flows with their own busy state;
+// they share one result region, so whichever starts last stops the other.
 import { ApiError, api } from "./api.js";
 import { $, authorsLine, el, esc, fmtMs, fmtScore, metaLine, num, statusLine } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
@@ -73,10 +74,14 @@ interface SearchResult {
   score?: number | null;
   text?: string | null;
 }
+interface SearchDiagnostics {
+  degradations?: string[] | null;
+}
 interface SearchResponse {
   results?: SearchResult[] | null;
   mode?: string | null;
   operating_mode?: string | null;
+  diagnostics?: SearchDiagnostics | null;
 }
 interface PaperMetadata extends Metadata {
   title?: string | null;
@@ -110,8 +115,23 @@ const STAGES: ReadonlyArray<readonly [number, string]> = [
   [11, "drafting the synthesis"],
   [24, "verifying claims against sources"],
 ];
-const metaCache = new Map<string, PaperMetadata | null>();
-let running = false;
+// Retrieval degradations the server reports on `diagnostics.degradations`.
+// Unknown codes are shown verbatim rather than swallowed.
+const DEGRADATIONS: Record<string, string> = {
+  reranker_unavailable: "reranker unavailable — results are fusion-only",
+  reranker_disabled: "reranker off for this depth — results are fusion-only",
+  rerank_cap_exceeded: "too many candidates to rerank — the tail keeps its fusion order",
+  sparse_unavailable: "keyword index unavailable — results are dense-only",
+  graph_unavailable: "citation graph unavailable — no graph expansion",
+  graph_bridge_skipped_deadline: "graph expansion cut short by the time budget",
+  filtered_results_incomplete: "filters trimmed the pool — fewer results than asked for",
+};
+// One in-flight promise per paper, shared by every row asking for it.
+const metaCache = new Map<string, Promise<PaperMetadata | null>>();
+let askRunning = false;
+let searchRunning = false;
+let askCancel: (() => void) | null = null;
+let searchAbort: AbortController | null = null;
 let cancelRequested = false;
 let jobTimer: ReturnType<typeof setTimeout> | null = null;
 const growTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -136,10 +156,23 @@ function baseBody(c: AskControls): AskBody {
 function resultRegion(): HTMLElement {
   return $("ask-result");
 }
-function setBusy(b: boolean): void {
-  running = b;
-  $<HTMLButtonElement>("ask-btn").disabled = b;
-  $<HTMLButtonElement>("search-btn").disabled = b;
+// Ask and Search are independent flows: each disables only its own button.
+// They do share one result region, so whichever starts last takes it over and
+// stops the other rather than letting two writers race.
+function setBtnBusy(id: string, busy: boolean): void {
+  const btn = $<HTMLButtonElement>(id);
+  btn.disabled = busy;
+  btn.classList.toggle("busy", busy);
+  if (busy) btn.setAttribute("aria-busy", "true");
+  else btn.removeAttribute("aria-busy");
+}
+function setAskBusy(b: boolean): void {
+  askRunning = b;
+  setBtnBusy("ask-btn", b);
+}
+function setSearchBusy(b: boolean): void {
+  searchRunning = b;
+  setBtnBusy("search-btn", b);
 }
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -158,13 +191,14 @@ function ruleLabel(text: string, meta?: string): string {
 // =====================================================================
 async function runAsk(ev?: Event): Promise<void> {
   if (ev) ev.preventDefault();
-  if (running) return;
+  if (askRunning) return;
   const c = readControls();
   if (!c.query) {
     $<HTMLInputElement>("ask-query").focus();
     return;
   }
-  setBusy(true);
+  abortSearch(); // taking over the shared result region
+  setAskBusy(true);
   cancelRequested = false;
   const region = resultRegion();
   region.innerHTML = ruleLabel("Answer");
@@ -195,18 +229,23 @@ async function runAsk(ev?: Event): Promise<void> {
     }
     wl[fn === "error" ? "fail" : "done"]();
     cancelRow.remove();
-    setBusy(false);
+    askCancel = null;
+    setAskBusy(false);
   };
-  cancelRow.querySelector<HTMLButtonElement>("button")!.addEventListener("click", async () => {
+  // Stops the flow without touching the region, so a takeover can render its
+  // own output over it; the Cancel button adds the "cancelled" note itself.
+  const cancel = (): void => {
     cancelRequested = true;
     if (jobId) {
-      try {
-        await api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
-      } catch {
+      api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" }).catch(() => {
         /* best effort */
-      }
+      });
     }
     finish("error");
+  };
+  askCancel = cancel;
+  cancelRow.querySelector<HTMLButtonElement>("button")!.addEventListener("click", () => {
+    cancel();
     region.innerHTML = ruleLabel("Answer") + '<div class="state-quiet">Synthesis cancelled.</div>';
   });
   // Prefer the async job resource; fall back to sync on 404.
@@ -466,26 +505,41 @@ function highlightSource(marker: string | undefined, on: boolean): void {
 // Search papers
 // =====================================================================
 async function runSearch(): Promise<void> {
-  if (running) return;
+  if (searchRunning) return;
   const c = readControls();
   if (!c.query) {
     $<HTMLInputElement>("ask-query").focus();
     return;
   }
-  setBusy(true);
+  askCancel?.(); // taking over the shared result region
+  setSearchBusy(true);
   const region = resultRegion();
-  region.innerHTML =
-    ruleLabel("Papers") + '<div class="state-quiet"><span class="spinner"></span>Ranking papers…</div>';
+  region.innerHTML = ruleLabel("Papers");
+  const control = new AbortController();
+  searchAbort = control;
+  const busyRow = el(
+    '<div class="state-quiet"><span class="spinner"></span>Ranking papers…' +
+      '<button type="button" class="quiet-cancel">Cancel</button></div>',
+  );
+  busyRow.querySelector<HTMLButtonElement>("button")!.addEventListener("click", () => {
+    abortSearch();
+    region.innerHTML = ruleLabel("Papers") + '<div class="state-quiet">Search cancelled.</div>';
+  });
+  region.appendChild(busyRow);
   const body = baseBody(c);
   body.mode = c.mode;
   body.max_results = c.topK;
   try {
-    const data = await api<SearchResponse>("/search", { method: "POST", body: { ...body } });
+    const data = await api<SearchResponse>("/search", { method: "POST", body: { ...body }, signal: control.signal });
+    // A cancel or an Ask takeover owns the region now; drop the late response.
+    if (control.signal.aborted) return;
     const results = (data && data.results) || [];
     region.innerHTML = ruleLabel(
       "Papers",
       results.length + " ranked · " + (data.mode || c.retrievalMode) + " · " + (data.operating_mode || c.mode),
     );
+    const notes = degradationLine(data.diagnostics);
+    if (notes) region.appendChild(notes);
     if (!results.length) {
       region.appendChild(
         el(
@@ -496,41 +550,88 @@ async function runSearch(): Promise<void> {
       region.appendChild(resultList(results));
     }
   } catch (e) {
+    // An abort is either the user's Cancel or an Ask takeover; abortSearch() has
+    // already cleared the busy state and whoever aborted owns the region.
+    if (control.signal.aborted) return;
     region.innerHTML = ruleLabel("Papers") + errorBlock("Search failed.", errorMessage(e));
   }
-  setBusy(false);
+  if (searchAbort === control) searchAbort = null;
+  setSearchBusy(false);
+}
+// Stops an in-flight search without writing to the region, so the caller decides
+// what replaces it.
+function abortSearch(): void {
+  const control = searchAbort;
+  if (!control) return;
+  searchAbort = null;
+  control.abort();
+  setSearchBusy(false);
+}
+function degradationLine(diagnostics: SearchDiagnostics | null | undefined): HTMLElement | null {
+  const codes = (diagnostics && diagnostics.degradations) || [];
+  if (!codes.length) return null;
+  const notes = codes.map((code) => DEGRADATIONS[code] || channelNote(code) || code);
+  return el('<div class="degrade-note mono">' + esc(notes.join(" · ")) + "</div>");
+}
+function channelNote(code: string): string | null {
+  const channel = /^(.+)_channel_failed$/.exec(code);
+  if (channel) return channel[1] + " channel failed — the remaining channels carried the search";
+  return code.startsWith("graph_") ? "graph expansion degraded (" + code.slice(6) + ")" : null;
 }
 function resultList(results: SearchResult[]): HTMLElement {
   const list = el('<div class="result-list"></div>');
   for (const r of results) {
     const row = el('<div class="result-row" data-paper-id="' + esc(r.paper_id) + '"></div>');
     const head = el('<div class="r-head"></div>');
-    const t = el('<button type="button" class="r-title">' + esc(r.paper_id) + "</button>");
+    // The title is unknown until /papers/{id} answers; show a skeleton rather
+    // than a raw id that looks like a title. aria-label keeps the button named.
+    const t = el(
+      '<button type="button" class="r-title" aria-busy="true" aria-label="Open ' +
+        esc(r.paper_id) +
+        '"><span class="skeleton-line" aria-hidden="true"></span></button>',
+    );
     t.addEventListener("click", () => openPaperDrawer(r.paper_id));
     head.appendChild(t);
     head.appendChild(el('<span class="r-score" title="Fused retrieval score">' + fmtScore(r.score) + "</span>"));
     row.appendChild(head);
-    row.appendChild(el('<div class="r-sub"></div>'));
     if (r.text) row.appendChild(el('<p class="r-snippet">' + esc(r.text) + "</p>"));
     list.appendChild(row);
-    enrich(row, r.paper_id);
+    void enrich(row, r.paper_id);
   }
   return list;
 }
+function paperMeta(paperId: string): Promise<PaperMetadata | null> {
+  const cached = metaCache.get(paperId);
+  if (cached) return cached;
+  const pending = api<PaperMetadata>("/papers/" + encodeURIComponent(paperId)).catch(() => {
+    // Don't cache a failure: the next search should be free to try again.
+    metaCache.delete(paperId);
+    return null;
+  });
+  metaCache.set(paperId, pending);
+  return pending;
+}
 async function enrich(row: HTMLElement, paperId: string): Promise<void> {
-  if (!metaCache.has(paperId)) {
-    try {
-      metaCache.set(paperId, await api<PaperMetadata>("/papers/" + encodeURIComponent(paperId)));
-    } catch {
-      metaCache.set(paperId, null);
-    }
+  const m = await paperMeta(paperId);
+  const t = row.querySelector<HTMLElement>(".r-title");
+  const head = row.querySelector<HTMLElement>(".r-head");
+  if (!t || !head) return;
+  t.removeAttribute("aria-busy");
+  if (m?.title) {
+    t.textContent = m.title;
+    t.removeAttribute("aria-label");
+  } else {
+    // No title to show. The id is the only honest label left, marked as a raw
+    // id and paired with a note so it is not mistaken for a real title.
+    t.classList.add("raw-id");
+    t.textContent = paperId;
   }
-  const m = metaCache.get(paperId);
-  if (!m) return;
-  const t = row.querySelector<HTMLElement>(".r-title")!;
-  if (m.title) t.textContent = m.title;
+  const sub: string[] = [];
+  if (!m) sub.push('<span class="r-note">metadata unavailable</span>');
+  else if (!m.title) sub.push('<span class="r-note">title unavailable</span>');
   const line = metaLine(m);
-  if (line) row.querySelector<HTMLElement>(".r-sub")!.textContent = line;
+  if (line) sub.push(esc(line));
+  if (sub.length) head.insertAdjacentElement("afterend", el('<div class="r-sub">' + sub.join(" · ") + "</div>"));
 }
 // =====================================================================
 // Grow the corpus
