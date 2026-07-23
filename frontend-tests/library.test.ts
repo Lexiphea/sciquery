@@ -42,6 +42,7 @@ describe("paper library sorting", () => {
       ["added", "desc"],
     ];
     for (const [sort, firstDirection] of choices) {
+      fetchMock.mockClear();
       const button = document.querySelector<HTMLElement>(`[data-sort="${sort}"]`);
       if (!button) throw new Error(`Missing sort button: ${sort}`);
       button.click();
@@ -59,6 +60,7 @@ describe("paper library sorting", () => {
           true,
         );
       });
+      expect(button.getAttribute("aria-pressed")).toBe("true");
     }
   });
 });

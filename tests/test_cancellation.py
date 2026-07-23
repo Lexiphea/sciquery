@@ -204,10 +204,11 @@ async def test_pi_provider_cancellation_terminates_child_processes(tmp_path: Pat
     executable.chmod(0o755)
     provider = PiSynthesisProvider(pi_path=str(executable), timeout_seconds=10)
     pending = asyncio.create_task(provider.acomplete("system", "prompt", 10, 0.0))
-    for _ in range(100):
+    deadline = asyncio.get_running_loop().time() + 5.0
+    while asyncio.get_running_loop().time() < deadline:
         if pid_file.exists():
             break
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
     assert pid_file.exists()
     child_pid = int(pid_file.read_text())
 

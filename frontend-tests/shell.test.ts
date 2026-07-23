@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
 
-it("switches views through the browser shell navigation", async () => {
+beforeEach(() => {
+  vi.resetModules();
   document.documentElement.innerHTML = shell;
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
@@ -11,6 +12,9 @@ it("switches views through the browser shell navigation", async () => {
     removeEventListener: vi.fn(),
   });
   window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
+});
+
+it("switches views through the browser shell navigation", async () => {
   window.history.replaceState(null, "", "#ask");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([])));
   await import("../frontend/app.js");
@@ -28,13 +32,6 @@ it("switches views through the browser shell navigation", async () => {
 });
 
 it("keeps user navigation made during the startup preload", async () => {
-  vi.resetModules();
-  document.documentElement.innerHTML = shell;
-  window.matchMedia = vi.fn().mockReturnValue({
-    matches: false,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  });
   window.history.replaceState(null, "", "#read");
   let resolvePapers: (response: Response) => void = () => {
     throw new Error("Library preload did not start");
@@ -60,14 +57,6 @@ it("keeps user navigation made during the startup preload", async () => {
 });
 
 it("does not activate a lazy view after navigation moves elsewhere", async () => {
-  vi.resetModules();
-  document.documentElement.innerHTML = shell;
-  window.matchMedia = vi.fn().mockReturnValue({
-    matches: false,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  });
-  window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
   window.history.replaceState(null, "", "#ask");
   const fetchMock = vi.fn().mockResolvedValue(Response.json([]));
   vi.stubGlobal("fetch", fetchMock);

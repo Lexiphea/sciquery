@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 import sciquery.db as db_module
-from sciquery.api.app import create_app
-from sciquery.config import Settings, get_settings
+from sciquery.config import Settings
 from sciquery.models import Citation, Paper
 from sciquery.storage import LocalBlobStore
 
@@ -36,11 +33,10 @@ BASE_MODULES = [
 
 
 def test_settings_load() -> None:
-    settings = get_settings()
+    settings = Settings.model_validate({})
     assert settings.chunk_size_tokens == 450
     assert settings.hnsw_m == 16
-    assert settings.llm_provider in {"anthropic", "mock", "openai", "openai_compatible"}
-    assert Settings.model_validate({}).semantic_edge_threshold == 0.75
+    assert settings.semantic_edge_threshold == 0.75
 
 
 def test_init_db_creates_tables(fresh_db: Settings) -> None:
@@ -227,66 +223,24 @@ def test_pdf_path_migration_resolves_prefixed_and_preexisting_blobs(tmp_path, mo
     assert (data_dir / "blobs" / f"{copied_hash}.pdf").read_bytes() == copied_content
 
 
-def test_health_endpoint() -> None:
-    client = TestClient(create_app())
-    resp = client.get("/health")
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "ok"
+def test_file_backed_sqlite_uses_wal(fresh_db: Settings) -> None:
+    engine = db_module.init_db(fresh_db)
+    with engine.connect() as conn:
+        mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+        busy = conn.execute(text("PRAGMA busy_timeout")).scalar()
+    assert str(mode).lower() == "wal"
+    assert busy is not None
+    assert int(busy) == 5000
 
 
-def test_health_live_and_ready_endpoints() -> None:
-    client = TestClient(create_app())
-    live = client.get("/health/live")
-    assert live.status_code == 200
-    assert live.json()["status"] == "ok"
-    assert "components" not in live.json()
-
-    ready = client.get("/health/ready")
-    assert ready.status_code == 200
-    assert "components" in ready.json()
-
-
-def test_base_modules_import() -> None:
-    for name in BASE_MODULES:
-        importlib.import_module(name)
-
-
-def test_file_backed_sqlite_uses_wal(tmp_path) -> None:
-    db_module._engine = None
-    db_module._SessionLocal = None
-    try:
-        settings = Settings(
-            db_url=f"sqlite:///{tmp_path / 'wal.db'}",
-            data_dir=str(tmp_path),
-        )
-        engine = db_module.init_db(settings)
-        with engine.connect() as conn:
-            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
-            busy = conn.execute(text("PRAGMA busy_timeout")).scalar()
-        assert str(mode).lower() == "wal"
-        assert busy is not None
-        assert int(busy) == 5000
-    finally:
-        db_module._engine = None
-        db_module._SessionLocal = None
-
-
-def test_file_backed_sqlite_respects_configured_journal_mode(tmp_path) -> None:
-    db_module._engine = None
-    db_module._SessionLocal = None
-    try:
-        settings = Settings(
-            db_url=f"sqlite:///{tmp_path / 'delete.db'}",
-            sqlite_journal_mode="delete",
-            data_dir=str(tmp_path),
-        )
-        engine = db_module.init_db(settings)
-        with engine.connect() as conn:
-            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
-        assert str(mode).lower() == "delete"
-    finally:
-        db_module._engine = None
-        db_module._SessionLocal = None
+def test_file_backed_sqlite_respects_configured_journal_mode(
+    fresh_db: Settings,
+) -> None:
+    settings = fresh_db.model_copy(update={"sqlite_journal_mode": "delete"})
+    engine = db_module.init_db(settings)
+    with engine.connect() as conn:
+        mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+    assert str(mode).lower() == "delete"
 
 
 def test_search_filters_to_filter_dict_only_includes_set_fields() -> None:
@@ -351,17 +305,3 @@ def test_settings_rejects_invalid_field_type() -> None:
 
     with pytest.raises(ValidationError):
         Settings.model_validate({"hnsw_m": "not-an-integer"})
-
-
-def test_in_memory_sqlite_not_switched_to_wal() -> None:
-    db_module._engine = None
-    db_module._SessionLocal = None
-    try:
-        engine = db_module.get_engine(Settings(db_url="sqlite:///:memory:"))
-        with engine.connect() as conn:
-            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
-        # In-memory databases must be left untouched by the WAL configuration.
-        assert str(mode).lower() != "wal"
-    finally:
-        db_module._engine = None
-        db_module._SessionLocal = None

@@ -14,7 +14,6 @@ from sciquery.synthesis.llm import (
     MockLLMProvider,
     OpenAICompatibleProvider,
     _content_to_text,
-    _normalize_provider_name,
     get_provider,
 )
 
@@ -47,6 +46,7 @@ def _bad_request(message: str) -> anthropic.BadRequestError:
 
 def test_anthropic_provider_client_is_lazy_and_cached() -> None:
     provider = AnthropicProvider(model="claude-sonnet-5", api_key="k")
+    assert provider._client is None
     client = provider.client
     assert client is provider.client
     assert isinstance(client, Anthropic)
@@ -158,6 +158,7 @@ class _FakeHttpxClient(httpx.Client):
 
 def test_openai_compatible_client_is_lazy_and_cached() -> None:
     provider = OpenAICompatibleProvider(model="gpt-4o-mini")
+    assert provider._client is None
     client = provider.client
     assert client is provider.client
     assert isinstance(client, httpx.Client)
@@ -242,15 +243,6 @@ def test_content_to_text_handles_string_list_and_fallback() -> None:
 
 # ---------------------------------------------------------------------------
 # _normalize_provider_name
-# ---------------------------------------------------------------------------
-
-
-def test_normalize_provider_name_strips_case_and_dashes() -> None:
-    assert _normalize_provider_name(" Openai-Compatible ") == "openai_compatible"
-
-
-# ---------------------------------------------------------------------------
-# get_provider
 # ---------------------------------------------------------------------------
 
 

@@ -3,12 +3,6 @@ from __future__ import annotations
 from sciquery.synthesis.evidence import EVIDENCE_CLOSE, EVIDENCE_OPEN
 from sciquery.synthesis.schema import SCHEMA_JSON
 
-SYSTEM_PROMPT = (
-    "Answer only from the provided sources. Cite every factual claim with [S#] markers. "
-    'If the sources do not cover the question, say "insufficient evidence". Do not use '
-    "outside knowledge."
-)
-
 # Injection-hardened system instruction (SEC-003 / PROMPT-INJECTION-DEFENSE.md,
 # PROMPT-SPEC.md "System instruction requirements"). It establishes authority
 # separation (evidence is untrusted data), capability minimization, mandatory
@@ -34,36 +28,6 @@ SYNTHESIS_SYSTEM_PROMPT = (
     f"JSON schema (synthesis-output-1.0):\n{SCHEMA_JSON}"
 )
 
-_TEMPLATES = {
-    "direct_answer": "Answer the question directly using only the sources.\n\nQuestion: {query}",
-    "literature_summary": (
-        "Summarize the literature relevant to the question using only the sources.\n\n"
-        "Question: {query}"
-    ),
-    "related_work": (
-        "Write a related-work style synthesis using only the sources.\n\nQuestion: {query}"
-    ),
-    "trend_summary": "Identify trends over time using only the sources.\n\nQuestion: {query}",
-    "contradiction_summary": (
-        "Identify agreements, contradictions, and uncertainty using only the sources.\n\n"
-        "Question: {query}"
-    ),
-    "method_comparison": ("Compare the methods discussed in the sources.\n\nQuestion: {query}"),
-    "foundational_papers": (
-        "Identify foundational papers and explain their role using only the sources.\n\n"
-        "Question: {query}"
-    ),
-    "research_gap_summary": (
-        "Summarize research gaps supported by the sources.\n\nQuestion: {query}"
-    ),
-    "citation_lineage": (
-        "Explain the citation lineage and influence patterns supported by the sources.\n\n"
-        "Question: {query}"
-    ),
-}
-_TEMPLATES["markdown"] = _TEMPLATES["literature_summary"]
-
-
 _INTENT_GUIDANCE = {
     "direct_answer": "Answer the focused question with direct support; abstain when unsupported.",
     "literature_summary": "Summarize themes and the balance of consensus and uncertainty.",
@@ -71,11 +35,6 @@ _INTENT_GUIDANCE = {
     "citation_lineage": "Emphasize cited/citing relationships, dates, and method progression.",
     "contradiction_summary": "Surface agreements and disagreements with both sides cited.",
 }
-
-
-def build_prompt(query: str, context_str: str, output_format: str) -> str:
-    template = _TEMPLATES.get(output_format, _TEMPLATES["literature_summary"])
-    return f"{template.format(query=query)}\n\nSources:\n{context_str}"
 
 
 def build_synthesis_prompt(query: str, evidence_envelope: str, output_format: str) -> str:

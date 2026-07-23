@@ -18,6 +18,10 @@ describe("frontend API client", () => {
       expect.objectContaining({ message: expect.stringContaining("offline") }),
     );
     await expect(api("/papers")).rejects.toBeInstanceOf(ApiError);
+
+    const abort = new DOMException("aborted", "AbortError");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+    await expect(api("/papers")).rejects.toBe(abort);
   });
 
   it("coalesces concurrent PDF probes", async () => {

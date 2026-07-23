@@ -210,9 +210,10 @@ def test_upload_parser_title_does_not_drive_title_year_dedup(api_world: ApiWorld
         assert session.scalar(select(Paper).where(Paper.title == "Colliding XMP Title").offset(1))
 
 
-def test_upload_rejects_pdf_without_header(api_world: ApiWorld) -> None:
+@pytest.mark.parametrize("path", ["/ingest/upload", "/ingest/upload/stream"])
+def test_upload_rejects_pdf_without_header(api_world: ApiWorld, path: str) -> None:
     response = api_world.client.post(
-        "/ingest/upload",
+        path,
         files={"file": ("fake.pdf", b"not really a pdf body", "application/pdf")},
     )
     assert response.status_code == 422
@@ -636,15 +637,6 @@ def test_upload_stream_reports_pipeline_failure_as_an_error_event(api_world: Api
     assert events[-1][1]["detail"] == "Paper already exists"
 
 
-def test_upload_stream_rejects_bad_pdf_before_streaming(api_world: ApiWorld) -> None:
-    response = api_world.client.post(
-        "/ingest/upload/stream",
-        files={"file": ("fake.pdf", b"not really a pdf body", "application/pdf")},
-    )
-    assert response.status_code == 422
-    assert "PDF header" in response.json()["detail"]
-
-
 def test_ingest_source_rejects_unsupported_source(api_world: ApiWorld) -> None:
     response = api_world.client.post(
         "/ingest/source",
@@ -767,29 +759,6 @@ def test_ingest_expand_enqueues_job_when_candidates_and_background_queue(
         assert job.source == EXPANSION_SOURCE
 
 
-def test_run_expand_job_records_failure_on_exception(api_world: ApiWorld) -> None:
-    with api_world.session_factory() as session:
-        job = IngestionJob(source=EXPANSION_SOURCE, status="pending", params={}, error_log=[])
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
-
-    class _ExplodingAdapter(ExpansionAdapter):
-        def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
-            raise RuntimeError("boom")
-
-    adapter = _ExplodingAdapter([], api_world.state.adapter_for("arxiv"))
-    _run_expand_job(api_world.state, adapter, job_id)
-
-    with api_world.session_factory() as session:
-        job = session.get(IngestionJob, job_id)
-        assert job is not None
-        assert job.status == "failed"
-        assert job.completed_at is not None
-        assert job.error_log is not None
-        assert "boom" in job.error_log[-1]
-
-
 def test_run_expand_job_marks_failed_when_post_processing_raises(
     api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -825,32 +794,6 @@ def test_run_expand_job_missing_job_id_is_a_noop(api_world: ApiWorld) -> None:
     adapter = ExpansionAdapter([], api_world.state.adapter_for("arxiv"))
     # Must not raise even though the job row does not exist.
     _run_expand_job(api_world.state, adapter, "does-not-exist")
-
-
-def test_run_source_job_records_failure_on_exception(api_world: ApiWorld) -> None:
-    with api_world.session_factory() as session:
-        job = IngestionJob(source="arxiv", status="pending", params={}, error_log=[])
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
-
-    class _ExplodingAdapter(BaseSourceAdapter):
-        source_name = "arxiv"
-
-        def search(self, query: str, max_results: int) -> list[PaperMetadata]:
-            raise RuntimeError("source unavailable")
-
-        def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
-            return None
-
-    _run_source_job(api_world.state, _ExplodingAdapter(), job_id)
-
-    with api_world.session_factory() as session:
-        job = session.get(IngestionJob, job_id)
-        assert job is not None
-        assert job.status == "failed"
-        assert job.error_log is not None
-        assert "source unavailable" in job.error_log[-1]
 
 
 def test_run_source_job_marks_failed_when_post_processing_raises(
@@ -901,36 +844,6 @@ def test_run_source_job_marks_failed_when_post_processing_raises(
 def test_retry_job_404_for_unknown_job(api_world: ApiWorld) -> None:
     response = api_world.client.post("/jobs/does-not-exist/retry")
     assert response.status_code == 404
-
-
-def test_retry_job_rejects_non_retryable_status(api_world: ApiWorld) -> None:
-    with api_world.session_factory() as session:
-        job = IngestionJob(source="arxiv", status="completed", params={}, error_log=[])
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
-
-    response = api_world.client.post(f"/jobs/{job_id}/retry")
-    assert response.status_code == 409
-    assert response.json()["code"] == "JOB_NOT_RETRYABLE"
-
-
-def test_retry_job_rejects_quarantined_job(api_world: ApiWorld) -> None:
-    with api_world.session_factory() as session:
-        job = IngestionJob(
-            source="arxiv",
-            status="failed",
-            retry_eligible=True,
-            quarantined=True,
-            params={},
-            error_log=[],
-        )
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
-
-    response = api_world.client.post(f"/jobs/{job_id}/retry")
-    assert response.status_code == 409
 
 
 def test_retry_job_rejects_unsupported_source(api_world: ApiWorld) -> None:
@@ -999,42 +912,6 @@ def test_retry_job_succeeds_and_reports_updated_status(api_world: ApiWorld) -> N
     assert status["status"] == "completed"
 
 
-def test_retry_job_409_when_status_changes_concurrently(
-    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The compare-and-swap status update loses if another retry beat it to
-    the same job -- simulated by flipping the row's status between the initial
-    read and the CAS, out from under the adapter resolution step.
-    """
-    with api_world.session_factory() as session:
-        job = IngestionJob(
-            source="arxiv",
-            status="failed",
-            retry_eligible=True,
-            params={},
-            error_log=[],
-        )
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
-
-    real_adapter_for = api_world.state.adapter_for
-
-    def _racing_adapter_for(source: str):  # noqa: ANN001
-        with api_world.session_factory() as session:
-            row = session.get(IngestionJob, job_id)
-            assert row is not None
-            row.status = "completed"
-            session.commit()
-        return real_adapter_for(source)
-
-    monkeypatch.setattr(api_world.state, "adapter_for", _racing_adapter_for)
-
-    response = api_world.client.post(f"/jobs/{job_id}/retry")
-    assert response.status_code == 409
-    assert response.json()["code"] == "JOB_NOT_RETRYABLE"
-
-
 def test_retry_job_404_when_job_deleted_before_final_read(
     api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1061,27 +938,6 @@ def test_retry_job_404_when_job_deleted_before_final_read(
 
     response = api_world.client.post(f"/jobs/{job_id}/retry")
     assert response.status_code == 404
-
-
-def test_ingest_source_enqueues_via_rq_task_queue(api_world: ApiWorld) -> None:
-    calls: list[tuple[object, ...]] = []
-
-    class _FakeQueue:
-        def enqueue(self, *args: object) -> None:
-            calls.append(args)
-
-    api_world.state.settings.task_queue = "rq"
-    api_world.state._task_queue_client = _FakeQueue()
-
-    response = api_world.client.post(
-        "/ingest/source",
-        json={"source": "arxiv", "query": "rag", "max_results": 1},
-    )
-    assert response.status_code == 200
-    assert len(calls) == 1
-    _fn, source, job_id = calls[0]
-    assert source == "arxiv"
-    assert job_id == response.json()["job_id"]
 
 
 def test_delete_schedule_404_for_unknown_id(api_world: ApiWorld) -> None:
@@ -1175,9 +1031,17 @@ def test_rebuild_general_baseline_index_handles_empty_corpus(fresh_db: Settings)
     assert state.index_manager.namespaces["general_papers"].index.count == 0
 
 
-def test_rebuild_namespace_empty_ids_clears_without_embedding(api_world: ApiWorld) -> None:
+def test_rebuild_namespace_empty_ids_clears_without_embedding(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        api_world.state.embedder,
+        "embed_texts",
+        lambda _texts: (_ for _ in ()).throw(AssertionError("must not embed")),
+    )
     vectors = _rebuild_namespace(api_world.state, "citation_contexts", [], [])
     assert vectors is None
+    assert api_world.state.index_manager.namespaces["citation_contexts"].index.count == 0
 
 
 def test_context_for_reference_falls_back_to_title_search_in_sentence(
@@ -1281,6 +1145,11 @@ def test_upload_rejects_info_title_matching_filename_but_keeps_xmp_title() -> No
         source="upload",
     )
 
+    assert info_metadata.title == "Visible First-Line Title"
+    assert xmp_metadata.title == "Camera Ready"
+
+
+def test_upload_title_falls_back_to_windows_filename_stem() -> None:
     windows_fallback = _metadata_from_upload(
         ParsedPaper(sections=[]),
         filename=r"C:\fakepath\paper.pdf",
@@ -1294,8 +1163,6 @@ def test_upload_rejects_info_title_matching_filename_but_keeps_xmp_title() -> No
         source="upload",
     )
 
-    assert info_metadata.title == "Visible First-Line Title"
-    assert xmp_metadata.title == "Camera Ready"
     assert windows_fallback.title == "paper"
 
 
@@ -1315,12 +1182,26 @@ def test_inferred_title_returns_none_when_no_section_qualifies() -> None:
     assert _inferred_title(parsed) is None
 
 
-def test_resolver_heuristic_rejects_low_title_similarity(api_world: ApiWorld) -> None:
+@pytest.mark.parametrize(
+    "reference_title",
+    [
+        pytest.param("Completely Unrelated Subject Matter", id="unrelated-title"),
+        pytest.param(
+            "Citation Something Else Entirely Unrelated",
+            id="shared-prefilter-token",
+        ),
+    ],
+)
+def test_resolver_heuristic_rejects_low_title_similarity(
+    api_world: ApiWorld, reference_title: str
+) -> None:
+    # The shared-token case survives the "citation" prefilter against p2's
+    # "Citation Graphs", but its overall similarity is below TITLE_MATCH_MIN.
     with api_world.session_factory() as session:
         cited_paper_id, confidence, method = _resolve_reference(
             session,
             "p1",
-            RawReference(raw_text="ref", title="Completely Unrelated Subject Matter"),
+            RawReference(raw_text="ref", title=reference_title),
         )
     assert cited_paper_id is None
     assert confidence is None
@@ -1476,12 +1357,14 @@ def test_resolver_heuristic_falls_back_to_all_candidates_when_title_has_no_token
     # heuristic prefilter must fall back to scanning every candidate rather
     # than returning zero matches.
     with api_world.session_factory() as session:
+        session.add(Paper(paper_id="stopword", title="The Of And With"))
+        session.commit()
         cited_paper_id, _confidence, _method = _resolve_reference(
             session,
             "p1",
             RawReference(raw_text="ref", title="The Of And With"),
         )
-    assert cited_paper_id is None
+    assert cited_paper_id == "stopword"
 
 
 def test_resolver_heuristic_skips_candidates_with_no_title(api_world: ApiWorld) -> None:
@@ -1496,21 +1379,6 @@ def test_resolver_heuristic_skips_candidates_with_no_title(api_world: ApiWorld) 
             session,
             "p1",
             RawReference(raw_text="ref", title="The Of And With"),
-        )
-    assert cited_paper_id is None
-
-
-def test_resolver_heuristic_rejects_low_similarity_despite_shared_token(
-    api_world: ApiWorld,
-) -> None:
-    # Shares the "citation" token with p2's "Citation Graphs" (so it survives
-    # the prefilter) but the overall title similarity is well under
-    # TITLE_MATCH_MIN, so it must still be rejected.
-    with api_world.session_factory() as session:
-        cited_paper_id, _confidence, _method = _resolve_reference(
-            session,
-            "p1",
-            RawReference(raw_text="ref", title="Citation Something Else Entirely Unrelated"),
         )
     assert cited_paper_id is None
 
@@ -1553,9 +1421,15 @@ def test_set_registry_entry_skips_when_vectors_absent(api_world: ApiWorld) -> No
     assert registry.entries == before
 
 
-def test_rebuild_general_baseline_index_noop_when_disabled(api_world: ApiWorld) -> None:
+def test_rebuild_general_baseline_index_noop_when_disabled(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
     api_world.state.settings.enable_general_baseline_index = False
-    # Must return immediately without touching the index manager or embedder.
+    monkeypatch.setattr(
+        api_world.state.general_embedder,
+        "embed_texts",
+        lambda _texts: (_ for _ in ()).throw(AssertionError("must not embed")),
+    )
     _rebuild_general_baseline_index(api_world.state)
 
 

@@ -3,15 +3,28 @@ from __future__ import annotations
 import pytest
 from scripts.expand_corpus import run_expansion
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from sciquery.config import Settings
-from sciquery.models import Base
+from sciquery.models import Base, Citation, Paper
 
 
 def test_run_expansion_dry_run_is_read_only(tmp_path) -> None:
     db_path = tmp_path / "corpus.db"
     engine = create_engine(f"sqlite:///{db_path}")
     Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        citing = Paper(title="Citing paper")
+        session.add(citing)
+        session.flush()
+        session.add(
+            Citation(
+                citing_paper_id=citing.paper_id,
+                raw_reference="Target work. arXiv:2301.00001.",
+                normalized_title="Target work",
+            )
+        )
+        session.commit()
     settings = Settings(
         db_url=f"sqlite:///{db_path}",
         data_dir=str(tmp_path / "data"),
@@ -26,7 +39,7 @@ def test_run_expansion_dry_run_is_read_only(tmp_path) -> None:
     )
 
     assert report["dry_run"] is True
-    assert report["selected_arxiv_ids"] == []
+    assert report["selected_arxiv_ids"] == ["2301.00001"]
     assert report["before"] == report["after"]
     assert report["newly_resolved_citations"] == 0
 

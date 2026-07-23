@@ -31,9 +31,12 @@ def test_get_engine_swaps_when_settings_url_changes(fresh_db: Settings, tmp_path
     assert str(second.url) == other.db_url
 
 
-def test_get_engine_defaults_when_no_settings_given(fresh_db: Settings) -> None:
+def test_get_engine_defaults_when_no_settings_given(
+    fresh_db: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(db_module, "get_settings", lambda: fresh_db)
     engine = db_module.get_engine()
-    assert engine is not None
+    assert str(engine.url) == fresh_db.db_url
     # A second call with no settings reuses the already-initialized engine.
     assert db_module.get_engine() is engine
 

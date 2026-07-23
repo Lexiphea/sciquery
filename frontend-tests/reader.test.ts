@@ -30,10 +30,34 @@ vi.mock("pdfjs-dist", () => {
   };
 });
 
+// Node owns a `localStorage` accessor on globalThis that stays undefined unless
+// --localstorage-file is passed, and vitest's jsdom environment skips copying
+// any window key that the node global already defines — so jsdom's Storage
+// never lands and the reader's bare `localStorage` reads hit undefined.
+function memoryStorage(): Storage {
+  const entries = new Map<string, string>();
+  return {
+    get length() {
+      return entries.size;
+    },
+    key: (index: number) => [...entries.keys()][index] ?? null,
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      entries.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      entries.delete(key);
+    },
+    clear: () => {
+      entries.clear();
+    },
+  };
+}
+
 beforeEach(() => {
   vi.resetModules();
   document.documentElement.innerHTML = shell;
-  localStorage.clear();
+  vi.stubGlobal("localStorage", memoryStorage());
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     addEventListener: vi.fn(),
@@ -93,19 +117,21 @@ it("coalesces the startup library preload", async () => {
   expect(calls).toHaveLength(1);
 });
 
-it("opens a PDF.js module whose GlobalWorkerOptions export is class-shaped", async () => {
+it("renders the PDF once the document opens", async () => {
   const read = await import("../frontend/read.js");
 
   await read.activate();
 
   const zoomTools = document.querySelector<HTMLElement>("#zoom-tools");
   const readerState = document.querySelector<HTMLElement>("#reader-state");
-  if (!zoomTools || !readerState) throw new Error("Reader fixture is incomplete");
+  const pageIndicator = document.querySelector<HTMLElement>("#page-ind");
+  if (!zoomTools || !readerState || !pageIndicator) throw new Error("Reader fixture is incomplete");
   await vi.waitFor(() => expect(zoomTools.hidden).toBe(false));
-  expect(readerState.textContent).not.toContain("PDF engine failed");
+  expect(readerState.textContent).toBe("");
+  expect(pageIndicator.textContent).toBe("p. 1 / 1");
 });
 
-it("edits paper metadata from its library-row options menu", async () => {
+it("opens and dismisses a library-row options menu with focus restored", async () => {
   const read = await import("../frontend/read.js");
 
   read.init();
@@ -121,7 +147,17 @@ it("edits paper metadata from its library-row options menu", async () => {
   edit.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   expect(menu.hidden).toBe(true);
   expect(document.activeElement).toBe(menuButton);
+});
 
+it("edits paper metadata from its library-row options menu", async () => {
+  const read = await import("../frontend/read.js");
+
+  read.init();
+  await read.activate();
+  const menuButton = document.querySelector<HTMLButtonElement>(".lib-item-menu-button");
+  const menu = document.querySelector<HTMLElement>(".paper-menu");
+  const edit = menu?.querySelector<HTMLButtonElement>("button");
+  if (!menuButton || !menu || !edit) throw new Error("Paper menu fixture is incomplete");
   menuButton.click();
   edit.click();
   expect(document.querySelector("#paper-edit-dialog")?.hasAttribute("open")).toBe(true);
@@ -146,6 +182,16 @@ it("edits paper metadata from its library-row options menu", async () => {
   expect(document.querySelector(".lib-item .li-sub")?.textContent).toContain("2026");
 });
 
+it("restores the remembered paper when the library opens", async () => {
+  localStorage.setItem("sciquery.read.paper", "paper-2");
+  const read = await import("../frontend/read.js");
+
+  await read.activate();
+
+  await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Other Paper"));
+  expect(localStorage.getItem("sciquery.read.paper")).toBe("paper-2");
+});
+
 it("deletes a paper from its library-row options menu", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const read = await import("../frontend/read.js");
@@ -156,6 +202,7 @@ it("deletes a paper from its library-row options menu", async () => {
   firstRow?.querySelector<HTMLButtonElement>(".lib-item-menu-button")?.click();
   firstRow?.querySelector<HTMLButtonElement>(".paper-delete")?.click();
 
+  // The first count pins optimistic removal; the post-wait count pins that refetch does not re-add it.
   expect(document.querySelectorAll(".lib-item")).toHaveLength(1);
   await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("No paper focused"));
   expect(document.querySelectorAll(".lib-item")).toHaveLength(1);

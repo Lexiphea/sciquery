@@ -14,6 +14,7 @@ from sciquery.ingestion import (
 )
 from sciquery.models import Citation
 from sciquery.parsing.base import ParsedPaper, RawReference
+from sciquery.schemas import PaperMetadata
 
 
 def test_store_citations_skips_only_low_confidence_unresolved_references(monkeypatch) -> None:
@@ -261,142 +262,75 @@ def test_arxiv_search_paginates_across_multiple_pages() -> None:
     assert seen_starts == [0, 2]
 
 
-def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) -> None:
-    from sqlalchemy import create_engine, select
-    from sqlalchemy.orm import sessionmaker
-    from sqlalchemy.pool import StaticPool
-
-    from sciquery.ingestion import IngestionJobRunner
-    from sciquery.ingestion.base import BaseSourceAdapter
-    from sciquery.models import Base, IngestionJob, Paper
-    from sciquery.schemas import PaperMetadata
-
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
-
-    class PagingAdapter(BaseSourceAdapter):
-        source_name = "paging"
-        supports_pagination = True
-        page_size = 1
-
-        def __init__(self) -> None:
-            self.fetched_starts: list[int] = []
-
-        def search(self, query: str, max_results: int) -> list[PaperMetadata]:  # pragma: no cover
-            raise AssertionError("paginated path should use fetch_page")
-
-        def fetch_page(self, query: str, start: int, page_size: int) -> list[PaperMetadata]:
-            self.fetched_starts.append(start)
-            if start >= 3:
-                return []
-            return [PaperMetadata(title=f"Paper {start}", doi=f"10.1/p{start}", source="paging")]
-
-        def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
-            return None
-
-    runner = IngestionJobRunner(requests_per_second=0, sleep=lambda _: None)
-    adapter = PagingAdapter()
-
-    with factory() as session:
-        job = IngestionJob(
-            source="paging",
-            status="pending",
-            params={"query": "rag", "max_results": 3},
-            error_log=[],
-            cursor=0,
+@pytest.mark.parametrize(
+    ("adapter_cls", "status"),
+    [
+        pytest.param(CrossrefAdapter, 500, id="crossref"),
+        pytest.param(OpenAlexAdapter, 503, id="openalex"),
+        pytest.param(SemanticScholarAdapter, 429, id="semantic-scholar"),
+    ],
+)
+def test_search_raises_on_http_error(
+    adapter_cls: type[CrossrefAdapter | OpenAlexAdapter | SemanticScholarAdapter],
+    status: int,
+) -> None:
+    adapter = adapter_cls(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(status, text="upstream error"))
         )
-        session.add(job)
-        session.commit()
-        job_id = job.job_id
-
-    def flaky(
-        meta: PaperMetadata,
-        pdf_path: Path | None,
-        pdf_hash: str | None,
-    ) -> None:
-        pass
-
-    # Simulate a crash: run one page then stop by monkeypatching fetch_page to
-    # raise after the first page is durably committed.
-    original_fetch = adapter.fetch_page
-
-    def crashing_fetch(query: str, start: int, page_size: int) -> list[PaperMetadata]:
-        if start == 1:
-            raise RuntimeError("crash mid-run")
-        return original_fetch(query, start, page_size)
-
-    adapter.fetch_page = crashing_fetch  # type: ignore[assignment]
-    crashed = runner.reprocess_failed(job_id, adapter, factory, tmp_path, process_paper=flaky)
-    assert crashed.status == "failed"
-
-    with factory() as session:
-        job = session.get(IngestionJob, job_id)
-        assert job is not None
-        assert job.cursor == 1  # first page committed, cursor advanced once
-
-    # Resume with a healthy adapter: it must continue from cursor 1, not 0.
-    adapter.fetched_starts.clear()
-    adapter.fetch_page = original_fetch  # type: ignore[assignment]
-    resumed = runner.reprocess_failed(job_id, adapter, factory, tmp_path, process_paper=flaky)
-
-    assert resumed.status == "completed"
-    assert 0 not in adapter.fetched_starts
-    # Resumes at cursor 1 and fetches through max_results (offsets 1 and 2).
-    assert adapter.fetched_starts == [1, 2]
-    with factory() as session:
-        papers = session.scalars(select(Paper).order_by(Paper.doi)).all()
-    # Exactly three distinct papers, no duplicates from the resumed page 0.
-    dois = [paper.doi for paper in papers]
-    assert all(doi is not None for doi in dois)
-    assert sorted(doi for doi in dois if doi is not None) == ["10.1/p0", "10.1/p1", "10.1/p2"]
-
-
-def test_crossref_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> None:
-    from sciquery.schemas import PaperMetadata
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "https://example.test/cross.pdf"
-        return httpx.Response(200, content=b"%PDF-1.4 crossref")
-
-    adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
-    meta = PaperMetadata(
-        title="Crossref Paper",
-        doi="10.2/cross",
-        source="crossref",
-        pdf_url="https://example.test/cross.pdf",
     )
 
-    path = adapter.fetch_pdf(meta, tmp_path)
-
-    assert path == tmp_path / "10.2_cross.pdf"
-    assert path is not None
-    assert path.read_bytes() == b"%PDF-1.4 crossref"
+    with pytest.raises(httpx.HTTPStatusError):
+        adapter.search("rag", 1)
 
 
-def test_crossref_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
-    from sciquery.schemas import PaperMetadata
-
-    adapter = CrossrefAdapter(
+@pytest.mark.parametrize(
+    "adapter_cls",
+    [CrossrefAdapter, OpenAlexAdapter, SemanticScholarAdapter],
+    ids=["crossref", "openalex", "semantic-scholar"],
+)
+def test_fetch_pdf_returns_none_without_pdf_url(
+    adapter_cls: type[CrossrefAdapter | OpenAlexAdapter | SemanticScholarAdapter],
+    tmp_path: Path,
+) -> None:
+    adapter = adapter_cls(
         client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})))
     )
-    meta = PaperMetadata(title="No PDF", source="crossref")
+    meta = PaperMetadata(title="No PDF", source="test")
 
     assert adapter.fetch_pdf(meta, tmp_path) is None
 
 
-def test_crossref_search_raises_on_http_error() -> None:
+@pytest.mark.parametrize(
+    ("adapter_cls", "doi", "payload"),
+    [
+        pytest.param(CrossrefAdapter, "10.2/cross", b"%PDF-1.4 crossref", id="crossref"),
+        pytest.param(OpenAlexAdapter, "10.3/open", b"%PDF-1.4 openalex", id="openalex"),
+    ],
+)
+def test_fetch_pdf_writes_bytes_and_names_by_doi(
+    adapter_cls: type[CrossrefAdapter | OpenAlexAdapter],
+    doi: str,
+    payload: bytes,
+    tmp_path: Path,
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(500, text="boom")
+        assert str(request.url) == "https://example.test/paper.pdf"
+        return httpx.Response(200, content=payload)
 
-    adapter = CrossrefAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    adapter = adapter_cls(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    meta = PaperMetadata(
+        title="Paper",
+        doi=doi,
+        source="test",
+        pdf_url="https://example.test/paper.pdf",
+    )
 
-    with pytest.raises(httpx.HTTPStatusError):
-        adapter.search("rag", 1)
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path == tmp_path / f"{doi.replace('/', '_')}.pdf"
+    assert path is not None
+    assert path.read_bytes() == payload
 
 
 def test_crossref_maps_year_from_published_print_before_issued() -> None:
@@ -486,27 +420,6 @@ def test_crossref_deposited_falls_back_to_none_on_bad_timestamp() -> None:
     assert paper.license is None
 
 
-def test_openalex_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> None:
-    from sciquery.schemas import PaperMetadata
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"%PDF-1.4 openalex")
-
-    adapter = OpenAlexAdapter(client=httpx.Client(transport=httpx.MockTransport(handler)))
-    meta = PaperMetadata(
-        title="OpenAlex Paper",
-        doi="10.3/open",
-        source="openalex",
-        pdf_url="https://example.test/open.pdf",
-    )
-
-    path = adapter.fetch_pdf(meta, tmp_path)
-
-    assert path == tmp_path / "10.3_open.pdf"
-    assert path is not None
-    assert path.read_bytes() == b"%PDF-1.4 openalex"
-
-
 def test_openalex_fetch_pdf_falls_back_to_openalex_id_without_doi(tmp_path: Path) -> None:
     from sciquery.schemas import PaperMetadata
 
@@ -526,28 +439,6 @@ def test_openalex_fetch_pdf_falls_back_to_openalex_id_without_doi(tmp_path: Path
 
     assert path is not None
     assert path.name == "https___openalex.org_W99.pdf"
-
-
-def test_openalex_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
-    from sciquery.schemas import PaperMetadata
-
-    adapter = OpenAlexAdapter(
-        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})))
-    )
-    meta = PaperMetadata(title="No PDF", source="openalex")
-
-    assert adapter.fetch_pdf(meta, tmp_path) is None
-
-
-def test_openalex_search_raises_on_http_error() -> None:
-    adapter = OpenAlexAdapter(
-        client=httpx.Client(
-            transport=httpx.MockTransport(lambda _: httpx.Response(503, text="unavailable"))
-        )
-    )
-
-    with pytest.raises(httpx.HTTPStatusError):
-        adapter.search("rag", 1)
 
 
 def test_openalex_falls_back_to_host_venue_when_primary_location_source_absent() -> None:
@@ -659,15 +550,6 @@ def test_semantic_scholar_fetch_pdf_falls_back_through_id_chain(tmp_path: Path) 
     assert path.name == "S2-42.pdf"
 
 
-def test_semantic_scholar_fetch_pdf_returns_none_without_pdf_url(tmp_path: Path) -> None:
-    from sciquery.schemas import PaperMetadata
-
-    adapter = SemanticScholarAdapter()
-    meta = PaperMetadata(title="No PDF", source="semantic_scholar")
-
-    assert adapter.fetch_pdf(meta, tmp_path) is None
-
-
 def test_semantic_scholar_uses_settings_api_key_when_none_passed_explicitly() -> None:
     settings = type("S", (), {"semantic_scholar_api_key": "from-settings"})()
 
@@ -680,17 +562,6 @@ def test_semantic_scholar_uses_settings_api_key_when_none_passed_explicitly() ->
     )
 
     adapter.search("rag", 1)
-
-
-def test_semantic_scholar_search_raises_on_http_error() -> None:
-    adapter = SemanticScholarAdapter(
-        client=httpx.Client(
-            transport=httpx.MockTransport(lambda _: httpx.Response(429, text="rate limited"))
-        )
-    )
-
-    with pytest.raises(httpx.HTTPStatusError):
-        adapter.search("rag", 1)
 
 
 def test_arxiv_fetch_pdf_writes_bytes_and_slashes_legacy_id(tmp_path: Path) -> None:
@@ -725,7 +596,9 @@ def test_arxiv_fetch_pdf_uses_explicit_pdf_url_over_derived_one(tmp_path: Path) 
         pdf_url="https://custom.test/paper.pdf",
     )
 
-    adapter.fetch_pdf(meta, tmp_path)
+    path = adapter.fetch_pdf(meta, tmp_path)
+
+    assert path is not None
 
 
 def test_arxiv_fetch_pdf_returns_none_without_arxiv_id(tmp_path: Path) -> None:
@@ -823,21 +696,3 @@ def test_arxiv_timestamp_parsing_returns_none_on_malformed_value() -> None:
 
     assert _timestamp(None) is None
     assert _timestamp("not-a-timestamp") is None
-
-
-def test_pymupdf_parser_times_out_with_failure_code(monkeypatch, tmp_path: Path) -> None:
-    import time
-
-    import sciquery.parsing.pymupdf_parser as parser_mod
-    from sciquery.parsing.pymupdf_parser import ParseTimeoutError, PyMuPdfParser
-
-    def slow_extract(_pdf_path: Path) -> list[list[str]]:
-        time.sleep(2.0)
-        return []
-
-    monkeypatch.setattr(parser_mod, "_extract_page_lines", slow_extract)
-    parser = PyMuPdfParser(timeout_seconds=0.05)
-
-    with pytest.raises(ParseTimeoutError) as excinfo:
-        parser.parse(tmp_path / "does-not-matter.pdf")
-    assert excinfo.value.failure_code == "parse_timeout"

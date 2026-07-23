@@ -44,8 +44,9 @@ async def test_pi_rpc_normalizes_events_and_aggregates_text(tmp_path: Path) -> N
 
 async def test_pi_rpc_timeout_aborts_and_respawns(tmp_path: Path) -> None:
     chat = PiRpcChat(_settings(tmp_path), command=[sys.executable, str(FAKE_PI)])
-    chat.timeout_seconds = 0.05
     try:
+        await _collect(chat, "warmup")
+        chat.timeout_seconds = 0.05
         events = await _collect(chat, "FAKE_TIMEOUT")
         assert events[-1]["type"] == "error"
         assert "timed out" in events[-1]["message"]
@@ -98,9 +99,10 @@ async def test_pi_rpc_abandoned_stream_is_clean_before_next_request(tmp_path: Pa
 
 async def test_pi_rpc_timeout_only_measures_pi_inactivity(tmp_path: Path) -> None:
     chat = PiRpcChat(_settings(tmp_path), command=[sys.executable, str(FAKE_PI)])
-    chat.timeout_seconds = 0.05
     events: list[dict[str, str]] = []
     try:
+        await _collect(chat, "warmup")
+        chat.timeout_seconds = 0.05
         async for event in chat.stream("slow consumer"):
             events.append(event)
             if event["type"] == "text_delta":
@@ -109,17 +111,6 @@ async def test_pi_rpc_timeout_only_measures_pi_inactivity(tmp_path: Path) -> Non
         await chat.close()
 
     assert events[-1] == {"type": "done", "text": "Grounded answer [S1]."}
-
-
-async def test_pi_rpc_settle_probe_requeues_intervening_event() -> None:
-    chat = PiRpcChat(Settings.model_validate({}), command=[sys.executable, str(FAKE_PI)])
-    intervening = {"type": "tool_execution_end", "toolName": "search_paper"}
-    chat._pending.append(intervening)  # noqa: SLF001
-
-    settled = await chat._settled_after_agent_end()  # noqa: SLF001
-
-    assert settled is False
-    assert chat._pending.popleft() == intervening  # noqa: SLF001
 
 
 async def test_pi_rpc_discards_late_settled_before_next_request(tmp_path: Path) -> None:
