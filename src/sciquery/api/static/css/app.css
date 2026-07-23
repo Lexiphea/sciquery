@@ -48,6 +48,10 @@
   --cluster-6: #857462;
   --cluster-7: #a34d5e;
 
+  /* Halo painted behind graph label glyphs so they survive crossing a node or
+     an edge bundle. On paper it is just the paper. */
+  --graph-halo: var(--paper);
+
   --serif: "STIX Two Text", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
@@ -83,6 +87,10 @@
     --cluster-5: #bd8fa8;
     --cluster-6: #a8977f;
     --cluster-7: #c97e8d;
+
+    /* Darker than the canvas: a halo the colour of --paper leaves label ink
+       muddy where it crosses a node fill under lamplight. */
+    --graph-halo: #0c0b09;
 
     --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
     --shadow-float: 0 12px 38px rgba(0, 0, 0, 0.55);
@@ -765,7 +773,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   /* --ls = 1/k (set by graph.js on zoom) counter-scales the zoom transform so
      labels + halos hold constant screen size at every altitude. */
   font-size: calc(10.5px * var(--ls, 1));
-  paint-order: stroke; stroke: var(--paper); stroke-width: calc(3.5px * var(--ls, 1)); stroke-linejoin: round;
+  paint-order: stroke; stroke: var(--graph-halo); stroke-width: calc(3.5px * var(--ls, 1)); stroke-linejoin: round;
   opacity: 0; transition: opacity 0.2s ease;
 }
 .gnode.lab-on text { opacity: 1; }
@@ -789,7 +797,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hull-labels { pointer-events: none; }
 .hull-labels .hlab { transition: opacity 0.2s ease; }
 .hull-label { text-anchor: middle; font-family: var(--serif); fill: var(--muted);
-  paint-order: stroke; stroke: var(--paper); stroke-width: calc(3.5px * var(--ls, 1)); stroke-linejoin: round; }
+  paint-order: stroke; stroke: var(--graph-halo); stroke-width: calc(4.5px * var(--ls, 1)); stroke-linejoin: round; }
 .hull-label.terms { font-weight: 600; }
 .hull-label.count { fill: var(--faint); }
 /* Sizes are constant SCREEN px (counter-scaled by --ls): overview is the hull
@@ -803,6 +811,27 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hull-labels.k-high .hull-label.terms { font-size: calc(9.5px * var(--ls, 1)); font-weight: 500; }
 .hull-labels.k-high .hull-label.count { display: none; }
 .hull-labels.k-high .hlab { opacity: 0.4; }
+
+/* Dark mode: the graph is the one place where the muted print palette stops
+   carrying. Label ink has to clear both the near-black canvas and the node
+   fills it crosses, and a dense bundle of tan edges washes into grey mush at
+   the alphas that read as "faint pencil" on paper. Node fills are deliberately
+   left alone — the muted cluster ramp is the point. */
+@media (prefers-color-scheme: dark) {
+  .gnode text { stroke-width: calc(4px * var(--ls, 1)); }
+  /* Hull labels borrow their cluster's hue (--hl, set per hull by graph.js),
+     mixed well toward the ink so they read as tinted paper ink rather than
+     signage — and so they never read as another node label. */
+  .hull-label.terms { fill: color-mix(in srgb, var(--hl, var(--ink)) 55%, var(--ink)); }
+  .hull-label.count { fill: var(--muted); }
+  .cluster-hull { fill-opacity: 0.1; }
+  /* Lower alpha, so overlap accumulates into visible structure instead of a
+     flat wash; emphasis still lifts an edge clear of the bundle. */
+  .glink.citation { stroke-opacity: 0.3; }
+  .glink.semantic { stroke-opacity: 0.22; }
+  .glink.focus-edge { stroke-opacity: 0.9; }
+  .graph-arrowhead { fill-opacity: 0.4; }
+}
 
 .graph-toolbar {
   position: absolute; top: 12px; left: 12px; right: 12px; z-index: 20;
@@ -903,8 +932,11 @@ details.marginalia > summary:hover { color: var(--muted); }
 .cl-chip .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
 .cl-chip .cl-count { color: var(--faint); font-size: 10px; }
 
+/* Hangs below the toolbar — which wraps to two or three rows on a narrow
+   stage, so the offset comes from the toolbar's measured height (--gt-h,
+   published by graph.js) rather than a single-row guess. */
 .graph-note {
-  position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 16;
+  position: absolute; top: calc(22px + var(--gt-h, 34px)); left: 50%; transform: translateX(-50%); z-index: 16;
   padding: 4px 12px; font-size: 11px; color: var(--warn);
   background: color-mix(in srgb, var(--warn) 8%, var(--paper));
   border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 999px;
@@ -965,7 +997,31 @@ details.marginalia > summary:hover { color: var(--muted); }
 .gp-card-ctx::before { content: "\201C"; }
 .gp-card-ctx::after { content: "\201D"; }
 .gp-none { font-size: 12px; color: var(--faint); padding: 4px 0; }
+/* A list whose fetch failed, told apart from a list that is genuinely empty. */
+.gp-fail { font-size: 11.5px; color: var(--muted); padding: 4px 0; }
+.gp-fail button { color: var(--link); text-decoration: underline; }
+.gp-fail button:hover { color: var(--accent); }
 .gp-close { flex: none; }
+
+/* Narrow stage: the toolbar wraps to three rows, so the floating clusters stop
+   assuming a one-row toolbar and a wide canvas. */
+@media (max-width: 640px) {
+  .graph-toolbar { gap: 6px 8px; }
+  .graph-seed { flex: 1 1 100%; }
+  /* Full-width row of its own under the wrapped toolbar (--gt-h), centred
+     text, wrapping rather than running off the stage. */
+  .graph-note { left: 12px; right: 12px; transform: none; text-align: center; }
+  /* Clear of the zoom cluster, and never more than a third of the stage. */
+  .graph-legend { right: 54px; max-width: none; max-height: 34vh; overflow-y: auto; }
+  .cl-chips { max-width: none; }
+  /* Hull labels are sized in constant screen px, which on a phone-width stage
+     means a cluster name wider than the cluster — and than the stage. */
+  .hull-labels.k-low .hull-label.terms { font-size: calc(12px * var(--ls, 1)); }
+  .hull-labels.k-mid .hull-label.terms { font-size: calc(11px * var(--ls, 1)); }
+  .hull-labels.k-low .hull-label.count,
+  .hull-labels.k-mid .hull-label.count { font-size: calc(9px * var(--ls, 1)); }
+  .hull-label { stroke-width: calc(3.5px * var(--ls, 1)); }
+}
 
 /* ---------- drawer / scrim / toast ---------- */
 
