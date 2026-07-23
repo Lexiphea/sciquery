@@ -8,12 +8,14 @@ from pydantic import BaseModel, Field
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
-from sciquery.graph.knowledge_graph import CITES, SEMANTICALLY_SIMILAR_TO
+from sciquery.api.similar import find_similar_papers
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.chat import deduplicate_corpus_results
 
 router = APIRouter(prefix="/internal/chat-tools", tags=["internal-chat-tools"])
 StateDep = Annotated[AppState, Depends(get_state)]
+# Fixed neighbour budget for the harness tool; the public endpoint takes ``limit``.
+SIMILAR_PAPERS_LIMIT = 8
 
 
 class SearchPaperRequest(BaseModel):
@@ -80,57 +82,20 @@ def similar_papers(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
-    _require_metadata(state, request.paper_id)
-    candidates: dict[str, dict[str, object]] = {}
-    vector = state.index_manager.get_vector("papers", request.paper_id)
-    if vector is not None:
-        for paper_id, similarity in state.index_manager.search_papers(vector, 11):
-            if paper_id == request.paper_id:
-                continue
-            candidates[paper_id] = {
-                "paper_id": paper_id,
-                "similarity": round(float(similarity), 6),
-                "relation": "vector",
-            }
-
-    graph = state.active_graph
-    if graph is not None and request.paper_id in graph.graph:
-        incident_edges = [
-            *graph.graph.out_edges(request.paper_id, keys=True, data=True),
-            *graph.graph.in_edges(request.paper_id, keys=True, data=True),
-        ]
-        for source, target, edge_type, attrs in incident_edges:
-            neighbor = target if source == request.paper_id else source
-            if neighbor == request.paper_id:
-                continue
-            if edge_type == SEMANTICALLY_SIMILAR_TO:
-                _merge_candidate(candidates, neighbor, "semantic", _edge_score(attrs))
-            elif edge_type == CITES:
-                relation = "cites" if source == request.paper_id else "cited_by"
-                _merge_candidate(candidates, neighbor, relation, None)
-
-    ranked = sorted(
-        candidates.values(),
-        key=lambda item: (
-            -_rank_score(item),
-            str(item.get("paper_id")),
-        ),
-    )[:8]
-    metadata = state.metadata_batch_lookup([str(candidate["paper_id"]) for candidate in ranked])
-    papers = []
-    for candidate in ranked:
-        paper = metadata.get(str(candidate["paper_id"]), {})
-        authors = paper.get("authors")
-        papers.append(
-            {
-                **candidate,
-                "title": paper.get("title"),
-                "authors": list(authors) if isinstance(authors, list) else [],
-                "year": paper.get("year"),
-            }
-        )
-    papers = state.chat_source_registry.register_active(papers)
-    return {"papers": papers}
+    # The harness contract predates the public endpoint: it names the fused score
+    # ``similarity`` and carries no venue, so project instead of passing through.
+    papers: list[dict[str, object]] = [
+        {
+            "paper_id": item.paper_id,
+            "similarity": item.score,
+            "relation": item.relation,
+            "title": item.title,
+            "authors": item.authors,
+            "year": item.year,
+        }
+        for item in find_similar_papers(state, request.paper_id, SIMILAR_PAPERS_LIMIT)
+    ]
+    return {"papers": state.chat_source_registry.register_active(papers)}
 
 
 def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[str, object]:
@@ -158,39 +123,3 @@ def _require_metadata(state: AppState, paper_id: str) -> dict[str, object]:
 def _require_internal_token(state: AppState, supplied: str | None) -> None:
     if supplied is None or not secrets.compare_digest(supplied, state.internal_token):
         raise HTTPException(status_code=403, detail="Forbidden")
-
-
-def _merge_candidate(
-    candidates: dict[str, dict[str, object]],
-    paper_id: str,
-    relation: str,
-    similarity: float | None,
-) -> None:
-    existing = candidates.get(paper_id, {})
-    vector_similarity = existing.get("similarity")
-    if isinstance(vector_similarity, int | float):
-        similarity = max(float(vector_similarity), similarity or float("-inf"))
-    existing_relation = str(existing.get("relation") or "")
-    relation_priority = {"vector": 0, "cites": 1, "cited_by": 1, "semantic": 2}
-    if relation_priority.get(existing_relation, -1) > relation_priority.get(relation, -1):
-        relation = existing_relation
-    candidates[paper_id] = {
-        "paper_id": paper_id,
-        "similarity": round(similarity, 6) if similarity is not None else None,
-        "relation": relation,
-    }
-
-
-def _edge_score(attrs: dict[str, object]) -> float | None:
-    for key in ("score", "weight", "confidence"):
-        value = attrs.get(key)
-        if isinstance(value, int | float):
-            return float(value)
-    return None
-
-
-def _rank_score(item: dict[str, object]) -> float:
-    similarity = item.get("similarity")
-    if isinstance(similarity, int | float):
-        return float(similarity)
-    return 0.9 if item.get("relation") in {"cites", "cited_by"} else 0.0
