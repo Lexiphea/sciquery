@@ -45,4 +45,24 @@ describe("graph controls", () => {
       expect.objectContaining({ method: "GET" }),
     );
   });
+
+  it("reports a failed seed search instead of leaving stale suggestions up", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("connection refused"))),
+    );
+    init();
+    const input = element<HTMLInputElement>("#graph-seed-input");
+    const box = element<HTMLElement>("#graph-suggest");
+    box.innerHTML = "<button>a stale hit</button>";
+    box.hidden = false;
+
+    input.value = "attention";
+    input.dispatchEvent(new Event("input"));
+    await new Promise((resolve) => setTimeout(resolve, 320));
+
+    expect(box.hidden).toBe(false);
+    expect(box.querySelectorAll("button")).toHaveLength(0);
+    expect(box.textContent).toContain("search unavailable");
+  });
 });
