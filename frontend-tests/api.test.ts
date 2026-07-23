@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ApiError, api, sseStream } from "../src/sciquery/api/static/js/api.js";
+import { ApiError, api, sseStream } from "../frontend/api.js";
 
 describe("frontend API client", () => {
   it("surfaces structured API errors", async () => {
@@ -31,7 +31,7 @@ describe("frontend API client", () => {
       },
     });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
-    const events = [];
+    const events: Array<[string, unknown]> = [];
 
     await sseStream("/chat", { query: "why?" }, (event, payload) => {
       events.push([event, payload]);

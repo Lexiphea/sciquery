@@ -2,14 +2,20 @@
   "name": "sciquery-frontend",
   "private": true,
   "scripts": {
-    "build:frontend": "tsc",
+    "build:frontend": "vite build",
     "typecheck:frontend": "tsc --noEmit",
     "test:frontend": "vitest run"
   },
   "devDependencies": {
     "@types/d3": "^7.4.3",
+    "@types/node": "^24.0.0",
     "jsdom": "^26.1.0",
     "typescript": "^5.8.3",
+    "vite": "^7.3.6",
     "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "d3": "^7.9.0",
+    "pdfjs-dist": "^5.7.284"
   }
 }

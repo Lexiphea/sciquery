@@ -13,17 +13,16 @@ it("switches views through the browser shell navigation", async () => {
   window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
   window.history.replaceState(null, "", "#ask");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([])));
-  vi.stubGlobal("d3", {
-    line: () => ({ curve: () => vi.fn() }),
-    curveCatmullRomClosed: { alpha: () => ({}) },
-  });
+  await import("../frontend/app.js");
+  const askView = document.querySelector<HTMLElement>("#view-ask");
+  const readView = document.querySelector<HTMLElement>("#view-read");
+  const readButton = document.querySelector<HTMLElement>('[data-view="read"]');
+  if (!askView || !readView || !readButton) throw new Error("Shell fixture is incomplete");
+  await vi.waitFor(() => expect(askView.hidden).toBe(false));
 
-  await import("../src/sciquery/api/static/js/app.js");
-  await vi.waitFor(() => expect(document.querySelector("#view-ask").hidden).toBe(false));
+  readButton.click();
 
-  document.querySelector('[data-view="read"]').click();
-
-  expect(document.querySelector("#view-read").hidden).toBe(false);
-  expect(document.querySelector('[data-view="read"]').getAttribute("aria-current")).toBe("page");
+  expect(readView.hidden).toBe(false);
+  expect(readButton.getAttribute("aria-current")).toBe("page");
   expect(window.location.hash).toBe("#read");
 });

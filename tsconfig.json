@@ -6,11 +6,11 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "strict": true,
     "useUnknownInCatchVariables": true,
-    "rootDir": "frontend",
-    "outDir": "src/sciquery/api/static/js",
+    "noEmit": true,
     "verbatimModuleSyntax": true,
     "forceConsistentCasingInFileNames": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": ["vite/client", "vitest/globals"]
   },
-  "include": ["frontend/**/*.ts"]
+  "include": ["frontend/**/*.ts", "frontend-tests/**/*.ts", "vite.config.ts"]
 }

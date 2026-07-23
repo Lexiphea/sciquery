@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { wireDropzone } from "../src/sciquery/api/static/js/upload.js";
+import { wireDropzone } from "../frontend/upload.js";
+import type { UploadResult } from "../frontend/types.js";
 
-function setup(onDone = vi.fn()) {
+function setup(onDone: (result: UploadResult) => void = vi.fn()) {
   document.body.innerHTML = '<div id="zone"></div><input id="file" type="file"><p id="status"></p>';
-  const zone = document.querySelector("#zone");
-  const input = document.querySelector("#file");
-  const status = document.querySelector("#status");
+  const zone = document.querySelector<HTMLElement>("#zone");
+  const input = document.querySelector<HTMLInputElement>("#file");
+  const status = document.querySelector<HTMLElement>("#status");
+  if (!zone || !input || !status) throw new Error("Upload fixture is incomplete");
   wireDropzone(zone, input, status, onDone);
   return { zone, input, status, onDone };
 }
 
-function choose(input, file) {
+function choose(input: HTMLInputElement, file: File): void {
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   input.dispatchEvent(new Event("change"));
 }
@@ -30,7 +32,8 @@ describe("PDF upload", () => {
 
   it("reports a successful upload and passes the validated result", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ paper_id: "paper-1", chunks: 7 })));
-    const { zone, input, status, onDone } = setup();
+    const onDone = vi.fn<(result: UploadResult) => void>();
+    const { zone, input, status } = setup(onDone);
     choose(input, new File(["%PDF"], "study.pdf", { type: "application/pdf" }));
     await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith({ paper_id: "paper-1", chunks: 7 }));
     expect(status.textContent).toBe("Added study.pdf · 7 searchable chunks");

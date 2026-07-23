@@ -1,3 +1,4 @@
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { JsonValue, PaperSummary, UploadResult } from "./types.js";
 // Read — the flagship view. Library sidebar, PDF.js viewer with a text
 // layer, and a per-paper streaming chat whose worklog narrates every tool
@@ -369,9 +370,9 @@ function updateChatHeader(paperId: string): void {
 // =====================================================================
 async function ensurePdfjs(): Promise<PdfJsModule> {
     if (pdfjs) return pdfjs;
-    const imported: unknown = await import("/static/vendor/pdfjs/pdf.min.mjs");
+    const imported: unknown = await import("pdfjs-dist");
     assertPdfJs(imported);
-    imported.GlobalWorkerOptions.workerSrc = "/static/vendor/pdfjs/pdf.worker.min.mjs";
+    imported.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
     pdfjs = imported;
     return imported;
 }
@@ -416,7 +417,7 @@ async function loadPdf(paperId: string): Promise<void> {
     }
     catch {
         readerState('<span class="big">The PDF engine failed to load.</span>' +
-            "<p>/static/vendor/pdfjs/ is missing or broken. The library and chat still work.</p>");
+            "<p>The PDF engine could not be loaded. The library and chat still work.</p>");
         return;
     }
     let doc;
