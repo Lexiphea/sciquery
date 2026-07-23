@@ -331,9 +331,7 @@ class IngestionJobRunner:
                 else:
                     with TemporaryDirectory(prefix="sciquery-pdf-") as temporary_dir:
                         downloaded_path = self._retry(
-                            lambda meta=meta: source_adapter.fetch_pdf(
-                                meta, Path(temporary_dir)
-                            )
+                            lambda meta=meta: source_adapter.fetch_pdf(meta, Path(temporary_dir))
                         )
                         if downloaded_path:
                             try:

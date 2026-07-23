@@ -53,9 +53,7 @@ async def conversation_chat_events(
                 first_turn=first_turn,
                 pi_session_id=pi_session_id,
                 prompt=(
-                    f"{static_context}\n\nNew user question:\n{message}"
-                    if first_turn
-                    else message
+                    f"{static_context}\n\nNew user question:\n{message}" if first_turn else message
                 ),
                 recovery_prompt=(
                     _recovery_prompt(static_context, previous_messages, message)
@@ -158,9 +156,10 @@ def _paper_context_block(
     prefetched: list[dict[str, object]],
 ) -> str:
     authors = ", ".join(str(author) for author in paper.get("authors") or []) or "unknown"
-    excerpts = "\n\n".join(
-        f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched
-    ) or "No relevant excerpts were found."
+    excerpts = (
+        "\n\n".join(f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched)
+        or "No relevant excerpts were found."
+    )
     return (
         f"Focused paper id: {paper['paper_id']}\n"
         f"Title: {paper.get('title') or 'Untitled'}\n"
@@ -352,11 +351,14 @@ async def _dispatch_events(
                 elif event_type == "done":
                     text = str(event.get("text") or "")
                     sources = await resolve_done(text)
-                    yield "answer", {
-                        "text": text,
-                        "sources": sources,
-                        "citations": [_citation_from_source(source) for source in sources],
-                    }
+                    yield (
+                        "answer",
+                        {
+                            "text": text,
+                            "sources": sources,
+                            "citations": [_citation_from_source(source) for source in sources],
+                        },
+                    )
                     yield "done", {}
                     return
                 elif event_type == "error":
@@ -375,9 +377,9 @@ def _pi_prompt(
     messages: list[dict[str, str]],
     prefetched: list[dict[str, object]],
 ) -> str:
-    history = "\n".join(
-        f"{message['role']}: {message['content']}" for message in messages[:-1]
-    ) or "None"
+    history = (
+        "\n".join(f"{message['role']}: {message['content']}" for message in messages[:-1]) or "None"
+    )
     return (
         "System instructions:\n"
         "Answer questions about the focused research paper using grounded evidence. "
@@ -683,9 +685,7 @@ def _search_corpus(
     )
 
 
-def deduplicate_corpus_results(
-    results: list[RetrievedItem], limit: int = 5
-) -> list[RetrievedItem]:
+def deduplicate_corpus_results(results: list[RetrievedItem], limit: int = 5) -> list[RetrievedItem]:
     selected: list[RetrievedItem] = []
     seen: set[str] = set()
     for result in results:

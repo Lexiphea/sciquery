@@ -91,9 +91,7 @@ class ConversationMessage(Base):
     __tablename__ = "conversation_messages"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    conversation_id: Mapped[str] = mapped_column(
-        ForeignKey("conversations.id"), index=True
-    )
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
     role: Mapped[str] = mapped_column(String)
     text: Mapped[str] = mapped_column(Text)
     sources: Mapped[list | None] = mapped_column(JSON)

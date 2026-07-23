@@ -531,12 +531,8 @@ def test_conversation_crud_filters_and_archives(api_world: ApiWorld) -> None:
     ] == [corpus_id]
     assert api_world.client.post("/conversations", json={"paper_id": "missing"}).status_code == 404
 
-    assert api_world.client.delete(f"/conversations/{paper_id}").json() == {
-        "status": "archived"
-    }
-    assert paper_id not in {
-        item["id"] for item in api_world.client.get("/conversations").json()
-    }
+    assert api_world.client.delete(f"/conversations/{paper_id}").json() == {"status": "archived"}
+    assert paper_id not in {item["id"] for item in api_world.client.get("/conversations").json()}
 
 
 def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiWorld) -> None:
@@ -559,9 +555,7 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
                     await result
             prompt = prompt() if callable(prompt) else prompt
             session_id = session_id() if callable(session_id) else session_id
-            recovery_prompt = (
-                recovery_prompt() if callable(recovery_prompt) else recovery_prompt
-            )
+            recovery_prompt = recovery_prompt() if callable(recovery_prompt) else recovery_prompt
             self.calls.append(
                 {
                     "prompt": prompt,
@@ -591,9 +585,7 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
     pi_chat = ConversationPiChat()
     api_world.state.settings.llm_provider = "pi"
     api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
-    conversation_id = api_world.client.post(
-        "/conversations", json={"paper_id": "p1"}
-    ).json()["id"]
+    conversation_id = api_world.client.post("/conversations", json={"paper_id": "p1"}).json()["id"]
 
     first = api_world.client.post(
         "/chat/stream",
@@ -616,9 +608,7 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
     assert pi_chat.calls[1]["session_id"] == "pi-session-1"
     assert "Recovered conversation transcript" in str(pi_chat.calls[1]["recovery_prompt"])
 
-    messages = api_world.client.get(
-        f"/conversations/{conversation_id}/messages"
-    ).json()
+    messages = api_world.client.get(f"/conversations/{conversation_id}/messages").json()
     assert [(item["role"], item["text"]) for item in messages] == [
         ("user", "Explain the method"),
         ("assistant", "First answer [S1]."),
@@ -635,11 +625,14 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
         assert conversation is not None
         assert conversation.pi_session_id == "pi-session-1"
         assert conversation.title == "Explain the method"
-        assert session.scalar(
-            select(ConversationMessage).where(
-                ConversationMessage.conversation_id == conversation_id
+        assert (
+            session.scalar(
+                select(ConversationMessage).where(
+                    ConversationMessage.conversation_id == conversation_id
+                )
             )
-        ) is not None
+            is not None
+        )
 
 
 def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWorld) -> None:
@@ -698,9 +691,7 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
     api_world.state.settings.llm_provider = "pi"
     api_world.state._retriever = FourPassages()  # noqa: SLF001
     api_world.state._pi_rpc_chat = ContinuityPiChat()  # noqa: SLF001
-    conversation_id = api_world.client.post(
-        "/conversations", json={"paper_id": "p1"}
-    ).json()["id"]
+    conversation_id = api_world.client.post("/conversations", json={"paper_id": "p1"}).json()["id"]
 
     api_world.client.post(
         "/chat/stream",
@@ -828,9 +819,7 @@ def test_empty_conversation_with_session_still_gets_first_turn_context(
     api_world.state.settings.llm_provider = "pi"
     pi_chat = CapturingPiChat()
     api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
-    conversation_id = api_world.client.post(
-        "/conversations", json={"paper_id": "p1"}
-    ).json()["id"]
+    conversation_id = api_world.client.post("/conversations", json={"paper_id": "p1"}).json()["id"]
     with api_world.session_factory() as session:
         session.get(Conversation, conversation_id).pi_session_id = "stranded-session"
         session.commit()

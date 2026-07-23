@@ -50,7 +50,8 @@ def test_init_db_creates_tables(fresh_db: Settings) -> None:
 
 
 def test_init_db_adds_missing_nullable_columns_to_existing_sqlite_db(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ) -> None:
     db_path = tmp_path / "old.db"
     legacy_pdf = tmp_path / "pdfs" / "legacy.pdf"
@@ -156,9 +157,7 @@ def test_init_db_adds_missing_nullable_columns_to_existing_sqlite_db(
     db_module.init_db(settings)
 
     with engine.connect() as conn:
-        migrated_columns = {
-            row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()
-        }
+        migrated_columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)")).all()}
         migrated_hashes = dict(
             conn.execute(text("SELECT paper_id, pdf_hash FROM papers")).tuples().all()
         )
@@ -169,9 +168,7 @@ def test_init_db_adds_missing_nullable_columns_to_existing_sqlite_db(
     assert (tmp_path / "blobs" / f"{missing_hash}.pdf").read_bytes() == missing_content
 
 
-def test_pdf_path_migration_resolves_prefixed_and_preexisting_blobs(
-    tmp_path, monkeypatch
-) -> None:
+def test_pdf_path_migration_resolves_prefixed_and_preexisting_blobs(tmp_path, monkeypatch) -> None:
     data_dir = tmp_path / "runtime" / "data"
     pdf_dir = data_dir / "pdfs"
     pdf_dir.mkdir(parents=True)
@@ -221,9 +218,7 @@ def test_pdf_path_migration_resolves_prefixed_and_preexisting_blobs(
 
     with engine.connect() as conn:
         columns = {row[1] for row in conn.execute(text("PRAGMA table_info(papers)"))}
-        hashes = dict(
-            conn.execute(text("SELECT paper_id, pdf_hash FROM papers")).tuples().all()
-        )
+        hashes = dict(conn.execute(text("SELECT paper_id, pdf_hash FROM papers")).tuples().all())
     assert "pdf_path" not in columns
     assert hashes == {"prefixed": prefixed_hash, "copied": copied_hash}
     assert not prefixed_source.exists()
