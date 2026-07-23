@@ -128,7 +128,11 @@ def _load_conversation_state(
             .where(ConversationMessage.conversation_id == conversation_id)
             .order_by(ConversationMessage.created_at, ConversationMessage.id)
         ).all()
-        previous = [{"role": item.role, "text": item.text} for item in messages]
+        previous = [
+            {"role": item.role, "text": item.text}
+            for item in messages
+            if item.role != "assistant" or item.text.strip()
+        ]
         sources = [
             dict(source)
             for item in messages
@@ -202,6 +206,38 @@ def _persist_pi_session(session_factory: Any, conversation_id: str, session_id: 
         session.commit()
 
 
+def _reuse_unanswered_user_message(
+    session: Any,
+    conversation_id: str,
+    user_text: str,
+) -> bool:
+    """Report whether the trailing user message already holds ``user_text``.
+
+    A failed turn can leave the question unanswered (older builds also stored an
+    empty assistant row for it). Retrying the same question must reuse that row
+    instead of appending a duplicate; any empty assistant row is dropped so the
+    retry's answer follows the question directly.
+    """
+    trailing = list(
+        session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation_id)
+            .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
+            .limit(2)
+        )
+    )
+    empty_assistant = (
+        trailing.pop(0)
+        if trailing and trailing[0].role == "assistant" and not trailing[0].text.strip()
+        else None
+    )
+    if not trailing or trailing[0].role != "user" or trailing[0].text != user_text:
+        return False
+    if empty_assistant is not None:
+        session.delete(empty_assistant)
+    return True
+
+
 def _persist_turn(
     session_factory: Any,
     conversation_id: str,
@@ -217,23 +253,24 @@ def _persist_turn(
         conversation = session.get(Conversation, conversation_id)
         if conversation is None:
             return
-        session.add_all(
-            [
+        if not _reuse_unanswered_user_message(session, conversation_id, user_text):
+            session.add(
                 ConversationMessage(
                     conversation_id=conversation_id,
                     role="user",
                     text=user_text,
                     created_at=now,
-                ),
-                ConversationMessage(
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    text=assistant_text,
-                    sources=sources or None,
-                    steps_summary=steps or None,
-                    created_at=now + timedelta(microseconds=1),
-                ),
-            ]
+                )
+            )
+        session.add(
+            ConversationMessage(
+                conversation_id=conversation_id,
+                role="assistant",
+                text=assistant_text,
+                sources=sources or None,
+                steps_summary=steps or None,
+                created_at=now + timedelta(microseconds=1),
+            )
         )
         if first_turn:
             conversation.title = " ".join(user_text.split())[:80] or "New conversation"
@@ -374,6 +411,10 @@ async def _dispatch_events(
                     yield "tool_result", payload
                 elif event_type == "done":
                     text = str(event.get("text") or "")
+                    if not text.strip():
+                        yield "error", {"message": "pi chat returned an empty answer"}
+                        yield "done", {}
+                        return
                     sources = await resolve_done(text)
                     yield (
                         "answer",
