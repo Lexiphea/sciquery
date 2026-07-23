@@ -59,6 +59,8 @@ Do not block Part 2 on these items:
 - Sub-100 ms hybrid retrieval.
 - Sub-second cited synthesis.
 - A rewrite of the proposal.
+- A 100-concurrent-query load test. The manifest schema keeps `LoadRecord` and `run_kind=load` for future use. Phase 10 latency runs at concurrency one by design.
+- Graph benchmarking of semantic-similarity edges. Part 2 graph evaluation covers `CITES` edges only.
 
 A negative graph result is valid. The implementation MUST report the result without concealment.
 
@@ -86,7 +88,7 @@ Use a separate citation benchmark to evaluate graph retrieval. Remove held-out c
 
 Include every accepted held-out pair in the product-representative default-decision cohort. Keep target-paper text equally available to graph and no-graph modes in this cohort.
 
-Also run a mechanistic cohort that admits only pairs with a verified alternate path from a frozen no-graph seed and removes target-paper text from text retrieval structures. Give graph credit only when the recorded traversal reaches the target through that alternate path. Do not use the mechanistic cohort to select the product default. Report alternate-path eligibility for the full product-representative cohort.
+Also run a mechanistic cohort that admits only pairs with a verified alternate path from a frozen no-graph seed and removes target-paper text from text retrieval structures. Give graph credit only when the recorded traversal reaches the target through that alternate path. Do not use the mechanistic cohort to select the product default. Report alternate-path eligibility for the full product-representative cohort. Section 17.7 specifies the single graph-default decision rule.
 
 ### D-04: Baseline
 
@@ -187,36 +189,18 @@ Preserve current data and label current reports as exploratory evidence.
 
 ### 7.2 Instructions
 
-1. Record the current Git commit.
-2. Record the current dirty state.
-3. Run `docker compose stop api worker`. Do not run a standalone ingestion or maintenance command until step 13 completes.
-4. Use `fuser` for the database and graph files and `lsof +D` for the index directory. STOP if any process still has an active artifact open. Phase 0 does not depend on the Phase 4 lock.
-5. Use the SQLite online backup API to copy `data/sciquery.db` to a timestamped backup under `data/backups/`.
-6. Copy the active index directory to the same backup set.
-7. Copy the active graph artifact to the same backup set.
-8. Hash the source index and graph before and after copying. STOP if either source hash changes.
-9. Record SHA-256 hashes for all backup files. Record legacy artifact labels when they exist. Do not require generation IDs before Phase 4.
-10. Restore the backup into a temporary directory.
-11. Run a database integrity check and the source-versus-restored search canary defined below.
-12. Run `docker compose up -d api worker` only after backup validation completes.
-13. Permit standalone ingestion and maintenance commands only after the application health check passes.
-14. Do not delete the current files in `reports/`.
-15. Do not use current retrieval reports as final evidence.
-16. Create `reports/final/` for new compact artifacts.
-17. Update `.gitignore` to permit files under `reports/final/`.
-18. Keep raw corpora, databases, and index files ignored.
-19. Add `basedpyright` to the development dependency group in `pyproject.toml`.
-20. Set `typeCheckingMode = "standard"` in the checked-in Basedpyright configuration.
-21. Create `docs/part2-typecheck-scope.txt` with one Python path per line. Include every Python file touched by a Part 2 pull request. Update the file in each phase.
-22. Record full-repository diagnostics as a non-blocking debt baseline.
-23. Add `scripts/prepare_part2_baseline.py`.
-24. Make the script accept `--db`, `--index-dir`, optional `--graph`, and `--output-dir`.
-25. Make the script create `backup-manifest.json` with source paths, commit, dirty state, hashes, byte counts, source-hash rechecks, and legacy labels.
-26. Make the script restore into `<output-dir>/restore-canary/` and run `PRAGMA integrity_check`.
-27. Run the query `graph neural networks` at `k=10` against the quiesced source and restored copy. Record both ranked paper-ID lists and scores. Require identical paper IDs and absolute score differences no greater than `1e-6`.
-28. When a graph exists, also require the source and restored graph canary to return the same path paper IDs and stable edge IDs.
-29. Return nonzero when a source is missing, a source changes during copy, a copied hash differs, integrity check fails, or a canary comparison fails.
-30. Regenerate `uv.lock`.
+1. Record the current Git commit and dirty state.
+2. Stop the API and worker. Do not run a standalone ingestion or maintenance command until the health check passes. Phase 0 does not depend on the Phase 4 lock.
+3. Verify that no process holds the database, graph, or index open with `fuser` and `lsof +D`. STOP if any process does.
+4. Add `scripts/prepare_part2_baseline.py`. Make it accept `--db`, `--index-dir`, optional `--graph`, and `--output-dir`.
+5. Make the script copy the database with the SQLite online backup API and copy the active index and graph to a timestamped set under `data/backups/`. Hash each source before and after the copy. STOP if a source hash changes.
+6. Make the script write `backup-manifest.json` with source paths, commit, dirty state, SHA-256 hashes, byte counts, source-hash rechecks, and available legacy artifact labels. Do not require generation IDs before Phase 4.
+7. Make the script restore into `<output-dir>/restore-canary/` and run `PRAGMA integrity_check`.
+8. Make the script run the query `graph neural networks` at `k=10` against the quiesced source and the restored copy. Require identical ranked paper IDs and absolute score differences no greater than `1e-6`. When a graph exists, also require identical path paper IDs and stable edge IDs.
+9. Make the script return nonzero when a source is missing, a source changes during copy, a copied hash differs, the integrity check fails, or a canary comparison fails.
+10. Restart the API and worker only after backup validation passes.
+11. Keep `reports/`. Mark current retrieval reports as exploratory, not final. Create `reports/final/`, permit it in `.gitignore`, and keep raw corpora, databases, and index files ignored.
+12. Add `basedpyright` to the development dependency group, set `typeCheckingMode = "standard"`, and create `docs/part2-typecheck-scope.txt` with one Python path per line for every file a Part 2 pull request touches. Update that file each phase. Record full-repository diagnostics as a non-blocking debt baseline. Regenerate `uv.lock`.
 
 Use these `.gitignore` rules:
 
@@ -245,13 +229,18 @@ uv run python scripts/prepare_part2_baseline.py \
   --output-dir data/backups/part2-<timestamp>
 # Add --graph <active-graph-path> only when an active graph exists.
 docker compose up -d api worker
+```
+
+Then run standard gate G1:
+
+```bash
 uv run ruff check
 uv run ruff format --check
 xargs uv run basedpyright < docs/part2-typecheck-scope.txt
 uv run pytest
 ```
 
-Do not claim a repository-wide type-check pass from this scoped command. The scope file is the auditable Part 2 gate.
+Later phases refer to this four-command sequence as gate G1. Do not claim a repository-wide type-check pass from the scoped Basedpyright command. The scope file is the auditable Part 2 gate.
 
 ### 7.4 Acceptance
 
@@ -362,12 +351,7 @@ Do not change the result list that the synthesizer receives. Change only the ran
 
 ### 8.7 Validation
 
-```bash
-uv run pytest tests/test_evaluation.py
-uv run pytest tests/test_retrieval_subsystem.py
-uv run ruff check src/sciquery/evaluation tests/test_evaluation.py
-xargs uv run basedpyright < docs/part2-typecheck-scope.txt
-```
+Run gate G1.
 
 ### 8.8 Acceptance
 
@@ -413,6 +397,8 @@ Use schema version `1`.
 
 The manifest MUST contain these fields:
 
+Use these top-level keys. Each nested object is a Pydantic submodel; the submodel contracts below and the code define the full field set.
+
 ```json
 {
   "schema_version": 1,
@@ -422,62 +408,13 @@ The manifest MUST contain these fields:
   "started_at": "RFC3339",
   "completed_at": "RFC3339|null",
   "command": ["argv", "items"],
-  "code": {
-    "commit": "hex",
-    "dirty": false
-  },
-  "dataset": {
-    "name": "string",
-    "split": "string",
-    "files": [{"path": "relative/path", "sha256": "hex", "bytes": 0}],
-    "manifest_sha256": "hex",
-    "counts": {
-      "corpus": 0,
-      "queries": 0,
-      "qrels": 0,
-      "evaluated_queries": 0,
-      "excluded_queries": 0
-    }
-  },
-  "corpus": {
-    "snapshot_id": "string|null",
-    "manifest_sha256": "hex",
-    "paper_count": 0
-  },
-  "configuration": {
-    "sha256": "hex",
-    "effective": {
-      "modes": ["mode"],
-      "semantic_candidates": 0,
-      "sparse_candidates": 0,
-      "graph_seed_k": 10,
-      "graph_max_hops": 0,
-      "graph_candidate_budget": 0,
-      "reranker_candidates": 0,
-      "fusion_weights": {"channel": 0.0}
-    }
-  },
-  "models": [{
-    "role": "string",
-    "name": "string",
-    "revision": "hex|test",
-    "dimension": 0,
-    "artifact_sha256": "hex"
-  }],
-  "indexes": [{
-    "namespace": "string",
-    "implementation": "string",
-    "generation_id": "string",
-    "member_count": 0,
-    "parameters": {"name": "value"},
-    "manifest_sha256": "hex"
-  }],
-  "graph": {
-    "available": false,
-    "required": false,
-    "generation_id": null,
-    "manifest_sha256": null
-  },
+  "code": { "commit": "hex", "dirty": false },
+  "dataset": { "…": "name, split, files[], manifest_sha256, counts" },
+  "corpus": { "…": "snapshot_id, manifest_sha256, paper_count" },
+  "configuration": { "sha256": "hex", "effective": { "…": "every setting the selected modes read" } },
+  "models": [ "…" ],
+  "indexes": [ "…" ],
+  "graph": { "…": "available, required, generation_id, manifest_sha256" },
   "load": null,
   "resource_preflight": null,
   "citation_split": null,
@@ -485,44 +422,9 @@ The manifest MUST contain these fields:
   "statistics": null,
   "latency": null,
   "decision": null,
-  "method": {
-    "seed": 42,
-    "k": 10,
-    "bootstrap_samples": 10000,
-    "latency_protocol_revision": "part2-v1",
-    "latency_warmup_queries": 20,
-    "latency_repetitions": 7,
-    "latency_concurrency": 1
-  },
-  "hardware": {
-    "cpu_model": "string",
-    "physical_cores": 0,
-    "logical_cores": 0,
-    "ram_bytes": 0,
-    "accelerator": "string|null",
-    "accelerator_memory_bytes": 0,
-    "storage_type": "string",
-    "filesystem": "string",
-    "cpu_governor": "string",
-    "hostname_hash": "hex"
-  },
-  "software": {
-    "os": "string",
-    "kernel": "string",
-    "python": "string",
-    "torch": "string|null",
-    "faiss": "string|null",
-    "sqlite": "string",
-    "container_image": "string|null",
-    "accelerator_driver": "string|null",
-    "accelerator_runtime": "string|null",
-    "thread_environment": {
-      "omp_num_threads": "string|null",
-      "mkl_num_threads": "string|null",
-      "openblas_num_threads": "string|null",
-      "torch_num_threads": 0
-    }
-  },
+  "method": { "…": "seed, k, bootstrap_samples, latency_protocol_revision, latency_warmup_queries, latency_repetitions, latency_concurrency" },
+  "hardware": { "…": "cpu, cores, ram, accelerator, storage, filesystem, cpu_governor, hostname_hash" },
+  "software": { "…": "os, kernel, python, torch, faiss, sqlite, container_image, accelerator_driver, accelerator_runtime, thread_environment" },
   "outputs": [],
   "failures": []
 }
@@ -662,13 +564,7 @@ Use these files:
 
 ### 9.10 Validation
 
-```bash
-uv run pytest tests/test_evaluation.py tests/test_evaluation_manifest.py tests/test_run_beir_eval_script.py
-uv run ruff check src/sciquery/evaluation scripts/run_beir_eval.py tests
-xargs uv run basedpyright < docs/part2-typecheck-scope.txt
-```
-
-Omit a command only when the named new test file does not exist.
+Run gate G1.
 
 ### 9.11 Acceptance
 
@@ -859,7 +755,7 @@ Use canonical JSON. Sort records by stable IDs.
 
 Do not treat `Citation.citation_id` as stable. It is a row UUID and can change after re-extraction.
 
-Normalize fingerprint text by decoding UTF-8, applying Unicode NFKC, converting CRLF to LF, collapsing all Unicode whitespace to one ASCII space, and trimming. Preserve case and punctuation. Hash canonical JSON with sorted keys and compact separators.
+Define normalization procedure N1: decode UTF-8, apply Unicode NFKC, convert CRLF to LF, collapse all Unicode whitespace to one ASCII space, and trim. Preserve case and punctuation unless a later site case-folds explicitly. Normalize fingerprint text with procedure N1. Hash canonical JSON with sorted keys and compact separators.
 
 Define a content-derived citation fingerprint from the source paper ID, normalized reference content hash, normalized context hash when present, and resolved target paper ID when present. Use this fingerprint in strict manifests. Keep row UUIDs only as traceable database provenance.
 
@@ -1156,41 +1052,16 @@ Do not commit private PDF content. Commit compact query, split, ID, and hash met
 
 ### 13.3 Pair construction
 
-For each candidate citation:
+For each candidate citation, build one masked query that removes every signal that identifies the cited paper. The construction MUST hold these invariants:
 
-1. Require a resolved cited paper.
-2. Record `citation_id` and the content-derived citation fingerprint.
-3. Record `citing_paper_id`.
-4. Record `cited_paper_id`.
-5. Record `context_id` or a stable context hash.
-6. Mask citation markers.
-7. Mask DOI values.
-8. Mask arXiv identifiers.
-9. Mask the cited title.
-10. Mask every cited-author surname and given name.
-11. Mask the cited publication year and venue.
-12. Build a deterministic target-term denylist from distinctive target-title and target-abstract terms. Include proper nouns, alphanumeric method or dataset names, and token or phrase features whose corpus document frequency is at most five.
-13. Mask denylist terms, including case-insensitive variants.
-14. Reject a query with fewer than three useful tokens.
-15. Reject a query that still contains a target identifier or denylist term.
-16. Record the rejection reason.
-17. Build the stable pair fingerprint as SHA-256 of canonical JSON containing citing paper ID, cited paper ID, citation content fingerprint, and context hash.
+- Require a resolved cited paper. Record `citation_id`, the content-derived citation fingerprint, `citing_paper_id`, `cited_paper_id`, and `context_id` or a stable context hash.
+- Apply normalization procedure N1, then case-fold for matching. Retain the pre-normalized text for uppercase and alphanumeric feature detection.
+- Mask citation markers, DOI values, arXiv identifiers, the cited title, every cited-author name, the cited year, and the cited venue.
+- Build a deterministic target-term denylist from distinctive target-title and target-abstract terms whose corpus document frequency is at most five, and mask every denylist term, including case-insensitive variants.
+- Reject a query with fewer than three useful tokens or one that still contains a target identifier or denylist term. Record the rejection reason. Treat missing target metadata as a rejection reason.
+- Build the stable pair fingerprint as SHA-256 of canonical JSON containing citing paper ID, cited paper ID, citation content fingerprint, and context hash.
 
-Version the masking algorithm and corpus-frequency table.
-
-Use these executable text rules:
-
-- Decode UTF-8 and apply Unicode NFKC.
-- Preserve the pre-normalized text for uppercase and alphanumeric feature detection.
-- Case-fold for matching.
-- Replace non-alphanumeric code points with spaces.
-- Collapse whitespace.
-- Define a useful token as a remaining token with at least two code points that is not in the versioned stopword set.
-- Extract contiguous target-title and target-abstract one-, two-, and three-token phrases.
-- Add a phrase to the denylist when its source form contains an uppercase letter, digit, or hyphen and its corpus document frequency is at most five.
-- Treat missing target metadata as a rejection reason. Do not skip a mask silently.
-
-Audit a fixed sample of accepted development queries before freezing the split. Export the masked query, matched denylist items, useful-token count, and rejection code for every candidate.
+Version the masking algorithm, stopword set, and corpus-frequency table. Fully specify the tokenization, useful-token, phrase-extraction, and denylist-inclusion rules in the algorithm's code docstring. Audit a fixed sample of accepted development queries before freezing the split. Export the masked query, matched denylist items, useful-token count, and rejection code for every candidate.
 
 ### 13.4 Split rule
 
@@ -1236,7 +1107,7 @@ For the product-representative default-decision cohort, include every accepted p
 
 For the mechanistic cohort, admit only alternate-path-eligible pairs. Remove the target paper's title, abstract, chunks, and citation contexts from every dense, sparse, metadata, and reranker lookup structure. Keep only its result identity and graph node. Do not use this cohort for the product-default decision.
 
-Normalize text with lowercase Unicode text, collapsed whitespace, and alphanumeric tokens. Remove the existing citation-query stopword set before Jaccard comparison. Compute Jaccard similarity on the remaining token sets before split assignment.
+Apply normalization procedure N1, then case-fold and keep only alphanumeric tokens. Remove the existing citation-query stopword set before Jaccard comparison. Compute Jaccard similarity on the remaining token sets before split assignment.
 
 The graph receives a relevant discovery only when the target first enters the candidate set through a recorded alternate path. A target introduced by text retrieval, metadata lookup, reranker lookup, or an untraced fallback receives no graph credit. In the product-representative cohort, text retrieval of the target remains a valid no-graph result but is not a graph-only discovery.
 
@@ -1276,8 +1147,9 @@ Report:
 - Win, tie, and loss counts.
 - Citing-paper-clustered bootstrap confidence intervals for deltas.
 - Grouped permutation results by citing paper.
+- Mean cosine similarity of each extracted citation context against the cited-paper abstract, reported as a citation-context relevance diagnostic. Do not gate on it.
 
-Pre-register one primary confirmatory comparison: full hybrid minus `ablation_no_graph` for NDCG@10 on the product-representative default-decision cohort of the final citation test. This is the only effectiveness comparison that can change the graph default. Treat other mode, metric, and dataset comparisons as secondary. Define one secondary family per dataset that contains all non-primary mode-by-metric deltas. Apply Holm correction within each family and report unadjusted and adjusted values.
+Pre-register the single confirmatory graph-default comparison. Section 17.7 specifies that comparison, its multiple-comparison correction, and the decision thresholds.
 
 Before freezing the final split, use development clusters to simulate the complete decision rule with this algorithm:
 
@@ -1597,7 +1469,7 @@ PASS when the old active generation remains searchable after a staged-build fail
 
 ### 15.9 Canary
 
-Run a five-paper dry run:
+Run gate G1. Then run a five-paper dry run:
 
 ```bash
 uv run python scripts/expand_corpus.py \
@@ -1752,7 +1624,7 @@ Rerun SciFact and TREC-COVID with `--final`. Use new empty work directories. Use
 
 Declare these metrics before test inspection:
 
-- Sole confirmatory effectiveness metric: NDCG@10 for full hybrid minus `ablation_no_graph` on the leakage-controlled citation test.
+- Sole confirmatory effectiveness metric: NDCG@10 for full hybrid minus `ablation_no_graph`, decided by the rule in Section 17.7.
 - Primary descriptive coverage metric: Recall@10.
 - Deep coverage metric: Recall@100 for runners that request at least 100 unique papers.
 - First-hit metric: MRR@10.
@@ -1794,30 +1666,15 @@ For each mode, report:
 
 ### 17.6 Latency protocol
 
-Measure all compared modes on the same sealed generation and host. Do not run acquisition, indexing, or unrelated workloads during measurement.
+Measure all compared modes on the same sealed generation and host. Do not run acquisition, indexing, or unrelated workloads during measurement. The protocol holds these invariants:
 
-Use this protocol:
+- Pin model revisions, thread counts, and accelerator settings. Use concurrency one.
+- Warm each mode with the same 20 non-test canary queries. Run the frozen test query order seven times per mode on a recorded seven-period Latin-square schedule.
+- Record wall-clock retrieval time around the same API boundary and exclude report serialization. Record every query latency and compute each mode's p95 from all measured test-query runs.
+- Record the cache policy, the warm state of model and index caches, and the hardware and software fields from Section 9.3.
+- Sample host load, memory, swap input/output, and CPU or accelerator throttling flags before and after each mode period. Invalidate the comparison on a changed manifest field, available memory below 20% of total, nonzero swap during a period, a throttling event, non-benchmark CPU use above 10% of one logical core for more than 5% of samples, or an unexpected measurement-process restart or model reload.
 
-1. Pin model revisions, thread counts, and accelerator settings.
-2. Use concurrency one.
-3. Warm each mode with the same 20 non-test canary queries.
-4. Run the frozen test query order seven times per mode.
-5. Use a complete seven-period Latin-square schedule for the seven compared modes. Record the schedule before measurement.
-6. Record wall-clock retrieval time around the same API boundary. Exclude report serialization.
-7. Record every query latency. Compute each mode's p95 from all measured test-query runs.
-8. Record cache policy and whether model and index caches are warm.
-9. Record the hardware and software fields from Section 9.3.
-
-Sample host load, available memory, swap input/output, CPU throttling flags, and accelerator throttling flags before and after each mode period. Invalidate the latency comparison when any condition occurs:
-
-- A hardware or software manifest field changes.
-- Available memory falls below 20% of total memory.
-- Swap input or output is nonzero during a period.
-- The operating system or accelerator reports a throttling event.
-- Non-benchmark process CPU use exceeds 10% of one logical core for more than 5% of samples.
-- A measurement process restarts or reloads a model unexpectedly.
-
-Record raw monitoring samples and the invalidation reason. Do not use an invalid latency result to select a default.
+Record raw monitoring samples and the invalidation reason. Do not use an invalid latency result to select a default. Version the protocol as `part2-v1` and fully specify it in the latency runner's code docstring.
 
 ### 17.7 Default-mode decision
 
@@ -1831,9 +1688,13 @@ Define the graph-only relevant-discovery rate as the number of accepted default-
 4. Make graph retrieval an optional deep mode when the first two conditions pass and only the valid latency condition fails.
 5. Disable graph retrieval by default when the NDCG@10 interval includes `0.0` or the graph-discovery confidence bound is below `0.05`.
 
-Only the pre-registered NDCG@10 comparison can satisfy the effectiveness condition. Secondary comparisons cannot flip the product default. Record all thresholds, confidence methods, cluster counts, and the power analysis in the run manifest. A confidence interval that contains zero is not evidence of a reliable gain.
+Only the pre-registered NDCG@10 comparison can satisfy the effectiveness condition. Treat all other mode, metric, and dataset comparisons as secondary. Define one secondary family per dataset that contains all non-primary mode-by-metric deltas, apply Holm correction within each family, and report unadjusted and adjusted values. Support each delta with citing-paper-clustered bootstrap intervals and grouped-by-citing-paper permutation tests. Secondary comparisons cannot flip the product default. Record all thresholds, confidence methods, cluster counts, and the power analysis in the run manifest. A confidence interval that contains zero is not evidence of a reliable gain.
 
-### 17.8 Acceptance
+### 17.8 Self-consistency usability proxy
+
+Run a lightweight self-consistency check as a usability diagnostic. Use a deterministic mock or pinned provider to generate about 50 queries from sampled paper abstracts. For each query, retrieve at `k` and record whether the source paper appears in the top-`k` result. Report the self-consistency hit rate in the run bundle. This proxy is reported, not gated. Do not use it to select a default or block completion.
+
+### 17.9 Acceptance
 
 PASS when one default mode is selected by a recorded rule.
 
@@ -1841,7 +1702,7 @@ PASS when negative results remain in the report.
 
 STOP if the selected default depends on an invalid run or a post-hoc metric.
 
-### 17.9 Commit
+### 17.10 Commit
 
 ```text
 feat: select verified retrieval defaults
@@ -1896,13 +1757,9 @@ The validator MUST:
 
 ### 18.4 Final quality gates
 
-Run:
+Run gate G1. Then run:
 
 ```bash
-uv run ruff check
-uv run ruff format --check
-xargs uv run basedpyright < docs/part2-typecheck-scope.txt
-uv run pytest
 docker compose config --quiet
 ```
 
@@ -1938,6 +1795,8 @@ The following conditions do not block completion:
 - The corpus contains fewer than 5,000 papers.
 - Hybrid retrieval exceeds 100 ms.
 - Cited synthesis exceeds one second.
+- The 100-concurrent-query load test is not run. Phase 10 latency runs at concurrency one by design.
+- Graph evaluation covers `CITES` edges only. Semantic-similarity edges are out of scope for Part 2.
 
 ### 18.6 Final commit
 
@@ -1993,19 +1852,14 @@ If heuristic citation links have poor precision, remove heuristic edges from the
 | Risk | Control |
 | --- | --- |
 | Passage duplicates change paper metrics | Normalize before cutoff |
-| Stale SciFact work directory | Require a new final work directory |
 | BEIR graph claim has no graph | Label BEIR as text retrieval |
 | Citation text hides graph mechanism | Use the full population for default decisions and a separate alternate-path, target-text-free mechanistic cohort |
-| Citation edge leaks the target | Remove the complete held-out pair and all contributing provenance |
 | Correlated citation rows narrow intervals | Power on citing-paper clusters and bootstrap by cluster |
-| Graph trace is incomplete | Fail the graph run |
 | Snapshot is only an ID label | Hash content and artifact generations |
 | Random citation UUID changes an edge ID | Derive citation fingerprints and edge IDs from canonical content |
 | Long rebuild blocks search | Build in staging and lock only the activation window |
 | Cross-device rename is not atomic | Assert equal device IDs before build and activation |
 | Multiple comparisons select a default | Pre-register one confirmatory comparison |
-| Expansion receives HTTP 429 | Use paged retry with checkpoints |
-| Expansion activates partial indexes | Use staged generation activation |
 | Resolver creates a wrong edge | Store method, revision, candidates, and ambiguity |
 | Full hybrid does not beat general dense | Select the simpler default |
 | Final report cannot be reproduced | Export and validate canonical JSON |
@@ -2026,24 +1880,7 @@ Each implementation pull request MUST include:
 
 Do not combine more than one high-risk phase in one pull request.
 
-## 23. Recommended pull request sequence
-
-1. `fix: normalize paper-level retrieval metrics`
-2. `feat: add reproducible evaluation manifests`
-3. `feat: produce clean beir evidence bundles`
-4. `feat: add strict artifact manifests`
-5. `feat: build staged search generations`
-6. `feat: activate search generations atomically`
-7. `feat: verify generation rollback`
-8. `feat: trace graph retrieval paths`
-9. `feat: add held-out citation retrieval benchmark`
-10. `feat: verify two-hop cited synthesis`
-11. `feat: resume paged corpus expansion`
-12. `feat: record citation resolution provenance`
-13. `feat: select verified retrieval defaults`
-14. `feat: complete part 2 implementation evidence`
-
-## 24. Final instruction
+## 23. Final instruction
 
 Implement correctness before optimization.
 
