@@ -1,0 +1,45 @@
+{
+  "papers": [
+    {
+      "paper_id": "4abafacb-d438-45e7-85ef-2635f7cc5a1a",
+      "pdf_path": "data/blobs/1f70b2bae71ea47d5a04b9afde082a34cc1ff1177c8a5220158779953e3cb877.pdf",
+      "references": [
+        {"author": "AlKhamissi", "title": "Investigating cultural alignment of large language models", "venue": "arXiv", "year": 2024, "doi": null},
+        {"author": "Bender", "title": "On the dangers of stochastic parrots: Can language models be too big?", "venue": "Proceedings of the 2021 ACM conference on fairness, accountability, and transparency", "year": 2021, "doi": null},
+        {"author": "Berber Sardinha", "title": "On Being American and Brazilian in Google Books: A multi-dimensional perspective", "venue": "Looking at cultural shifts in English over time: A Multi-Dimensional perspective. American Association for Corpus Linguistics Conference, Flagstaff, AZ", "year": 2014, "doi": null},
+        {"author": "Berber Sardinha", "title": "Using multidimensional analysis to detect representations of national identity", "venue": "Multi-Dimensional Analysis, Routledge", "year": 2019, "doi": null},
+        {"author": "Berber Sardinha", "title": "Discourse of academia from a multidimensional perspective", "venue": "The Routledge Handbook of Corpus Approaches to Discourse Analysis", "year": 2020, "doi": null},
+        {"author": "Berber Sardinha", "title": "Lexical Multidimensional Analysis: Identifying Discourses and Ideologies", "venue": "Cambridge University Press", "year": 2025, "doi": null},
+        {"author": "Biber", "title": "Variation across speech and writing", "venue": "Cambridge University Press", "year": 1988, "doi": "10.1017/cbo9780511621024"},
+        {"author": "Biber", "title": "Variation across speech and writing", "venue": "Cambridge university press", "year": 1991, "doi": null},
+        {"author": "Chen", "title": "How Susceptible are Large Language Models to Ideological Manipulation?", "venue": "arXiv", "year": 2024, "doi": null},
+        {"author": "Dijk", "title": "Principles of Critical Discourse Analysis", "venue": "Discourse & Society", "year": 1993, "doi": "10.1177/0957926593004002006"},
+        {"author": "Dijk", "title": "Ideology: A Multidisciplinary Approach", "venue": "SAGE", "year": 1998, "doi": null},
+        {"author": "Fairclough", "title": "Discourse and Social Change", "venue": "Polity", "year": 1992, "doi": null},
+        {"author": "Farquhar", "title": "Detecting hallucinations in large language models using semantic entropy", "venue": "Nature", "year": 2024, "doi": null},
+        {"author": "Fitzsimmons-Doolan", "title": "Using lexical variables to identify language ideologies in a policy corpus", "venue": "Corpora", "year": 2014, "doi": null},
+        {"author": "Fitzsimmons-Doolan", "title": "Twenty-first century ideological discourses about US migrant education that transcend registers", "venue": "Corpora", "year": 2023, "doi": "10.3366/cor.2023.0280"},
+        {"author": "Gee", "title": "An Introduction to Discourse Analysis: Theory and Method", "venue": "Routledge", "year": 2014, "doi": null},
+        {"author": "Holtzman", "title": "The curious case of neural text degeneration", "venue": "arXiv", "year": 2019, "doi": null},
+        {"author": "Huang", "title": "A survey of hallucination in large language models: Principles, taxonomy, challenges, and open questions", "venue": "ACM Transactions on Information Systems", "year": 2025, "doi": null},
+        {"author": "Lewis", "title": "Retrieval-augmented generation for knowledge-intensive nlp tasks", "venue": "Advances in neural information processing systems", "year": 2020, "doi": null},
+        {"author": "Li", "title": "Exploring the Impact of Temperature on Large Language Models: Hot or Cold?", "venue": "arXiv", "year": 2025, "doi": null},
+        {"author": "Lucy", "title": "Gender and representation bias in GPT-3 generated stories", "venue": "Proceedings of the third workshop on narrative understanding", "year": 2021, "doi": null},
+        {"author": "Partington", "title": "Patterns and meanings in discourse", "venue": null, "year": 2013, "doi": null},
+        {"author": "Peeperkorn", "title": "Is temperature the creativity parameter of large language models?", "venue": "arXiv", "year": 2024, "doi": null},
+        {"author": "Perez", "title": "Discovering language model behaviors with model-written evaluations", "venue": "Findings of the association for computational linguistics: ACL 2023", "year": 2023, "doi": null},
+        {"author": "Renze", "title": "The effect of sampling temperature on problem solving in large language models", "venue": "Findings of the association for computational linguistics: EMNLP 2024", "year": 2024, "doi": null},
+        {"author": "Richards", "title": "Type/token ratios: What do they really tell us?", "venue": "Journal of child language", "year": 1987, "doi": null},
+        {"author": "Rychlý", "title": "A Lexicographer-Friendly Association Score", "venue": "Proceedings of Recent Advances in Slavonic Natural Language Processing", "year": 2008, "doi": null},
+        {"author": "Santurkar", "title": "Whose opinions do language models reflect?", "venue": "International conference on machine learning (PMLR)", "year": 2023, "doi": null},
+        {"author": "Shannon", "title": "Prediction and entropy of printed English", "venue": "Bell system technical journal", "year": 1951, "doi": null},
+        {"author": "Shi", "title": "A thorough examination of decoding methods in the era of llms, 2024", "venue": "arXiv", "year": 2024, "doi": null},
+        {"author": "Shiwakoti", "title": "Analyzing the dynamics of climate change discourse on twitter: A new annotated corpus and multi-aspect classification", "venue": "Joint 30th International Conference on Computational Linguistics and 14th International Conference on Language Resources and Evaluation, LREC-COLING 2024", "year": 2024, "doi": null},
+        {"author": "Sinclair", "title": "Corpus, Concordance, Collocation", "venue": "Oxford University Press", "year": 1991, "doi": null},
+        {"author": "Sinclair", "title": "Trust the Text: Language, Corpus and Discourse", "venue": "Routledge", "year": 2004, "doi": "10.4324/9780203594070"},
+        {"author": "Stubbs", "title": "Text and corpus analysis: Computer-assisted studies of language and culture", "venue": "Blackwell Oxford", "year": 1996, "doi": null},
+        {"author": "Wallat", "title": "Correctness is not Faithfulness in Retrieval Augmented Generation Attributions", "venue": "Proceedings of the 2025 International ACM SIGIR Conference on Innovative Concepts and Theories in Information Retrieval (ICTIR)", "year": 2025, "doi": null}
+      ]
+    }
+  ]
+}
