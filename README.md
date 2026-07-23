@@ -196,10 +196,14 @@ from the process environment or a `.env` file. Defaults come from
 ```bash
 uv run ruff check             # lint
 uv run ruff format --check    # formatting
-uv run pytest                 # tests
+uv run pytest                 # Python tests
+npm ci
+npm run typecheck:frontend    # strict TypeScript check
+npm run test:frontend         # browser behavior tests
+npm run build:frontend        # emit src/sciquery/api/static/js/*.js
 ```
 
-CI runs the same three steps on push and pull request
+CI runs the same checks on push and pull request
 (`.github/workflows/ci.yml`).
 
 ## Layout

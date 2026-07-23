@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
@@ -27,12 +27,25 @@ def list_papers(
     source: str | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
+    sort_by: Literal["added", "title", "published"] = "published",
+    direction: Literal["asc", "desc"] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
     state: StateDep,
 ) -> list[PaperOut]:
-    statement = select(Paper).order_by(Paper.year.desc().nullslast(), Paper.title).limit(limit)
-    statement = statement.offset(offset)
+    sort_columns = {
+        "added": Paper.created_at,
+        "title": func.lower(Paper.title),
+        "published": Paper.year,
+    }
+    sort_column = sort_columns[sort_by]
+    primary_order = (sort_column.asc() if direction == "asc" else sort_column.desc()).nullslast()
+    statement = (
+        select(Paper)
+        .order_by(primary_order, func.lower(Paper.title).asc().nullslast(), Paper.paper_id)
+        .limit(limit)
+        .offset(offset)
+    )
     if query:
         needle = f"%{query}%"
         statement = statement.where(or_(Paper.title.ilike(needle), Paper.abstract.ilike(needle)))
@@ -101,7 +114,10 @@ def get_citations(paper_id: str, state: StateDep) -> list[dict[str, object]]:
             .limit(CITATION_LIST_CAP)
         ).all()
         titles = _title_lookup(session, [c.cited_paper_id for c in citations])
-        return [_outgoing_citation(c, titles.get(c.cited_paper_id)) for c in citations]
+        return [
+            _outgoing_citation(c, titles.get(c.cited_paper_id) if c.cited_paper_id else None)
+            for c in citations
+        ]
 
 
 @router.get("/{paper_id}/cited-by")

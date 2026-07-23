@@ -1,13 +1,15 @@
-// Minimal pub/sub so views can reach each other (e.g. "open this paper in
-// the reader") without circular imports.
-
-const handlers = new Map();
-
+// Minimal pub/sub so views can reach each other without circular imports.
+const handlers = {};
 export function on(event, fn) {
-  if (!handlers.has(event)) handlers.set(event, []);
-  handlers.get(event).push(fn);
+    const list = handlers[event];
+    if (list)
+        list.push(fn);
+    else
+        handlers[event] = [fn];
 }
-
-export function emit(event, payload) {
-  for (const fn of handlers.get(event) || []) fn(payload);
+export function emit(event, ...args) {
+    const list = handlers[event];
+    const payload = args[0];
+    for (const fn of list ?? [])
+        fn(payload);
 }
