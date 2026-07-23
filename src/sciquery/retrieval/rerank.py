@@ -8,9 +8,15 @@ Scorer = Callable[[str, list[str]], list[float]]
 
 
 class CrossEncoderReranker:
-    def __init__(self, model_name: str, scorer: Scorer | None = None) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        scorer: Scorer | None = None,
+        device: str | None = None,
+    ) -> None:
         self.model_name = model_name
         self.scorer = scorer
+        self.device = device
         self._model: object | None = None
 
     def rerank(
@@ -49,5 +55,5 @@ class CrossEncoderReranker:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(self.model_name)
+            self._model = CrossEncoder(self.model_name, device=self.device)
         return self._model
