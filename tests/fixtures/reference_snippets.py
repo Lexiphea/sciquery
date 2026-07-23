@@ -83,6 +83,25 @@ HANGING_SURNAME_INITIALS = (
     "abs/1409.4842, 2014."
 )
 
+# Unmarked initials-first entries whose physical line boundaries carry the
+# hanging-indent signal. The publication year/URL closes one entry and the next
+# author list starts on a fresh line.
+HANGING_INITIALS_FIRST_LINES = (
+    "J. Achiam, S. Adler, S. Agarwal, et al. Gpt-4 technical report.\n"
+    "arXiv preprint arXiv:2303.08774, 2023.\n"
+    "R. Agarwal, N. Vieillard, Y. Zhou, and O. Bachem. On-policy distillation of\n"
+    "language models: Learning from self-generated mistakes. In ICLR, 2024.\n"
+    "J. Ainslie, J. Lee-Thorp, and M. de Jong. Gqa: Training generalized\n"
+    "multi-query transformer models. arXiv preprint arXiv:2305.13245, 2023."
+)
+
+HANGING_APA = (
+    "Allen, J. F., Schubert, L. K., and Traum, D. R. (1995). The TRAINS project: "
+    "a case study in building a conversational planning agent. Journal of Experimental AI.\n\n"
+    "Arle, J. E., and Carlson, K. W. (2021). Medical diagnosis and treatment is "
+    "NP-complete. Journal of Experimental AI."
+)
+
 # Springer/LNCS numbered with a colon terminating the author list.
 NUMERIC_COLON_SPRINGER = (
     "1. Achiam, J., Adler, S., Agarwal, S., et al.: Gpt-4 technical report. "
@@ -100,6 +119,16 @@ ELSEVIER_COMMA = (
     "Conference on World Wide Web, 2014. "
     "[2] X. Cheng, X. Yan, Y. Lan, J. Guo, Btm: Topic modeling over short texts, "
     "in: IEEE Transactions on Knowledge and Data Engineering, 2014, pp. 928-940."
+)
+
+# Comma-delimited references where the author block uses ``and`` or contains
+# only one author, rather than the repeated comma form handled by Elsevier.
+COMMA_TITLE_FALLBACK = (
+    "[1] S. Fuller and M. FAHIMA, Importance of ICD-10, AHIMA, (2009) "
+    "[2] S. Nadathur, Maximizing the value of hospital administrative datasets, "
+    "AHR, (2010), 34(2), 216-223 "
+    "[3] S., Oramas, O., Nieto, M., Sordo, M. and X. Serra, A deep multimodal "
+    "approach for cold-start music recommendation, RecSys, (2017), 32-37"
 )
 
 # IEEE quoted-title (``I. Surname et al., "Title," in Proc. Venue, YEAR``).
