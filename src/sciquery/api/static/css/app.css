@@ -54,6 +54,12 @@
 
   --shadow-page: 0 1px 2px rgba(26, 25, 22, 0.12), 0 4px 14px rgba(26, 25, 22, 0.08);
   --shadow-float: 0 10px 34px rgba(26, 25, 22, 0.16);
+
+  /* Motion: paper settling onto a desk. Short, decelerating, never springy.
+     Everything that moves uses these two durations; see the motion section. */
+  --dur-1: 120ms;           /* acknowledgements: menus, scrim, hovers */
+  --dur-2: 180ms;           /* surfaces arriving: drawer, panels, cards, views */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -969,8 +975,12 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 /* ---------- drawer / scrim / toast ---------- */
 
-.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(20, 18, 14, 0.4); opacity: 0; transition: opacity 0.16s ease; }
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(20, 18, 14, 0.4); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .scrim.show { opacity: 1; }
+/* The scrim, drawer and toast are unhidden and given .show in the same style
+   recalc, so the pre-change style is display:none and a plain transition has
+   nothing to start from. @starting-style supplies that first frame. */
+@starting-style { .scrim.show { opacity: 0; } }
 
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 41;
@@ -978,9 +988,10 @@ details.marginalia > summary:hover { color: var(--muted); }
   display: flex; flex-direction: column;
   background: var(--paper); border-left: 1px solid var(--hair-strong);
   box-shadow: var(--shadow-float);
-  transform: translateX(100%); transition: transform 0.2s ease;
+  transform: translateX(100%); transition: transform var(--dur-2) var(--ease-out);
 }
 .drawer.show { transform: translateX(0); }
+@starting-style { .drawer.show { transform: translateX(100%); } }
 .drawer-head { flex: none; padding: 18px 20px 12px; border-bottom: 1px solid var(--hair); }
 .drawer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .drawer-title { margin: 0 0 5px; font-family: var(--serif); font-size: 18px; font-weight: 600; line-height: 1.3; }
@@ -1020,9 +1031,51 @@ details.marginalia > summary:hover { color: var(--muted); }
   border-radius: 6px; font-size: 12.5px;
   box-shadow: var(--shadow-float);
   opacity: 0; pointer-events: none;
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+@starting-style { .toast.show { opacity: 0; transform: translateX(-50%) translateY(10px); } }
+
+/* ---------- motion ---------- */
+
+/* Two techniques, and which one applies is decided by how the view shows the
+   element:
+   - `hidden` toggles (menus, graph panel) and freshly inserted nodes (chat
+     turns, answer cards) use @keyframes — an animation runs whenever an
+     element enters the render tree, which is exactly the entrance we want.
+   - `.show` class toggles (drawer, scrim, toast) use a transition plus
+     @starting-style, so they can also animate back out symmetrically.
+   Everything here is off under prefers-reduced-motion, at the end of the file. */
+
+@keyframes settle-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes menu-in { from { opacity: 0; transform: scale(0.97) translateY(-3px); } }
+@keyframes panel-in { from { opacity: 0; transform: translateX(12px); } }
+
+/* Chat turns. The .turn element is inserted once; streaming deltas only rewrite
+   .turn-a inside it, so this never re-runs on the hot path. `.settled` is added
+   by app.ts when a view is hidden, so returning to a view does not replay the
+   entrance of content that was already there. */
+.turn:not(.settled) { animation: settle-in var(--dur-2) var(--ease-out); }
+
+/* Ask results: the answer, the honest no-answer, and error cards. */
+.ask-result :is(.answer-block, .no-answer, .error-state):not(.settled) {
+  animation: settle-in var(--dur-2) var(--ease-out);
+}
+
+/* Menus scale up out of the corner they are anchored to. */
+.suggest { transform-origin: top center; }
+.paper-menu, .chat-history-menu { transform-origin: top right; }
+.suggest:not([hidden]) { animation: menu-in var(--dur-1) var(--ease-out); }
+
+/* Graph node detail panel (entrance only — graph.ts owns the close). */
+.graph-panel:not([hidden]) { animation: panel-in var(--dur-2) var(--ease-out); }
+
+/* View switching: a quiet crossfade. app.ts wraps the swap in
+   document.startViewTransition() where it exists. */
+::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: var(--dur-2);
+  animation-timing-function: var(--ease-out);
+}
 
 /* ---------- responsive ---------- */
 
@@ -1035,7 +1088,7 @@ details.marginalia > summary:hover { color: var(--muted); }
     position: fixed; top: 0; bottom: 0; z-index: 45;
     width: min(340px, 88vw);
     box-shadow: var(--shadow-float);
-    transition: transform 0.2s ease;
+    transition: transform var(--dur-2) var(--ease-out);
   }
   .view-read .library { left: 0; transform: translateX(-100%); }
   .view-read .chat { right: 0; transform: translateX(100%); width: min(400px, 92vw); }
@@ -1066,4 +1119,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   .spinner { animation-duration: 1.6s; }
   .progress-fill { background-image: none; animation: none; transition: none; }
   .pdf-page.flash, .source-row.flash { animation: none; }
+  .turn:not(.settled), .ask-result :is(.answer-block, .no-answer, .error-state):not(.settled),
+  .suggest:not([hidden]), .graph-panel:not([hidden]) { animation: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

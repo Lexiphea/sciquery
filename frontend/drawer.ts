@@ -44,7 +44,9 @@ export async function openPaperDrawer(paperId: string): Promise<void> {
     lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     drawer.hidden = false;
     scrim.push(closeDrawer);
-    requestAnimationFrame(() => drawer.classList.add("show"));
+    // .show goes on immediately: the slide-in is a transition out of
+    // @starting-style, so it does not need the class to land a frame later.
+    drawer.classList.add("show");
   }
   drawer.innerHTML =
     '<div class="drawer-head"><div class="drawer-top"><div class="state-quiet">' +
