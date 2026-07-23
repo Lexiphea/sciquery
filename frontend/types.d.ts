@@ -8,6 +8,7 @@ export interface PaperSummary {
   year?: number | null;
   venue?: string | null;
   source?: string | null;
+  doi?: string | null;
 }
 
 export interface UploadResult {

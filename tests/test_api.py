@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import sciquery.api.container as container_module
+import sciquery.api.routes.papers as papers_module
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.middleware import IdempotencyMiddleware
@@ -226,6 +227,83 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/p1/citations").json()[0]["cited_paper_id"] == "p2"
     assert api_world.client.get("/papers/p1/cited-by").json()[0]["citing_paper_id"] == "p3"
     assert api_world.client.get("/papers/missing").status_code == 404
+
+
+def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
+    response = api_world.client.patch(
+        "/papers/p1",
+        json={
+            "title": "  A Better Title  ",
+            "authors": [" Ada Lovelace ", "", "Grace Hopper"],
+            "year": 2026,
+            "venue": "  Journal of Useful Tests  ",
+            "doi": "  10.1000/example  ",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "A Better Title"
+    assert response.json()["authors"] == ["Ada Lovelace", "Grace Hopper"]
+    assert response.json()["year"] == 2026
+    assert response.json()["venue"] == "Journal of Useful Tests"
+    assert response.json()["doi"] == "10.1000/example"
+    assert api_world.client.get("/papers/p1").json()["title"] == "A Better Title"
+    assert isinstance(api_world.state.active_graph, NetworkXKnowledgeGraph)
+    assert api_world.state.active_graph.graph.nodes["p1"]["year"] == 2026
+    assert api_world.state.active_graph.graph.nodes["p1"]["title"] == "A Better Title"
+    assert api_world.client.patch("/papers/p1", json={"title": "   "}).status_code == 422
+    assert api_world.client.patch("/papers/p1", json={}).status_code == 422
+    assert api_world.client.patch("/papers/missing", json={"title": "Title"}).status_code == 404
+
+
+def test_paper_can_be_deleted_with_related_data(api_world: ApiWorld) -> None:
+    content = b"%PDF-1.4\ndelete me\n%%EOF"
+    pdf_hash = api_world.state.blob_store.put(content)
+    with api_world.session_factory() as session:
+        session.get(Paper, "p1").pdf_hash = pdf_hash
+        session.commit()
+
+    response = api_world.client.delete("/papers/p1")
+
+    assert response.status_code == 204
+    assert api_world.client.get("/papers/p1").status_code == 404
+    assert not api_world.state.blob_store.exists(pdf_hash)
+    assert isinstance(api_world.state.active_graph, NetworkXKnowledgeGraph)
+    assert "p1" not in api_world.state.active_graph.graph
+    with api_world.session_factory() as session:
+        assert session.scalar(select(Chunk).where(Chunk.paper_id == "p1")) is None
+        assert session.scalar(select(Conversation).where(Conversation.paper_id == "p1")) is None
+        incoming = session.scalar(select(Citation).where(Citation.citing_paper_id == "p3"))
+        assert incoming is not None
+        assert incoming.cited_paper_id is None
+    assert api_world.client.delete("/papers/p1").status_code == 204
+
+
+def test_deleting_paper_keeps_shared_pdf_blob(api_world: ApiWorld) -> None:
+    content = b"%PDF-1.4\nshared\n%%EOF"
+    pdf_hash = api_world.state.blob_store.put(content)
+    with api_world.session_factory() as session:
+        session.get(Paper, "p1").pdf_hash = pdf_hash
+        session.get(Paper, "p2").pdf_hash = pdf_hash
+        session.commit()
+
+    response = api_world.client.delete("/papers/p1")
+
+    assert response.status_code == 204
+    assert api_world.state.blob_store.exists(pdf_hash)
+    assert api_world.client.get("/papers/p2/pdf").content == content
+
+
+def test_paper_delete_stays_successful_when_index_rebuild_fails(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_rebuild(_state: AppState) -> None:
+        raise RuntimeError("index rebuild failed")
+
+    monkeypatch.setattr(papers_module, "rebuild_ingestion_indexes", fail_rebuild)
+
+    assert api_world.client.delete("/papers/p2").status_code == 204
+    assert api_world.client.get("/papers/p2").status_code == 404
 
 
 def test_papers_can_be_sorted_in_both_directions(api_world: ApiWorld) -> None:

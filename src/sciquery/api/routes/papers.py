@@ -1,19 +1,31 @@
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
-from sqlalchemy import func, or_, select
+from fastapi.responses import FileResponse, Response
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
-from sciquery.models import Chunk, Citation, Paper
-from sciquery.schemas import ChunkOut, PaperOut
+from sciquery.ingestion.pipeline import rebuild_ingestion_indexes
+from sciquery.models import (
+    Chunk,
+    Citation,
+    Conversation,
+    ConversationMessage,
+    Paper,
+    PaperVersion,
+    ParserRun,
+    SourceRecord,
+)
+from sciquery.schemas import ChunkOut, PaperOut, PaperUpdate
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 StateDep = Annotated[AppState, Depends(get_state)]
+logger = logging.getLogger(__name__)
 
 # Detail views list a paper's near neighbourhood, not its whole history; cap the
 # rows so a heavily cited paper cannot return an unbounded payload.
@@ -67,6 +79,88 @@ def get_paper(paper_id: str, state: StateDep) -> PaperOut:
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
         return _paper_out(paper)
+
+
+@router.patch("/{paper_id}", response_model=PaperOut)
+def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOut:
+    fields = update.model_fields_set
+    if not fields:
+        raise HTTPException(status_code=422, detail="No paper details were provided")
+    if "title" in fields and (update.title is None or not update.title.strip()):
+        raise HTTPException(status_code=422, detail="Paper title cannot be blank")
+    with state.session_factory() as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        if "title" in fields and update.title is not None:
+            paper.title = update.title.strip()
+        if "authors" in fields:
+            paper.authors = [author.strip() for author in (update.authors or []) if author.strip()]
+        if "year" in fields:
+            paper.year = update.year
+        if "venue" in fields:
+            paper.venue = update.venue.strip() if update.venue and update.venue.strip() else None
+        if "doi" in fields:
+            paper.doi = update.doi.strip() if update.doi and update.doi.strip() else None
+        session.commit()
+        session.refresh(paper)
+        if state.active_graph is not None:
+            state.active_graph.add_paper_node(
+                paper_id,
+                title=paper.title,
+                year=paper.year,
+                venue=paper.venue,
+                doi=paper.doi,
+            )
+        return _paper_out(paper)
+
+
+@router.delete("/{paper_id}", status_code=204, response_class=Response)
+def delete_paper(paper_id: str, state: StateDep) -> Response:
+    with state.session_factory() as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            return Response(status_code=204)
+        pdf_hash = paper.pdf_hash
+        conversation_ids = select(Conversation.id).where(Conversation.paper_id == paper_id)
+        session.execute(
+            delete(ConversationMessage).where(
+                ConversationMessage.conversation_id.in_(conversation_ids)
+            )
+        )
+        session.execute(delete(Conversation).where(Conversation.paper_id == paper_id))
+        session.execute(delete(PaperVersion).where(PaperVersion.paper_id == paper_id))
+        session.execute(delete(SourceRecord).where(SourceRecord.paper_id == paper_id))
+        session.execute(delete(ParserRun).where(ParserRun.paper_id == paper_id))
+        session.execute(delete(Chunk).where(Chunk.paper_id == paper_id))
+        session.execute(delete(Citation).where(Citation.citing_paper_id == paper_id))
+        session.execute(
+            update(Citation).where(Citation.cited_paper_id == paper_id).values(cited_paper_id=None)
+        )
+        session.delete(paper)
+        session.flush()
+        pdf_still_used = bool(
+            pdf_hash
+            and session.scalar(
+                select(func.count()).select_from(Paper).where(Paper.pdf_hash == pdf_hash)
+            )
+        )
+        session.commit()
+
+    try:
+        if pdf_hash and not pdf_still_used:
+            state.blob_store.path_for(pdf_hash).unlink(missing_ok=True)
+    except Exception:
+        logger.exception("Paper %s was deleted, but its PDF cleanup failed", paper_id)
+    try:
+        rebuild_ingestion_indexes(state)
+    except Exception:
+        logger.exception("Paper %s was deleted, but its index rebuild failed", paper_id)
+    try:
+        state.rebuild_graph()
+    except Exception:
+        logger.exception("Paper %s was deleted, but its graph rebuild failed", paper_id)
+    return Response(status_code=204)
 
 
 @router.get("/{paper_id}/pdf")

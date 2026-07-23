@@ -67,6 +67,7 @@ function parsePaper(value: unknown): PaperSummary | null {
         year: typeof item.year === "number" ? item.year : null,
         venue: typeof item.venue === "string" ? item.venue : null,
         source: typeof item.source === "string" ? item.source : null,
+        doi: typeof item.doi === "string" ? item.doi : null,
     };
 }
 function parsePapers(value: unknown): PaperSummary[] { return Array.isArray(value) ? value.map(parsePaper).filter((p): p is PaperSummary => p !== null) : []; }
@@ -125,7 +126,7 @@ function parseCreatedConversation(value: unknown): { id: string } {
     return { id: item.id };
 }
 import { api, headOk, forgetHead, sseStream, ApiError } from "./api.js";
-import { $, el, esc, debounce, authorsLine, scrim, toast } from "./dom.js";
+import { $, el, esc, debounce, authorsLine, scrim, statusLine, toast } from "./dom.js";
 import { renderMarkdown } from "./md.js";
 import { Worklog } from "./worklog.js";
 import { wireDropzone } from "./upload.js";
@@ -215,6 +216,10 @@ function relTime(iso?: string): string {
 let libToken = 0; // discard out-of-order library search responses
 let librarySort: LibrarySort = "added";
 let libraryDirection: SortDirection = "desc";
+let openPaperMenu: HTMLElement | null = null;
+let openPaperMenuButton: HTMLButtonElement | null = null;
+let paperEditorReturnFocus: HTMLButtonElement | null = null;
+let paperEditToken = 0;
 const defaultSortDirections: Record<LibrarySort, SortDirection> = { added: "desc", title: "asc", published: "desc" };
 function libraryPath(query?: string): string {
     const params = new URLSearchParams({
@@ -275,16 +280,43 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
         return;
     }
     for (const p of papers) {
-        const item = el('<button type="button" class="lib-item" role="option" aria-selected="false">' +
+        const row = el('<div class="lib-item-wrap" role="listitem"></div>');
+        const item = el('<button type="button" class="lib-item">' +
             '<span class="li-title">' + esc(p.title || p.paper_id) + "</span>" +
             '<span class="li-sub">' +
             esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
             "</span></button>");
+        const menuButton = el<HTMLButtonElement>('<button type="button" class="lib-item-menu-button" title="Paper options" ' +
+            'aria-label="Options for ' + esc(p.title || p.paper_id) + '" aria-haspopup="true" aria-expanded="false">⋮</button>');
+        const menu = el('<div class="suggest paper-menu" role="menu" hidden>' +
+            '<button type="button" role="menuitem">Edit details</button>' +
+            '<a role="menuitem" target="_blank" rel="noopener">Open PDF in new tab</a>' +
+            '<button type="button" class="paper-delete" role="menuitem">Delete paper</button></div>');
         item.dataset.paperId = p.paper_id;
         if (p.paper_id === focusedId)
-            item.setAttribute("aria-selected", "true");
+            item.setAttribute("aria-current", "true");
         item.addEventListener("click", () => requestFocus(p.paper_id, p));
-        list.appendChild(item);
+        menuButton.addEventListener("click", (event) => {
+            event.stopPropagation();
+            togglePaperMenu(menu, menuButton);
+        });
+        menu.querySelector<HTMLButtonElement>("button")?.addEventListener("click", () => {
+            paperEditorReturnFocus = menuButton;
+            closePaperMenu();
+            openPaperEditor(p);
+        });
+        const openPdf = menu.querySelector<HTMLAnchorElement>("a");
+        if (openPdf) {
+            openPdf.href = "/papers/" + encodeURIComponent(p.paper_id) + "/pdf";
+            openPdf.addEventListener("click", () => closePaperMenu());
+        }
+        menu.querySelector<HTMLButtonElement>(".paper-delete")?.addEventListener("click", () => {
+            closePaperMenu();
+            deletePaper(p);
+        });
+        menu.addEventListener("keydown", (event) => handlePaperMenuKeydown(event, menu));
+        row.append(item, menuButton, menu);
+        list.appendChild(row);
         markPdfBadge(item, p.paper_id);
     }
 }
@@ -297,7 +329,8 @@ async function markPdfBadge(item: HTMLElement, paperId: string): Promise<void> {
 }
 function markSelected() {
     $("lib-list").querySelectorAll<HTMLElement>(".lib-item").forEach((i) => {
-        i.setAttribute("aria-selected", String(i.dataset.paperId === focusedId));
+        if (i.dataset.paperId === focusedId) i.setAttribute("aria-current", "true");
+        else i.removeAttribute("aria-current");
     });
 }
 // =====================================================================
@@ -306,6 +339,128 @@ function markSelected() {
 // Switching focus while a stream is running aborts it — that is the only
 // destructive part (transcripts themselves persist per paper), so it is the
 // only case that asks first.
+function closePaperMenu(restoreFocus = false): void {
+    if (!openPaperMenu) return;
+    openPaperMenu.hidden = true;
+    openPaperMenuButton?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) openPaperMenuButton?.focus();
+    openPaperMenu = null;
+    openPaperMenuButton = null;
+}
+function togglePaperMenu(menu: HTMLElement, button: HTMLButtonElement): void {
+    if (openPaperMenu === menu) {
+        closePaperMenu(true);
+        return;
+    }
+    closePaperMenu();
+    openPaperMenu = menu;
+    openPaperMenuButton = button;
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    menu.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+}
+function handlePaperMenuKeydown(event: KeyboardEvent, menu: HTMLElement): void {
+    const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
+    const active = document.activeElement;
+    const current = active instanceof HTMLElement ? items.indexOf(active) : -1;
+    if (event.key === "Escape") {
+        event.preventDefault();
+        closePaperMenu(true);
+    }
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const offset = event.key === "ArrowDown" ? 1 : -1;
+        items[(current + offset + items.length) % items.length]?.focus();
+    }
+}
+function openPaperEditor(paper: PaperSummary): void {
+    paperEditToken += 1;
+    $<HTMLInputElement>("paper-edit-id").value = paper.paper_id;
+    $<HTMLInputElement>("paper-edit-title").value = paper.title || "";
+    $<HTMLInputElement>("paper-edit-authors").value = (paper.authors || []).join(", ");
+    $<HTMLInputElement>("paper-edit-year").value = paper.year ? String(paper.year) : "";
+    $<HTMLInputElement>("paper-edit-venue").value = paper.venue || "";
+    $<HTMLInputElement>("paper-edit-doi").value = paper.doi || "";
+    $("paper-edit-status").textContent = "";
+    $<HTMLButtonElement>("paper-edit-save").disabled = false;
+    const dialog = $<HTMLDialogElement>("paper-edit-dialog");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    $<HTMLInputElement>("paper-edit-title").focus();
+}
+function closePaperEditor(): void {
+    paperEditToken += 1;
+    const dialog = $<HTMLDialogElement>("paper-edit-dialog");
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+    paperEditorReturnFocus?.focus();
+    paperEditorReturnFocus = null;
+}
+async function savePaperDetails(): Promise<void> {
+    const token = paperEditToken;
+    const paperId = $<HTMLInputElement>("paper-edit-id").value;
+    const title = $<HTMLInputElement>("paper-edit-title").value.trim();
+    const yearValue = $<HTMLInputElement>("paper-edit-year").value;
+    if (!paperId || !title) return;
+    const save = $<HTMLButtonElement>("paper-edit-save");
+    save.disabled = true;
+    statusLine($("paper-edit-status"), "Saving…");
+    try {
+        const updated = parsePaper(await api<unknown>("/papers/" + encodeURIComponent(paperId), {
+            method: "PATCH",
+            body: {
+                title,
+                authors: $<HTMLInputElement>("paper-edit-authors").value.split(",").map((author) => author.trim()).filter(Boolean),
+                year: yearValue ? Number(yearValue) : null,
+                venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
+                doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
+            },
+        }));
+        if (!updated) throw new Error("The server returned an invalid paper.");
+        if (focusedId === paperId) {
+            focusedMeta = updated;
+            $("reader-title").textContent = updated.title;
+        }
+        if (token === paperEditToken) closePaperEditor();
+        await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+        toast("Paper details saved.");
+    }
+    catch (error) {
+        if (token === paperEditToken)
+            statusLine($("paper-edit-status"), errorMessage(error), "error");
+    }
+    finally {
+        if (token === paperEditToken) save.disabled = false;
+    }
+}
+async function deletePaper(paper: PaperSummary): Promise<void> {
+    const title = paper.title || paper.paper_id;
+    if (!window.confirm("Delete “" + title + "” and its stored PDF? This cannot be undone.")) return;
+    const item = Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item"))
+        .find((candidate) => candidate.dataset.paperId === paper.paper_id);
+    item?.closest(".lib-item-wrap")?.remove();
+    try {
+        await api("/papers/" + encodeURIComponent(paper.paper_id), { method: "DELETE" });
+        chats.delete(paper.paper_id);
+        if (focusedId === paper.paper_id) {
+            focusedId = null;
+            focusedMeta = null;
+            try { localStorage.removeItem("sciquery.read.paper"); } catch { /* private mode */ }
+            clearViewer();
+            const readerTitle = $("reader-title");
+            readerTitle.textContent = "No paper focused";
+            readerTitle.classList.remove("focused");
+            readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
+        }
+        toast("Paper deleted.");
+    }
+    catch (error) {
+        toast("Could not delete the paper: " + errorMessage(error));
+    }
+    finally {
+        await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    }
+}
 function requestFocus(paperId: string, meta?: PaperSummary): void {
     if (paperId === focusedId) {
         closeOverlays();
@@ -329,6 +484,7 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
     catch { /* private mode */ }
     markSelected();
     closeOverlays();
+    closePaperMenu();
     const title = $("reader-title");
     title.textContent = (meta && meta.title) || paperId;
     title.classList.add("focused");
@@ -1207,9 +1363,21 @@ export function init() {
     $("chat-input").addEventListener("input", (e) => { if (e.target instanceof HTMLTextAreaElement) autosize(e.target); });
     $("chat-clear").addEventListener("click", () => startNewConversation());
     $("chat-history").addEventListener("click", (e) => { e.stopPropagation(); toggleHistoryMenu(); });
+    $("paper-edit-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        savePaperDetails();
+    });
+    $("paper-edit-close").addEventListener("click", () => closePaperEditor());
+    $("paper-edit-cancel").addEventListener("click", () => closePaperEditor());
     document.addEventListener("click", (e) => {
-        if (!$("chat-history-menu").hidden && e.target instanceof Node && !$("chat-history-wrap").contains(e.target))
+        if (e.target instanceof Node && !$("chat-history-menu").hidden && !$("chat-history-wrap").contains(e.target))
             closeHistoryMenu();
+        if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target))
+            closePaperMenu();
+    });
+    document.addEventListener("focusin", (e) => {
+        if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target))
+            closePaperMenu();
     });
     $("zoom-in").addEventListener("click", () => rescale(currentScale * 1.2, false));
     $("zoom-out").addEventListener("click", () => rescale(currentScale / 1.2, false));
