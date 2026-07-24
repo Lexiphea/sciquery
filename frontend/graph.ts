@@ -908,7 +908,11 @@ function updateAltitude(fromZoom = false) {
   // patch of screen: seed the occupancy list with them and node labels yield
   // instead of striking through them. Above it they are faint tags and don't.
   if (k < K_HIGH) {
-    const hfs = k < K_LOW ? 16 : 13;
+    // Font sizes must track the .hull-label rules in app.css, which drop to
+    // 12/11px under @media (max-width: 640px) — reserving the desktop rect on
+    // a narrow stage over-suppresses node labels by a third.
+    const narrow = window.matchMedia("(max-width: 640px)").matches;
+    const hfs = k < K_LOW ? (narrow ? 12 : 16) : narrow ? 11 : 13;
     for (const h of hullFrame) {
       const chars = (G.clusterLabelMap.get(h.cluster) || "").length;
       if (!chars) continue;
