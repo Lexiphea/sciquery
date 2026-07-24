@@ -440,6 +440,7 @@ def _cited_by_count(session: Session, paper_id: str) -> int | None:
         select(SourceRecord.raw_payload)
         .where(SourceRecord.paper_id == paper_id)
         .order_by(SourceRecord.fetched_at.desc())
+        .limit(10)
     ).all()
     for payload in payloads:
         count = payload.get("cited_by_count") if isinstance(payload, dict) else None
