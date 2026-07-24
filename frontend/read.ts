@@ -133,6 +133,7 @@ function parsePaper(value: unknown): PaperSummary | null {
     venue: typeof item.venue === "string" ? item.venue : null,
     source: typeof item.source === "string" ? item.source : null,
     doi: typeof item.doi === "string" ? item.doi : null,
+    arxiv_id: typeof item.arxiv_id === "string" ? item.arxiv_id : null,
   };
 }
 function parsePapers(value: unknown): PaperSummary[] {
@@ -228,7 +229,7 @@ function parseCreatedConversation(value: unknown): { id: string } {
 }
 
 import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
-import { $, authorsLine, busyLine, debounce, el, esc, scrim, skeleton, statusLine, toast } from "./dom.js";
+import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
@@ -317,14 +318,53 @@ let openPaperMenuButton: HTMLButtonElement | null = null;
 let paperEditorReturnFocus: HTMLButtonElement | null = null;
 let paperEditToken = 0;
 const defaultSortDirections: Record<LibrarySort, SortDirection> = { added: "desc", title: "asc", published: "desc" };
-function libraryPath(query?: string): string {
+// The list endpoint is paged, not capped: one page is what a panel can show
+// without pretending to be a table, and `libraryComplete` records whether the
+// server had more to give. A short page is the end of the corpus.
+const LIB_PAGE = 50;
+let libraryComplete = false;
+let libraryOffset = 0; // rows fetched so far — the cursor for "show more"
+let libraryMoreBusy = false;
+function libraryYears(): { min: number | null; max: number | null } {
+  return {
+    min: num($<HTMLInputElement>("lib-year-min").value),
+    max: num($<HTMLInputElement>("lib-year-max").value),
+  };
+}
+function libraryFiltered(): boolean {
+  const years = libraryYears();
+  return !!libraryQuery() || years.min !== null || years.max !== null;
+}
+function libraryPath(query?: string, offset = 0): string {
   const params = new URLSearchParams({
-    limit: "50",
+    limit: String(LIB_PAGE),
     sort_by: librarySort,
     direction: libraryDirection,
   });
+  if (offset) params.set("offset", String(offset));
   if (query) params.set("query", query);
+  const years = libraryYears();
+  if (years.min !== null) params.set("year_min", String(years.min));
+  if (years.max !== null) params.set("year_max", String(years.max));
   return "/papers?" + params.toString();
+}
+// The count line is the whole answer to "is this everything?", so it says which
+// of the two it is rather than leaving a round 50 to be read as a total.
+export function libraryCountLine(shown: number, complete: boolean, filtered: boolean): string {
+  if (!shown) return complete ? (filtered ? "no matches" : "no papers") : "";
+  const noun = shown === 1 ? "paper" : "papers";
+  if (!complete) return shown + " " + noun + " shown · more to load";
+  return shown + " " + noun + (filtered ? " matching" : "");
+}
+function updateLibraryCount(): void {
+  const shown = $("lib-list").querySelectorAll(".lib-item").length;
+  $("lib-count").textContent = libraryCountLine(shown, libraryComplete, libraryFiltered());
+}
+// The fold stays shut once a filter is set unless it says so on its summary.
+function updateFilterSummary(): void {
+  const years = libraryYears();
+  const label = years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
+  $("lib-filters-active").textContent = label;
 }
 function updateSortButtons() {
   document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
@@ -380,18 +420,33 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
   pdfBadgeObserver?.disconnect();
   list.removeAttribute("aria-busy");
   list.innerHTML = "";
+  libraryOffset = papers.length;
+  libraryComplete = papers.length < LIB_PAGE;
   if (!papers.length) {
+    const years = libraryYears();
+    const range = years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
     list.appendChild(
       el(
         '<div class="lib-empty">' +
-          (query
-            ? "No papers match “" + esc(query) + "”."
+          (query || range
+            ? "No papers match " +
+              [query ? "“" + esc(query) + "”" : "", range ? "the years " + esc(range) : ""]
+                .filter(Boolean)
+                .join(" in ") +
+              "."
             : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
           "</div>",
       ),
     );
+    updateLibraryCount();
     return;
   }
+  appendLibrary(papers);
+}
+// Appending is what "show more" does; the reset path uses it too so a row is
+// built exactly one way.
+function appendLibrary(papers: PaperSummary[]): void {
+  const list = $("lib-list");
   for (const p of papers) {
     const row = el('<div class="lib-item-wrap" role="listitem"></div>');
     const item = el(
@@ -411,7 +466,8 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
     );
     const menu = el(
       '<div class="suggest paper-menu" role="menu" hidden>' +
-        '<button type="button" role="menuitem">Edit details</button>' +
+        '<button type="button" class="paper-edit" role="menuitem">Edit details</button>' +
+        '<button type="button" class="paper-refetch" role="menuitem">Re-fetch metadata</button>' +
         '<a role="menuitem" target="_blank" rel="noopener">Open PDF in new tab</a>' +
         '<button type="button" class="paper-delete" role="menuitem">Delete paper</button></div>',
     );
@@ -422,11 +478,13 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
       event.stopPropagation();
       togglePaperMenu(menu, menuButton);
     });
-    menu.querySelector<HTMLButtonElement>("button")?.addEventListener("click", () => {
+    menu.querySelector<HTMLButtonElement>(".paper-edit")?.addEventListener("click", () => {
       paperEditorReturnFocus = menuButton;
       closePaperMenu();
       openPaperEditor(p);
     });
+    const refetch = menu.querySelector<HTMLButtonElement>(".paper-refetch");
+    refetch?.addEventListener("click", () => void refetchMetadata(p, menu, refetch));
     const openPdf = menu.querySelector<HTMLAnchorElement>("a");
     if (openPdf) {
       openPdf.href = "/papers/" + encodeURIComponent(p.paper_id) + "/pdf";
@@ -440,6 +498,46 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
     row.append(item, menuButton, menu);
     list.appendChild(row);
     queuePdfBadge(item, p.paper_id);
+  }
+  renderMoreRow();
+  updateLibraryCount();
+}
+// The "show more" row lives at the end of the list, in the scroll, where a
+// reader who has run out of rows is actually looking.
+function renderMoreRow(): void {
+  const list = $("lib-list");
+  list.querySelector(".lib-more-row")?.remove();
+  if (libraryComplete) return;
+  const row = el('<div class="lib-more-row" role="listitem"></div>');
+  const button = el<HTMLButtonElement>('<button type="button" class="lib-more">Show more</button>');
+  button.addEventListener("click", () => void loadMoreLibrary());
+  row.appendChild(button);
+  list.appendChild(row);
+}
+// Paging appends: the rows already read stay where they were, and a failed page
+// leaves the list intact with a retry in the row that asked for it.
+async function loadMoreLibrary(): Promise<void> {
+  if (libraryMoreBusy || libraryComplete) return;
+  libraryMoreBusy = true;
+  const token = libToken;
+  const row = $("lib-list").querySelector<HTMLElement>(".lib-more-row");
+  if (row) row.innerHTML = busyLine("loading more…");
+  try {
+    const papers = parsePapers(await api<unknown>(libraryPath(libraryQuery(), libraryOffset)));
+    if (token !== libToken) return;
+    libraryOffset += papers.length;
+    libraryComplete = papers.length < LIB_PAGE;
+    appendLibrary(papers);
+  } catch (error) {
+    if (token !== libToken) return;
+    if (row) {
+      row.innerHTML = '<span class="lib-more-err">Could not load more. ' + esc(errorMessage(error)) + "</span>";
+      const retry = el<HTMLButtonElement>('<button type="button" class="lib-more">Retry</button>');
+      retry.addEventListener("click", () => void loadMoreLibrary());
+      row.appendChild(retry);
+    }
+  } finally {
+    libraryMoreBusy = false;
   }
 }
 let pdfBadgeObserver: IntersectionObserver | null | undefined;
@@ -524,6 +622,7 @@ function openPaperEditor(paper: PaperSummary): void {
   $<HTMLInputElement>("paper-edit-year").value = paper.year ? String(paper.year) : "";
   $<HTMLInputElement>("paper-edit-venue").value = paper.venue || "";
   $<HTMLInputElement>("paper-edit-doi").value = paper.doi || "";
+  $<HTMLInputElement>("paper-edit-arxiv").value = paper.arxiv_id || "";
   $("paper-edit-status").textContent = "";
   $<HTMLButtonElement>("paper-edit-save").disabled = false;
   const dialog = $<HTMLDialogElement>("paper-edit-dialog");
@@ -539,12 +638,102 @@ function closePaperEditor(): void {
   paperEditorReturnFocus?.focus();
   paperEditorReturnFocus = null;
 }
+// arXiv ids come in as many shapes as the places they are copied from: a bare
+// id, an abs/pdf URL, an "arXiv:" prefix. Strip the wrapper, then check the
+// loose shape — the server owns identity and conflict, this only catches the
+// paste that was never an arXiv id at all.
+const ARXIV_MODERN = /^\d{4}\.\d{4,5}(v\d+)?$/;
+const ARXIV_LEGACY = /^[a-z-]+(\.[a-z-]{2,})?\/\d{7}(v\d+)?$/;
+export function normalizeArxivId(value: string): string | null {
+  const id = value
+    .trim()
+    .toLowerCase()
+    .replace(/^(https?:\/\/)?(www\.)?arxiv\.org\/(abs|pdf)\//, "")
+    .replace(/^arxiv:/, "")
+    .replace(/\.pdf$/, "");
+  return ARXIV_MODERN.test(id) || ARXIV_LEGACY.test(id) ? id : null;
+}
+// ---------- enrichment diffs ----------
+// Re-fetching metadata is a request whose whole point is invisible: fields
+// change in a record the reader is not looking at. So the outcome is reported as
+// a diff of the fields that actually moved, never as a bare "done".
+const ENRICH_FIELDS: ReadonlyArray<readonly [string, (p: PaperSummary) => unknown]> = [
+  ["title", (p) => p.title],
+  ["authors", (p) => (p.authors || []).join(", ")],
+  ["year", (p) => p.year],
+  ["venue", (p) => p.venue],
+  ["DOI", (p) => p.doi],
+  ["arXiv ID", (p) => p.arxiv_id],
+  ["source", (p) => p.source],
+];
+function fieldValue(value: unknown): string {
+  return value == null ? "" : String(value).trim();
+}
+export function changedFields(before: PaperSummary, after: PaperSummary): string[] {
+  return ENRICH_FIELDS.filter(([, read]) => fieldValue(read(before)) !== fieldValue(read(after))).map(
+    ([label]) => label,
+  );
+}
+// Two names, then a count: enough to know what moved without a toast that reads
+// like a changelog.
+export function fieldSummary(fields: string[]): string {
+  const rest = fields.length - 2;
+  return fields.slice(0, 2).join(", ") + (rest > 0 ? ", +" + rest + " field" + (rest === 1 ? "" : "s") : "");
+}
+export function enrichSummary(before: PaperSummary, after: PaperSummary): string {
+  const changed = changedFields(before, after);
+  return changed.length ? "Updated " + fieldSummary(changed) + "." : "No changes found.";
+}
+// The ⋮ menu's re-fetch: the request runs with the menu open and the item
+// disabled, so the gesture has a visible home while it waits.
+async function refetchMetadata(paper: PaperSummary, menu: HTMLElement, item: HTMLButtonElement): Promise<void> {
+  if (item.disabled) return;
+  item.disabled = true;
+  const busy = el(busyLine("re-fetching…"));
+  menu.appendChild(busy);
+  try {
+    const updated = parsePaper(
+      await api<unknown>("/papers/" + encodeURIComponent(paper.paper_id) + "/enrich", { method: "POST" }),
+    );
+    if (!updated) throw new Error("The server returned an invalid paper.");
+    if (focusedId === paper.paper_id) $("reader-title").textContent = updated.title;
+    closePaperMenu();
+    await loadLibrary(libraryQuery());
+    toast(enrichSummary(paper, updated));
+  } catch (error) {
+    busy.remove();
+    item.disabled = false;
+    toast("Could not re-fetch metadata: " + errorMessage(error));
+  }
+}
 async function savePaperDetails(): Promise<void> {
   const token = paperEditToken;
   const paperId = $<HTMLInputElement>("paper-edit-id").value;
   const title = $<HTMLInputElement>("paper-edit-title").value.trim();
   const yearValue = $<HTMLInputElement>("paper-edit-year").value;
   if (!paperId || !title) return;
+  const arxivInput = $<HTMLInputElement>("paper-edit-arxiv");
+  const arxivRaw = arxivInput.value.trim();
+  const arxivId = arxivRaw ? normalizeArxivId(arxivRaw) : null;
+  if (arxivRaw && !arxivId) {
+    statusLine($("paper-edit-status"), "That does not look like an arXiv ID — try 2304.11060.", "error");
+    arxivInput.focus();
+    return;
+  }
+  // What the form says, as a paper record: the PATCH body and the yardstick for
+  // whatever the server's own enrichment sends back.
+  const edited: PaperSummary = {
+    paper_id: paperId,
+    title,
+    authors: $<HTMLInputElement>("paper-edit-authors")
+      .value.split(",")
+      .map((author) => author.trim())
+      .filter(Boolean),
+    year: yearValue ? Number(yearValue) : null,
+    venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
+    doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
+    arxiv_id: arxivId,
+  };
   const save = $<HTMLButtonElement>("paper-edit-save");
   save.disabled = true;
   statusLine($("paper-edit-status"), "Saving…");
@@ -553,14 +742,12 @@ async function savePaperDetails(): Promise<void> {
       await api<unknown>("/papers/" + encodeURIComponent(paperId), {
         method: "PATCH",
         body: {
-          title,
-          authors: $<HTMLInputElement>("paper-edit-authors")
-            .value.split(",")
-            .map((author) => author.trim())
-            .filter(Boolean),
-          year: yearValue ? Number(yearValue) : null,
-          venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
-          doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
+          title: edited.title,
+          authors: edited.authors ?? [],
+          year: edited.year ?? null,
+          venue: edited.venue ?? null,
+          doi: edited.doi ?? null,
+          arxiv_id: edited.arxiv_id ?? null,
         },
       }),
     );
@@ -570,7 +757,12 @@ async function savePaperDetails(): Promise<void> {
     }
     if (token === paperEditToken) closePaperEditor();
     await loadLibrary(libraryQuery());
-    toast("Paper details saved.");
+    // Setting an arXiv ID makes the server re-enrich, so the saved record can
+    // come back carrying more than was typed. Say what it added.
+    const diff = changedFields(edited, updated);
+    toast(
+      diff.length ? "Paper details saved · enrichment updated " + fieldSummary(diff) + "." : "Paper details saved.",
+    );
   } catch (error) {
     if (token === paperEditToken) statusLine($("paper-edit-status"), errorMessage(error), "error");
   } finally {
@@ -598,6 +790,7 @@ function deletePaper(paper: PaperSummary): void {
   // list never disagrees with the corpus about more than the newest row.
   flushPendingDeletes();
   libraryRow(paper.paper_id)?.remove();
+  updateLibraryCount();
   pendingDeletes.set(
     paper.paper_id,
     setTimeout(() => void commitDelete(paper.paper_id), UNDO_MS),
@@ -1743,6 +1936,11 @@ export function init() {
     });
   });
   updateSortButtons();
+  const filterChanged = debounce(() => {
+    updateFilterSummary();
+    void loadLibrary(libraryQuery());
+  }, 300);
+  for (const id of ["lib-year-min", "lib-year-max"]) $(id).addEventListener("input", filterChanged);
   wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
     forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
     libraryLoaded = true;
