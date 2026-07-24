@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmDialog } from "../frontend/dom.js";
 
 const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
@@ -73,5 +73,53 @@ describe("confirmDialog", () => {
     const second = confirmDialog({ title: "Second", body: "two" });
     button("#confirm-ok").click();
     await expect(second).resolves.toBe(true);
+  });
+});
+
+describe("toast", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    document.documentElement.innerHTML = shell;
+    vi.useFakeTimers();
+    // A frame that lands after the retiring toast's 200 ms hide check — the gap
+    // the hide timer used to fall into.
+    window.requestAnimationFrame = (callback) => window.setTimeout(() => callback(0), 16);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // An undo affordance is the only confirmation a deferred delete gets, so
+  // passing chatter must not take it off screen while the window is still open.
+  it("makes a plain toast wait for a live action toast instead of evicting it", async () => {
+    const { toast } = await import("../frontend/dom.js");
+    const run = vi.fn();
+
+    toast("Deleted “Typed PDF”.", { label: "Undo", run }, 6000);
+    toast("Stopped the previous answer.");
+
+    expect(document.querySelector(".toast-action")?.textContent).toBe("Undo");
+    expect(document.querySelector(".toast-msg")?.textContent).toBe("Deleted “Typed PDF”.");
+
+    // The chatter is not lost either: it takes its turn once the window closes.
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(document.querySelector(".toast-msg")?.textContent).toBe("Stopped the previous answer.");
+    expect(document.querySelector(".toast-action")).toBeNull();
+    expect(document.querySelector<HTMLElement>("#toast")?.hidden).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("does not let a retiring toast hide the one that replaced it", async () => {
+    const { toast, dismissToast } = await import("../frontend/dom.js");
+
+    toast("first");
+    await vi.advanceTimersByTimeAsync(50);
+    dismissToast();
+    await vi.advanceTimersByTimeAsync(199);
+    toast("second");
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(document.querySelector<HTMLElement>("#toast")?.hidden).toBe(false);
+    expect(document.querySelector(".toast-msg")?.textContent).toBe("second");
   });
 });
