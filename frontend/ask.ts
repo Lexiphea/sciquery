@@ -4,7 +4,7 @@
 // as an answer. Ask and Search are independent flows with their own busy state;
 // they share one result region, so whichever starts last stops the other.
 import { ApiError, api } from "./api.js";
-import { $, authorsLine, el, esc, fmtMs, fmtScore, metaLine, num, statusLine } from "./dom.js";
+import { $, authorsLine, busyLine, confirmDialog, el, esc, fmtMs, fmtScore, metaLine, num, statusLine } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
 import type { Metadata, UploadResult } from "./types.js";
@@ -517,9 +517,12 @@ async function runSearch(): Promise<void> {
   region.innerHTML = ruleLabel("Papers");
   const control = new AbortController();
   searchAbort = control;
+  // Ranking is a stage-like wait — the row count is unknown until it lands —
+  // so this is the spinner idiom, not a skeleton.
   const busyRow = el(
-    '<div class="state-quiet"><span class="spinner"></span>Ranking papers…' +
-      '<button type="button" class="quiet-cancel">Cancel</button></div>',
+    '<div class="state-quiet">' +
+      busyLine("ranking papers…", '<button type="button" class="quiet-cancel">Cancel</button>') +
+      "</div>",
   );
   busyRow.querySelector<HTMLButtonElement>("button")!.addEventListener("click", () => {
     abortSearch();
@@ -703,7 +706,16 @@ async function startExpand(): Promise<void> {
     statusLine(status, "No arXiv-identified references to pull in yet.");
     return;
   }
-  if (!window.confirm("Ingest " + candidates + " arXiv paper(s) referenced by the corpus?")) {
+  // A real cost decision — downloads and embeddings — so it keeps a confirm.
+  const go = await confirmDialog({
+    title: "Grow the corpus?",
+    body:
+      "This ingests " +
+      candidates +
+      " arXiv paper(s) referenced by the corpus. Each one is downloaded, parsed and embedded, which takes a while.",
+    confirmLabel: "Ingest " + candidates,
+  });
+  if (!go) {
     statusLine(status, "Expansion cancelled.");
     return;
   }
