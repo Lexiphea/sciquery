@@ -238,6 +238,30 @@ it("edits paper metadata from its library-row options menu", async () => {
   expect(document.querySelector(".lib-item .li-sub")?.textContent).toContain("2026");
 });
 
+// Every field in the PATCH body is recorded as user-protected server-side, so
+// a save that echoes the untouched fields back would freeze them against all
+// future enrichment.
+it("patches only the fields the editor actually changed", async () => {
+  const read = await import("../frontend/read.js");
+
+  read.init();
+  await read.activate();
+  const menuButton = document.querySelector<HTMLButtonElement>(".lib-item-menu-button");
+  menuButton?.click();
+  document.querySelector<HTMLButtonElement>(".paper-edit")?.click();
+  const title = document.querySelector<HTMLInputElement>("#paper-edit-title");
+  if (!title) throw new Error("Paper editor fixture is incomplete");
+  title.value = "Renamed Paper";
+  document
+    .querySelector<HTMLFormElement>("#paper-edit-form")
+    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+  await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Renamed Paper"));
+  const patch = vi.mocked(fetch).mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
+  if (!patch) throw new Error("No PATCH was issued");
+  expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({ title: "Renamed Paper" });
+});
+
 it("restores the remembered paper when the library opens", async () => {
   localStorage.setItem("sciquery.read.paper", "paper-2");
   const read = await import("../frontend/read.js");
@@ -285,6 +309,35 @@ it("restores the row and skips the request when the delete is undone", async () 
   // Past the window: an undone delete must never reach the API.
   await vi.advanceTimersByTimeAsync(9000);
   expect(deleteCalls()).toEqual([]);
+});
+
+// The server still has the paper for the whole undo window, so anything that
+// re-renders the library from it — a search, a year filter, a metadata save —
+// would otherwise put the deleted row back and then delete it out from under a
+// reader who can still see it listed.
+it("keeps a pending delete out of a library reload during the undo window", async () => {
+  await openLibrary();
+  const rows = document.querySelectorAll<HTMLElement>(".lib-item-wrap");
+  const search = document.querySelector<HTMLInputElement>("#lib-search");
+  if (!search) throw new Error("Library fixture is incomplete");
+
+  clickDelete(rows[0]);
+  expect(document.querySelectorAll(".lib-item")).toHaveLength(1);
+
+  search.value = "paper";
+  search.dispatchEvent(new Event("input"));
+  await vi.advanceTimersByTimeAsync(400);
+
+  // The reload really happened, and the removed row did not come back with it.
+  expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("query=paper"))).toBe(true);
+  expect(document.querySelector("#lib-count")?.textContent).toBe("1 paper matching");
+  expect(document.querySelectorAll(".lib-item")).toHaveLength(1);
+  expect(document.querySelector(".lib-item .li-title")?.textContent).toBe("Other Paper");
+
+  await vi.advanceTimersByTimeAsync(6000);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(deleteCalls()).toEqual(["/papers/paper-1"]);
+  expect(document.querySelectorAll(".lib-item")).toHaveLength(1);
 });
 
 it("flushes a pending delete when a second one starts", async () => {
