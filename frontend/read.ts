@@ -228,7 +228,7 @@ function parseCreatedConversation(value: unknown): { id: string } {
 }
 
 import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
-import { $, authorsLine, debounce, el, esc, scrim, statusLine, toast } from "./dom.js";
+import { $, authorsLine, busyLine, debounce, el, esc, scrim, skeleton, statusLine, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
@@ -358,13 +358,27 @@ async function loadLibrary(query?: string): Promise<void> {
     renderLibrary(papers, query);
   } catch (e) {
     if (token !== libToken) return;
-    list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+    libraryError(list, e);
   }
+}
+// The library has no other home for its failure: the panel it would have filled
+// is the place to say so.
+function libraryError(list: HTMLElement, e: unknown): void {
+  list.removeAttribute("aria-busy");
+  list.innerHTML = "";
+  list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+}
+// The library's shape is known before its contents are: rows of title + sub.
+// Six of them fill the panel without pretending to know the real count.
+function showLibrarySkeleton(): void {
+  const list = $("lib-list");
+  list.setAttribute("aria-busy", "true");
+  list.innerHTML = skeleton(["86%", "44%"]).repeat(6);
 }
 function renderLibrary(papers: PaperSummary[], query?: string): void {
   const list = $("lib-list");
   pdfBadgeObserver?.disconnect();
+  list.removeAttribute("aria-busy");
   list.innerHTML = "";
   if (!papers.length) {
     list.appendChild(
@@ -646,15 +660,14 @@ function requestFocus(paperId: string, meta?: PaperSummary): void {
     closeOverlays();
     return;
   }
+  // Switching mid-stream stops the stream instead of asking permission: the
+  // partial answer settles into the transcript, so nothing is actually lost and
+  // there is no decision worth a modal. The toast says what happened.
   const st = focusedId ? chats.get(focusedId) : null;
-  if (
-    st &&
-    st.streaming &&
-    !window.confirm("A chat answer is still streaming for the focused paper. Switch anyway and stop it?")
-  ) {
-    return;
+  if (st?.streaming && st.controller) {
+    st.controller.abort();
+    toast("Stopped the previous answer.");
   }
-  if (st && st.streaming && st.controller) st.controller.abort();
   focusPaper(paperId, meta);
 }
 async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
@@ -749,7 +762,7 @@ function readerState(html: string): HTMLElement {
 }
 async function loadPdf(paperId: string): Promise<void> {
   clearViewer();
-  readerState('<span class="mono" style="color:var(--muted);font-size:12px">▸ opening the pdf…</span>');
+  readerState(busyLine("opening the pdf…"));
   let lib: PdfJsModule;
   try {
     lib = await ensurePdfjs();
@@ -1841,8 +1854,7 @@ export async function activate() {
   if (libraryLoaded) return;
   libraryLoaded = true;
   const list = $("lib-list");
-  list.innerHTML = "";
-  list.appendChild(el('<div class="lib-empty"><span class="spinner"></span>Opening the library…</div>'));
+  showLibrarySkeleton();
   const token = ++libToken;
   let papers: PaperSummary[] = [];
   try {
@@ -1850,8 +1862,7 @@ export async function activate() {
   } catch (e) {
     forgetPreloadedLibrary();
     if (token !== libToken) return;
-    list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+    libraryError(list, e);
     return;
   }
   forgetPreloadedLibrary();

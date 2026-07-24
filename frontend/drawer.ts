@@ -3,7 +3,7 @@
 // corpus papers, arXiv red for external identifiers.
 import { api } from "./api.js";
 import { emit } from "./bus.js";
-import { $, el, esc, metaLine, scrim } from "./dom.js";
+import { $, el, esc, metaLine, scrim, skeleton } from "./dom.js";
 import type { Metadata } from "./types.js";
 
 interface Paper extends Metadata {
@@ -48,11 +48,17 @@ export async function openPaperDrawer(paperId: string): Promise<void> {
     // @starting-style, so it does not need the class to land a frame later.
     drawer.classList.add("show");
   }
+  // The record's shape is fixed — title, meta line, abstract, reference rows —
+  // so a skeleton holds the layout still instead of a spinner that shifts it.
+  drawer.setAttribute("aria-busy", "true");
   drawer.innerHTML =
-    '<div class="drawer-head"><div class="drawer-top"><div class="state-quiet">' +
-    '<span class="spinner"></span>Fetching the record…</div>' +
+    '<div class="drawer-head"><div class="drawer-top">' +
+    skeleton(["74%", "48%"]) +
     closeBtn() +
-    "</div></div>";
+    "</div></div>" +
+    '<div class="drawer-body">' +
+    skeleton(["100%", "96%", "92%", "58%"]) +
+    "</div>";
   wireClose();
   let paper: Paper;
   let citations: Citation[];
@@ -65,6 +71,7 @@ export async function openPaperDrawer(paperId: string): Promise<void> {
     ]);
   } catch (e) {
     if (activePaperId !== paperId) return;
+    drawer.removeAttribute("aria-busy");
     drawer.innerHTML =
       '<div class="drawer-head"><div class="drawer-top"><div></div>' +
       closeBtn() +
@@ -105,6 +112,7 @@ function wireClose(): void {
 }
 function render(paper: Paper, citations: Citation[], citedBy: Citation[]): void {
   const drawer = $("drawer");
+  drawer.removeAttribute("aria-busy");
   const head = el('<div class="drawer-head"></div>');
   head.appendChild(
     el(
