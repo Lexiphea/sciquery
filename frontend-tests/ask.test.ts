@@ -236,6 +236,49 @@ it("keeps Ask usable while a search runs, and cancels the search on demand", asy
   releaseSearch(Response.json(SEARCH_BODY));
 });
 
+it("drops a synthesis poll that lands after a newer Ask has taken over", async () => {
+  let releaseStalePoll: (response: Response) => void = () => {
+    throw new Error("The first synthesis poll did not start");
+  };
+  let jobs = 0;
+  routes({
+    "/synthesize/jobs": () => Response.json({ job_id: `job-${++jobs}` }),
+    "/synthesize/jobs/job-1": () =>
+      new Promise<Response>((resolve) => {
+        releaseStalePoll = resolve;
+      }),
+    "/synthesize/jobs/job-1/cancel": () => Response.json({ status: "cancelled" }),
+    "/synthesize/jobs/job-2": () => Response.json({ status: "running" }),
+    "/search": () => new Promise<Response>(() => {}),
+  });
+  await startAsk();
+
+  const asked = (path: string) => vi.mocked(fetch).mock.calls.some(([called]) => called === path);
+  $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-1")).toBe(true));
+
+  // A Search takeover cancels the Ask — and frees the Ask button — while that
+  // first poll is still in flight.
+  $("#search-btn").click();
+  await vi.waitFor(() => expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(false));
+
+  // The user asks again before the old poll resolves.
+  $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-2")).toBe(true));
+  expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(true);
+
+  releaseStalePoll(
+    Response.json({ status: "completed", result: { answer: "Stale answer.", sources: [], claims: [] } }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // The stale run owns nothing: not the region, not the busy state, not Cancel.
+  expect($("#ask-result").textContent).not.toContain("Stale answer.");
+  expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(true);
+  expect(document.querySelector("#ask-result .btn.ghost")).not.toBeNull();
+});
+
 it("keeps Search usable while a synthesis runs", async () => {
   routes({
     "/synthesize/jobs": () => Response.json({ job_id: "job-1" }),
