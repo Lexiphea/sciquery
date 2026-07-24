@@ -1801,10 +1801,10 @@ def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
 
 def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
-    app_js = api_world.client.get("/static/js/app.js").text
+    drawer_js = _frontend_chunk(api_world, "drawer")
     assert 'id="drawer"' in shell
-    assert "/citations" in app_js
-    assert "/cited-by" in app_js
+    assert "/citations" in drawer_js
+    assert "/cited-by" in drawer_js
 
 
 def test_frontend_loads_a_single_bundled_module(api_world: ApiWorld) -> None:
@@ -2287,9 +2287,9 @@ def test_method_not_allowed_maps_to_stable_code_and_keeps_allow_header(
 
 
 def test_frontend_links_external_sources(api_world: ApiWorld) -> None:
-    app_js = api_world.client.get("/static/js/app.js").text
-    assert "https://arxiv.org/abs/" in app_js
-    assert "https://doi.org/" in app_js
+    drawer_js = _frontend_chunk(api_world, "drawer")
+    assert "https://arxiv.org/abs/" in drawer_js
+    assert "https://doi.org/" in drawer_js
 
 
 def test_search_retrieve_synthesize_and_metrics(
