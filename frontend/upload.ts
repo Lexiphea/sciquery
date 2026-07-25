@@ -1,8 +1,6 @@
 // Drag-drop / file-pick PDF upload, with an ingestion stage checklist driven
 // entirely by the /ingest/upload/stream SSE events. Nothing here moves on a
-// timer: a stage only changes state when the server says so. The active stage
-// carries an indeterminate shimmer, which reads as "working" without implying
-// a percentage nobody can measure.
+// timer: a stage only changes state when the server says so.
 import { sseStream } from "./api.js";
 import { el, esc, statusLine } from "./dom.js";
 import type { UploadResult } from "./types.js";
@@ -43,8 +41,8 @@ function stageName(payload: unknown): string | null {
   return typeof payload.stage === "string" ? payload.stage : null;
 }
 
-// A pending → active → done checklist. `aria-valuenow` counts stages the
-// server has actually finished, so it never claims progress that did not happen.
+// `aria-valuenow` counts stages the server has actually finished, so it never
+// claims progress that did not happen.
 class StageChecklist {
   private root: HTMLElement;
   private items = new Map<string, HTMLElement>();

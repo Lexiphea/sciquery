@@ -225,8 +225,6 @@ function labelFor(d: GraphNode) {
 function initGraph() {
   if (G.inited) return true;
   if (typeof d3 === "undefined") {
-    // Inline, not a toast: the stage this would have filled is right there, and
-    // it is the only place the failure means anything.
     setStageState(
       '<span class="big">The graph could not start.</span>' +
         "<p>The graph library failed to load. Reload the page to try again — the reader and Ask views are unaffected.</p>",
@@ -1065,8 +1063,6 @@ function closePanel() {
 async function populatePanel(node: GraphNode) {
   const panel = $("graph-panel");
   const paperId = node.paper_id;
-  // The title is already known from the node, so only the record and the tab
-  // rows are pending — skeletons in exactly their eventual places.
   panel.setAttribute("aria-busy", "true");
   panel.innerHTML =
     '<div class="gp-head"><div class="gp-top"><h2 class="gp-title">' +
@@ -1173,8 +1169,6 @@ async function populatePanel(node: GraphNode) {
     retry,
   );
 }
-// Quiet inline failure state — an empty tab and a broken fetch must not look
-// alike, and the retry saves reopening the node to get another attempt.
 function failNote(retry: () => void) {
   const note = el('<div class="gp-fail mono">couldn\'t load — <button type="button">retry</button></div>');
   note.querySelector<HTMLButtonElement>("button")!.addEventListener("click", retry);

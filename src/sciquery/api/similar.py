@@ -18,8 +18,7 @@ from sciquery.graph import CITES, SEMANTICALLY_SIMILAR_TO
 from sciquery.schemas import SimilarPaperOut, SimilarRelation
 
 # Precedence when several signals point at the same neighbour: the more specific
-# signal wins, so an explicit semantic edge outranks a citation edge and a
-# citation edge outranks a bare vector neighbour.
+# signal wins.
 _RELATION_PRECEDENCE: dict[SimilarRelation, int] = {
     "vector": 0,
     "cites": 1,

@@ -36,8 +36,6 @@ interface AskBody {
   mode?: string;
   max_results?: number;
 }
-// Retrieval provenance carried by a RetrievedItem: which channels scored it,
-// why, and where in the paper it came from.
 interface RetrievalDetail {
   score_breakdown?: Record<string, number> | null;
   explanation?: string | null;
@@ -175,9 +173,6 @@ function baseBody(c: AskControls): AskBody {
 function resultRegion(): HTMLElement {
   return $("ask-result");
 }
-// Ask and Search are independent flows: each disables only its own button.
-// They do share one result region, so whichever starts last takes it over and
-// stops the other rather than letting two writers race.
 function setBtnBusy(id: string, busy: boolean): void {
   const btn = $<HTMLButtonElement>(id);
   btn.disabled = busy;
@@ -217,9 +212,6 @@ async function runAsk(ev?: Event): Promise<void> {
     return;
   }
   abortSearch(); // taking over the shared result region
-  // This run's identity. Every async continuation below captures it and asks
-  // whether it still owns the shared state — the result region, the Ask busy
-  // state, `askCancel` — before touching any of it.
   const myRun = ++askRun;
   let cancelled = false;
   const stale = (): boolean => cancelled || myRun !== askRun;
@@ -502,9 +494,6 @@ function renderNoAnswer(region: HTMLElement, data: SynthesisResult, controls: As
   region.appendChild(box);
 }
 // ---------- retrieval transparency ----------
-// A ranked row is an assertion about relevance; this is the receipt. Channel
-// contributions as hairline bars, the ranker's own sentence, and the passage's
-// place in the paper. Folded away, because most reading does not need it.
 function locationLine(item: RetrievalDetail): string {
   const parts: string[] = [];
   if (item.section) parts.push(item.section);
@@ -612,8 +601,6 @@ async function runSearch(): Promise<void> {
   region.innerHTML = ruleLabel("Papers");
   const control = new AbortController();
   searchAbort = control;
-  // Ranking is a stage-like wait — the row count is unknown until it lands —
-  // so this is the spinner idiom, not a skeleton.
   const busyRow = el(
     '<div class="state-quiet">' +
       busyLine("ranking papers…", '<button type="button" class="quiet-cancel">Cancel</button>') +
@@ -713,16 +700,14 @@ function paperMeta(paperId: string): Promise<PaperMetadata | null> {
 }
 async function enrich(row: HTMLElement, paperId: string): Promise<void> {
   const m = await paperMeta(paperId);
-  const t = row.querySelector<HTMLElement>(".r-title");
-  const head = row.querySelector<HTMLElement>(".r-head");
-  if (!t || !head) return;
+  const t = row.querySelector<HTMLElement>(".r-title")!;
+  const head = row.querySelector<HTMLElement>(".r-head")!;
   t.removeAttribute("aria-busy");
   if (m?.title) {
     t.textContent = m.title;
     t.removeAttribute("aria-label");
   } else {
-    // No title to show. The id is the only honest label left, marked as a raw
-    // id and paired with a note so it is not mistaken for a real title.
+    // The id is the only label left; mark it raw so it does not read as a title.
     t.classList.add("raw-id");
     t.textContent = paperId;
   }
@@ -803,7 +788,6 @@ async function startExpand(): Promise<void> {
     statusLine(status, "No arXiv-identified references to pull in yet.");
     return;
   }
-  // A real cost decision — downloads and embeddings — so it keeps a confirm.
   const go = await confirmDialog({
     title: "Grow the corpus?",
     body:

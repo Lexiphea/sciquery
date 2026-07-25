@@ -210,7 +210,7 @@ it("turns the ask button into a stop control that settles the partial answer", a
   await vi.waitFor(() => expect(send.textContent).toBe("Ask"));
   expect(send.classList.contains("stop")).toBe(false);
   expect(send.classList.contains("primary")).toBe(true);
-  // The partial text stays, settled, and no error box scolds the reader.
+  // The partial text stays, settled, with no error box over it.
   expect(document.querySelector(".turn-a")?.textContent).toContain("Half an answer");
   expect(document.querySelector(".turn-a.streaming")).toBeNull();
   expect(document.querySelector(".turn-err")).toBeNull();
@@ -250,7 +250,7 @@ it("stops a live stream and switches papers without asking first", async () => {
   );
   expect(send.textContent).toBe("Ask");
 
-  // Back on paper-1: the partial text is still there, settled, unscolded.
+  // Back on paper-1: the partial text is still there, settled.
   rows[0].click();
   await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Typed PDF"));
   expect(document.querySelector(".turn-a")?.textContent).toContain("Half an answer");
@@ -258,8 +258,7 @@ it("stops a live stream and switches papers without asking first", async () => {
   expect(document.querySelector(".turn-err")).toBeNull();
 });
 
-// The button says Stop and Escape stops. Enter is simply not the gesture while
-// a stream is live, so it does nothing rather than scolding.
+// Escape is the stop gesture; Enter mid-stream does nothing.
 it("ignores Enter in the composer while this paper's answer is streaming", async () => {
   mockApi({
     stream: (send) => {
