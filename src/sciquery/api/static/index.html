@@ -176,6 +176,19 @@
               <span class="dash">–</span>
               <input id="year-max" type="number" min="1900" max="2100" placeholder="to" inputmode="numeric" aria-label="Year to">
             </div>
+            <!-- Search only: narrows retrieval itself to one paper, not just what is shown. -->
+            <div class="ctl ask-paper-ctl" id="ask-paper-ctl" hidden>
+              <span class="ctl-label">In one paper</span>
+              <div class="paper-pick" id="ask-paper-pick">
+                <input id="ask-paper-input" type="search" placeholder="Any paper…"
+                       aria-label="Limit the search to one paper" autocomplete="off">
+                <div class="suggest" id="ask-paper-suggest" hidden></div>
+              </div>
+              <span class="filter-chip" id="ask-paper-chip" hidden>
+                <span class="fc-text" id="ask-paper-chip-label"></span>
+                <button type="button" class="fc-x" id="ask-paper-clear" aria-label="Clear the paper filter">×</button>
+              </span>
+            </div>
           </div>
 
           <details class="fold" id="advanced-fold">
