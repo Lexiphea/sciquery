@@ -103,23 +103,25 @@ it("shows a skeleton title until metadata lands, and a marked id when it never d
 it("fetches each paper's metadata once, however many rows ask for it", async () => {
   const meta = Response.json({ paper_id: "paper-1", title: "Once only", authors: [] });
   routes({
+    // paper-1 comes back at rank 1 and again at rank 3, so it keeps two rows.
     "/search": () =>
       Response.json({
         ...SEARCH_BODY,
         results: [
           { paper_id: "paper-1", chunk_id: "c1", text: "One.", score: 0.8 },
-          { paper_id: "paper-1", chunk_id: "c2", text: "Two.", score: 0.7 },
+          { paper_id: "paper-2", chunk_id: "c2", text: "Two.", score: 0.7 },
+          { paper_id: "paper-1", chunk_id: "c3", text: "Three.", score: 0.6 },
         ],
       }),
     "/papers/paper-1": () => meta.clone(),
+    "/papers/paper-2": () => Response.json({ paper_id: "paper-2", title: "Other", authors: [] }),
   });
   await startAsk();
 
   $("#search-btn").click();
   await vi.waitFor(() => {
-    const titles = Array.from(document.querySelectorAll<HTMLElement>(".r-title"));
-    expect(titles.length).toBe(2);
-    expect(titles.every((title) => title.textContent === "Once only")).toBe(true);
+    const titles = Array.from(document.querySelectorAll<HTMLElement>(".r-title"), (t) => t.textContent);
+    expect(titles).toEqual(["Once only", "Other", "Once only"]);
   });
   const calls = vi.mocked(fetch).mock.calls.filter(([path]) => path === "/papers/paper-1");
   expect(calls.length).toBe(1);
@@ -175,7 +177,10 @@ it("discloses the retrieval breakdown per row, and only where there is one", asy
   const fold = $(".result-row[data-paper-id='paper-1'] .retr-fold");
   expect(fold.querySelector("summary")?.textContent).toBe("How this was retrieved");
   expect(fold.querySelector(".retr-why")?.textContent).toContain("dense similarity");
-  expect(fold.querySelector(".retr-loc")?.textContent).toBe("Methods · pp. 4–5");
+  // Section and page are the quote's attribution now, so the fold does not
+  // repeat them underneath it.
+  expect($(".result-row[data-paper-id='paper-1'] .p-where").textContent).toBe("Methods · pp. 4–5");
+  expect(fold.querySelector(".retr-loc")).toBeNull();
   const labels = Array.from(fold.querySelectorAll(".chan-lbl"), (n) => n.textContent);
   expect(labels).toEqual(["dense", "sparse", "graph"]);
   // Bars are scaled to the strongest channel in the row, and a negative
@@ -190,6 +195,143 @@ it("discloses the retrieval breakdown per row, and only where there is one", asy
   expect(document.querySelector(".result-row[data-paper-id='paper-2'] .retr-fold")).toBeNull();
   // Degradation notices are unaffected and still render exactly once.
   expect(document.querySelectorAll(".degrade-note").length).toBe(0);
+});
+
+it("quotes each passage, and gathers a paper's adjacent hits under one header", async () => {
+  routes({
+    "/search": () =>
+      Response.json({
+        ...SEARCH_BODY,
+        results: [
+          {
+            paper_id: "paper-1",
+            chunk_id: "c1",
+            text: "Graph expansion\n  lifts recall.",
+            score: 0.81,
+            section: "Results",
+            page_start: 7,
+          },
+          {
+            paper_id: "paper-1",
+            chunk_id: "c2",
+            text: "Recall gains taper past two hops.",
+            score: 0.62,
+            section: "Discussion",
+            page_start: 9,
+            page_end: 10,
+          },
+          { paper_id: "paper-2", chunk_id: "c3", text: "A single hit.", score: 0.4 },
+        ],
+      }),
+    "/papers/paper-1": () => Response.json({ paper_id: "paper-1", title: "Hops", authors: [] }),
+    "/papers/paper-2": () => Response.json({ paper_id: "paper-2", title: "Alone", authors: [] }),
+  });
+  await startAsk();
+
+  $("#search-btn").click();
+  // Two papers, three passages — and the ranking order is untouched.
+  await vi.waitFor(() => expect(rows().length).toBe(2));
+  expect(rows().map((row) => row.dataset.paperId)).toEqual(["paper-1", "paper-2"]);
+  expect($(".rule-label .meta").textContent).toContain("3 passages · 2 papers");
+
+  const grouped = rows()[0];
+  expect(grouped.querySelectorAll(".r-title").length).toBe(1);
+  expect(grouped.querySelector(".r-count")?.textContent).toBe("2 passages");
+  // The head score is the paper's best; each quote still carries its own.
+  expect(grouped.querySelector(".r-score")?.textContent).toBe("0.810");
+  const quotes = Array.from(grouped.querySelectorAll<HTMLElement>(".p-quote"), (q) => q.textContent);
+  // The chunk's ragged line breaks are folded so the quote reads as prose.
+  expect(quotes).toEqual(["Graph expansion lifts recall.", "Recall gains taper past two hops."]);
+  const where = Array.from(grouped.querySelectorAll<HTMLElement>(".p-where"), (w) => w.textContent);
+  expect(where).toEqual(["Results · p. 7", "Discussion · pp. 9–10"]);
+  expect(Array.from(grouped.querySelectorAll<HTMLElement>(".p-score"), (s) => s.textContent)).toEqual([
+    "0.810",
+    "0.620",
+  ]);
+
+  // A lone hit needs no count, and no per-passage score to restate the head's.
+  const single = rows()[1];
+  expect(single.querySelector(".r-count")).toBeNull();
+  expect(single.querySelector(".p-score")).toBeNull();
+  expect(single.querySelector(".p-quote")?.textContent).toBe("A single hit.");
+});
+
+it("names an unreadable chunk instead of quoting it, and collapses repeated rows", async () => {
+  routes({
+    "/search": () =>
+      Response.json({
+        ...SEARCH_BODY,
+        results: [
+          { paper_id: "paper-1", chunk_id: "c1", text: "   \n\t ", score: 0.9, section: "Appendix", page_start: 12 },
+          { paper_id: "paper-1", chunk_id: "c2", text: "\u0000\u0007\ufffd", score: 0.88, section: "Appendix" },
+          { paper_id: "paper-1", chunk_id: "c3", text: "Real text.", score: 0.7 },
+          { paper_id: "paper-1", chunk_id: "c4", text: "Real  text.", score: 0.69 },
+          { paper_id: "paper-2", chunk_id: "c5", text: "Real text.", score: 0.5 },
+        ],
+      }),
+    "/papers/paper-1": () => Response.json({ paper_id: "paper-1", title: "Ragged", authors: [] }),
+    "/papers/paper-2": () => Response.json({ paper_id: "paper-2", title: "Elsewhere", authors: [] }),
+  });
+  await startAsk();
+
+  $("#search-btn").click();
+  await vi.waitFor(() => expect(rows().length).toBe(2));
+
+  const ragged = rows()[0];
+  // Two blank chunks and two identical ones each collapse to a single row.
+  expect(ragged.querySelectorAll(".passage").length).toBe(2);
+  const voids = ragged.querySelectorAll<HTMLElement>(".p-void");
+  expect(voids.length).toBe(1);
+  expect(voids[0].textContent).toContain("unreadable fragment");
+  // The fragment keeps the attribution it does have — that is all it can say.
+  expect(ragged.querySelector(".p-where")?.textContent).toBe("Appendix · p. 12");
+  expect(Array.from(ragged.querySelectorAll<HTMLElement>(".p-quote"), (q) => q.textContent)).toEqual(["Real text."]);
+  // The same text in another paper is another paper's evidence, not a repeat.
+  expect(rows()[1].querySelector(".p-quote")?.textContent).toBe("Real text.");
+  expect($(".rule-label .meta").textContent).toContain("3 passages · 2 papers");
+});
+
+it("narrows the search to one picked paper, and lets the chip give it back", async () => {
+  const bodies: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path === "/search") {
+        bodies.push(String(init?.body));
+        return Promise.resolve(Response.json({ ...SEARCH_BODY, results: [] }));
+      }
+      if (path === "/papers?limit=8&query=hops") {
+        return Promise.resolve(
+          Response.json([{ paper_id: "paper-1", title: "Hops and recall", authors: ["A. Author"], year: 2024 }]),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${path}`));
+    }),
+  );
+  await startAsk();
+  $('#ask-mode-seg button[data-ask-mode="search"]').click();
+  expect($("#ask-paper-ctl").hidden).toBe(false);
+
+  const picker = $<HTMLInputElement>("#ask-paper-input");
+  picker.value = "hops";
+  picker.dispatchEvent(new Event("input"));
+  await vi.waitFor(() => expect(document.querySelector("#ask-paper-suggest .sg-title")).not.toBeNull());
+  $<HTMLButtonElement>("#ask-paper-suggest button").click();
+
+  // Picking runs the narrowed search straight away, and says which paper.
+  await vi.waitFor(() => expect(bodies.length).toBe(1));
+  expect(JSON.parse(bodies[0])).toMatchObject({ paper_id: "paper-1", query: "graph retrieval" });
+  expect($("#ask-paper-chip").hidden).toBe(false);
+  expect($("#ask-paper-chip-label").textContent).toBe("Hops and recall");
+  expect(picker.hidden).toBe(true);
+  // The empty state owns up to the filter rather than blaming the corpus.
+  await vi.waitFor(() => expect($("#ask-result").textContent).toContain("No passages in this paper matched"));
+
+  $<HTMLButtonElement>("#ask-paper-clear").click();
+  await vi.waitFor(() => expect(bodies.length).toBe(2));
+  expect(JSON.parse(bodies[1]).paper_id).toBeUndefined();
+  expect($("#ask-paper-chip").hidden).toBe(true);
+  expect(picker.hidden).toBe(false);
 });
 
 it("sends the venue and graph-hop controls with both search and synthesis", async () => {
