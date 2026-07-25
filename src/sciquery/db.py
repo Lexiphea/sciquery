@@ -31,6 +31,9 @@ _SQLITE_ADDITIVE_COLUMNS = (
     ("papers", "source_updated_at", "DATETIME"),
     ("papers", "arxiv_version", "VARCHAR"),
     ("papers", "version_history", "JSON"),
+    # Reading state: the default backfills pre-existing rows as unread.
+    ("papers", "reading_status", "VARCHAR DEFAULT 'unread'"),
+    ("papers", "last_page", "INTEGER"),
     ("citations", "venue", "VARCHAR"),
     ("citations", "resolution_method", "VARCHAR"),
     ("evaluation_runs", "code_commit", "VARCHAR"),
