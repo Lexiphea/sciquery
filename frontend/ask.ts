@@ -1,9 +1,19 @@
-// Ask — corpus-wide grounded synthesis. Async job flow with polling and
-// cancel (sync fallback for older servers), a worklog with staged progress,
-// and an honest "no grounded answer" state instead of dressing a refusal up
-// as an answer. Ask and Search are independent flows with their own busy state;
-// they share one result region, so whichever starts last stops the other.
+// Ask — three ways to put a question to the whole corpus, chosen with the mode
+// segmented control at the top of the view.
+//
+//   Chat    a persistent, streaming conversation across every paper (the shared
+//           chat panel, scoped corpus-wide instead of to one paper)
+//   Report  grounded synthesis: an async job with polling and cancel (sync
+//           fallback for older servers), a worklog with staged progress, and an
+//           honest "no grounded answer" state instead of a dressed-up refusal
+//   Search  ranked passages, with the retrieval channels behind each hit
+//
+// Report and Search are independent flows with their own busy state; they share
+// one result region, so whichever starts last stops the other. Chat has its own
+// surface and never touches that region.
 import { ApiError, api } from "./api.js";
+import { emit } from "./bus.js";
+import { ChatPanel } from "./chatpanel.js";
 import { $, authorsLine, busyLine, confirmDialog, el, esc, fmtMs, fmtScore, metaLine, num, statusLine } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
@@ -149,6 +159,102 @@ let searchAbort: AbortController | null = null;
 // would re-arm the timer and render its answer over the new run's.
 let askRun = 0;
 const growTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+// =====================================================================
+// Modes
+// =====================================================================
+type AskMode = "chat" | "report" | "search";
+const MODE_LEDE: Record<AskMode, string> = {
+  chat: "A conversation across the whole corpus — it searches as it goes, and every claim carries the paper it came from.",
+  report: "A grounded synthesis across the corpus — every claim traced to a source, or an honest account of why not.",
+  search: "The corpus ranked passage by passage, each hit showing the retrieval channels that found it.",
+};
+const MODE_KEY = "sciquery.ask.mode";
+// The corpus conversation is the panel's only scope, so its key is a constant.
+const CORPUS = "corpus";
+let askMode: AskMode = "chat";
+
+const corpusChat = new ChatPanel({
+  ids: {
+    log: "ask-chat-log",
+    form: "ask-chat-form",
+    input: "ask-chat-input",
+    send: "ask-chat-send",
+    clear: "ask-chat-clear",
+    history: "ask-chat-history",
+    historyMenu: "ask-chat-history-menu",
+    historyWrap: "ask-chat-history-wrap",
+  },
+  emptyHtml:
+    'A conversation across every paper in the corpus.<span class="hint">Ask what the literature agrees on, where it splits, what is missing…</span>',
+  // A corpus conversation is exactly a conversation with no paper.
+  paperIdFor: () => null,
+  // The stateless {paper_id, messages[]} shape has no corpus form: without a
+  // stored conversation there is nothing to ask.
+  statelessFallback: false,
+  localToolLabel: "searching a paper for ",
+  // Nothing is on screen to jump into here, so every citation is a cross-paper
+  // link — blue chip, opens the paper.
+  isLocal: () => false,
+  openCitation: (cit) => {
+    if (cit.paper_id) openPaperDrawer(cit.paper_id);
+  },
+  openPassage: (cit) => {
+    if (cit.paper_id) openPaperDrawer(cit.paper_id);
+  },
+  openPaper: (paperId) => emit("open-reader", paperId),
+});
+
+function isAskMode(value: string | undefined): value is AskMode {
+  return value === "chat" || value === "report" || value === "search";
+}
+function rememberedMode(): AskMode {
+  try {
+    const stored = localStorage.getItem(MODE_KEY);
+    if (isAskMode(stored ?? undefined)) return stored as AskMode;
+  } catch {
+    /* private mode */
+  }
+  return "chat";
+}
+// Switching modes swaps which surface owns the view. It never cancels a running
+// synthesis or search — those keep their busy state and land in the result
+// region whenever the reader comes back to it.
+function setAskMode(mode: AskMode): void {
+  askMode = mode;
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    /* private mode */
+  }
+  $("ask-mode-seg")
+    .querySelectorAll<HTMLButtonElement>("button")
+    .forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.askMode === mode));
+    });
+  $("ask-lede").textContent = MODE_LEDE[mode];
+  $("ask-form").hidden = mode === "chat";
+  $("ask-result").hidden = mode === "chat";
+  $("ask-chat").hidden = mode !== "chat";
+  // Both answers stay one click away — the mode only says which of them the
+  // box is pointed at, and so which one Enter runs.
+  for (const [id, primary] of [
+    ["ask-btn", mode !== "search"],
+    ["search-btn", mode === "search"],
+  ] as const) {
+    $(id).classList.toggle("primary", primary);
+    $(id).classList.toggle("ghost", !primary);
+  }
+  if (mode === "chat") corpusChat.show(CORPUS);
+}
+// Attaching the transcript is free; fetching it is not, so only entering the
+// mode — never merely wiring it up — goes to the server.
+function enterChat(): void {
+  corpusChat.show(CORPUS);
+  void corpusChat.hydrate(CORPUS);
+  $("ask-chat-input").focus();
+}
+
 function readControls(): AskControls {
   const active = $("mode-seg").querySelector<HTMLElement>('[aria-pressed="true"]');
   return {
@@ -483,7 +589,10 @@ function renderNoAnswer(region: HTMLElement, data: SynthesisResult, controls: As
     actions.appendChild(b);
   }
   const searchBtn = el('<button type="button" class="btn ghost">Search papers instead</button>');
-  searchBtn.addEventListener("click", runSearch);
+  searchBtn.addEventListener("click", () => {
+    setAskMode("search"); // the offer is a mode change, so the control agrees with it
+    void runSearch();
+  });
   actions.appendChild(searchBtn);
   const growBtn = el('<button type="button" class="btn ghost">Grow the corpus</button>');
   growBtn.addEventListener("click", () => {
@@ -811,8 +920,24 @@ async function startExpand(): Promise<void> {
 }
 // =====================================================================
 export function init(): void {
-  $("ask-form").addEventListener("submit", runAsk);
+  // One box, and the mode decides what Enter means in it.
+  $("ask-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (askMode === "search") void runSearch();
+    else void runAsk();
+  });
   $("search-btn").addEventListener("click", runSearch);
+  corpusChat.init();
+  $("ask-mode-seg")
+    .querySelectorAll<HTMLButtonElement>("button")
+    .forEach((button) => {
+      button.addEventListener("click", () => {
+        if (!isAskMode(button.dataset.askMode)) return;
+        setAskMode(button.dataset.askMode);
+        if (button.dataset.askMode === "chat") enterChat();
+      });
+    });
+  setAskMode(rememberedMode());
   $("mode-seg")
     .querySelectorAll<HTMLButtonElement>("button")
     .forEach((b) => {
@@ -831,5 +956,11 @@ export function init(): void {
   $("expand-btn").addEventListener("click", startExpand);
 }
 export function activate(): void {
+  if (askMode === "chat") {
+    // Re-entering the view re-attaches the transcript and, the first time,
+    // fetches it: the stored conversation is what the panel renders from.
+    enterChat();
+    return;
+  }
   if (!$<HTMLInputElement>("ask-query").value) $<HTMLInputElement>("ask-query").focus();
 }
