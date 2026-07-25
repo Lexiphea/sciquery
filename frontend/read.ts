@@ -67,7 +67,7 @@ function assertPdfJs(value: unknown): asserts value is PdfJsModule {
 }
 
 import { api, forgetHead, headOk } from "./api.js";
-import { ChatPanel, type Citation } from "./chatpanel.js";
+import type { ChatPanel, Citation } from "./chatpanel.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
 import { errorMessage, parsePaper, parsePapers, record } from "./parse.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
@@ -85,32 +85,66 @@ const openPaperDrawer = (paperId: string): void => {
 // paper, a citation is "local" when it lands in the PDF on screen, and the
 // stateless {paper_id, messages[]} form is still available on older backends.
 const inFocusedPaper = (cit: Citation): boolean => !cit.paper_id || cit.paper_id === pdfPaperId;
-const paperChat = new ChatPanel({
-  ids: {
-    log: "chat-log",
-    form: "chat-form",
-    input: "chat-input",
-    send: "chat-send",
-    clear: "chat-clear",
-    history: "chat-history",
-    historyMenu: "chat-history-menu",
-    historyWrap: "chat-history-wrap",
-  },
-  emptyHtml: 'A conversation scoped to this paper.<span class="hint">Ask about methods, results, limitations…</span>',
-  paperIdFor: (key) => key,
-  statelessFallback: true,
-  localToolLabel: "searching this paper for ",
-  isLocal: inFocusedPaper,
-  openCitation: (cit) => {
-    if (inFocusedPaper(cit)) {
-      if (cit.page_start) jumpToPage(cit.page_start);
-    } else if (cit.paper_id) openPaperDrawer(cit.paper_id);
-  },
-  openPassage: (cit) => {
-    if (cit.page_start) jumpToPage(cit.page_start);
-  },
-  openPaper: (paperId) => requestFocus(paperId),
-});
+// The panel is a thousand lines of transcript machinery that the first paint
+// never needs, so it lives in its own chunk. `paperChat` is the resolved
+// instance for the call sites that mean "if there is a panel" (a deleted paper
+// has nothing to forget, an unbuilt panel has no stream to abort); everything
+// that actually needs the panel goes through withPaperChat.
+let paperChat: ChatPanel | null = null;
+let paperChatLoad: Promise<ChatPanel> | null = null;
+function loadPaperChat(): Promise<ChatPanel> {
+  paperChatLoad ??= import("./chatpanel.js")
+    .then((m) => {
+      const panel = new m.ChatPanel({
+        ids: {
+          log: "chat-log",
+          form: "chat-form",
+          input: "chat-input",
+          send: "chat-send",
+          clear: "chat-clear",
+          history: "chat-history",
+          historyMenu: "chat-history-menu",
+          historyWrap: "chat-history-wrap",
+        },
+        emptyHtml:
+          'A conversation scoped to this paper.<span class="hint">Ask about methods, results, limitations…</span>',
+        paperIdFor: (key) => key,
+        statelessFallback: true,
+        localToolLabel: "searching this paper for ",
+        isLocal: inFocusedPaper,
+        openCitation: (cit) => {
+          if (inFocusedPaper(cit)) {
+            if (cit.page_start) jumpToPage(cit.page_start);
+          } else if (cit.paper_id) openPaperDrawer(cit.paper_id);
+        },
+        openPassage: (cit) => {
+          if (cit.page_start) jumpToPage(cit.page_start);
+        },
+        openPaper: (paperId) => requestFocus(paperId),
+      });
+      panel.init();
+      paperChat = panel;
+      return panel;
+    })
+    .catch((error: unknown) => {
+      paperChatLoad = null; // a later gesture gets a fresh attempt
+      throw error;
+    });
+  return paperChatLoad;
+}
+// Ordered: queued callbacks run in the order they were asked for, so a fast
+// paper swap still shows and hydrates in sequence.
+const withPaperChat = (run: (panel: ChatPanel) => void): void => {
+  void loadPaperChat().then(run, () => toast("Could not load the chat panel — reload the page and try again."));
+};
+// Once the reader is idle, fetch and wire the panel so the first question does
+// not wait on a network hop. Failure is silent here — nobody asked for anything
+// yet, and the next real gesture retries and says so.
+function warmPaperChat(): void {
+  const warm = () => void loadPaperChat().catch(() => {});
+  if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 2000 });
+  else setTimeout(warm, 500);
+}
 
 let focusedId: string | null = null;
 let libraryLoaded = false;
@@ -737,7 +771,7 @@ async function commitDelete(paperId: string): Promise<void> {
   // The cursor counts rows the server still has; one fewer of them now, or
   // "show more" would page past a paper.
   if (libraryOffset > 0) libraryOffset -= 1;
-  paperChat.forget(paperId);
+  paperChat?.forget(paperId);
   outlines.delete(paperId);
   readingStates.delete(paperId);
   if (focusedId !== paperId) return;
@@ -776,7 +810,7 @@ function requestFocus(paperId: string, meta?: PaperSummary): void {
   }
   // Switching mid-stream stops the stream rather than asking: the partial answer
   // settles into the transcript, so nothing is lost.
-  if (focusedId && paperChat.abortStream(focusedId)) toast("Stopped the previous answer.");
+  if (focusedId && paperChat?.abortStream(focusedId)) toast("Stopped the previous answer.");
   focusPaper(paperId, meta);
 }
 async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
@@ -805,8 +839,10 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
     const p = parsePaper(value);
     if (p && focusedId === paperId) title.textContent = p.title || paperId;
   });
-  paperChat.show(paperId);
-  void paperChat.hydrate(paperId);
+  withPaperChat((panel) => {
+    panel.show(paperId);
+    void panel.hydrate(paperId);
+  });
   focusOutline(paperId);
   await loadPdf(paperId);
   await detail;
@@ -1346,7 +1382,7 @@ export function init() {
     if (data.paper_id === focusedId) loadPdf(data.paper_id);
     else requestFocus(data.paper_id);
   });
-  paperChat.init();
+  warmPaperChat();
   $("paper-edit-form").addEventListener("submit", (event) => {
     event.preventDefault();
     savePaperDetails();
@@ -1403,7 +1439,10 @@ export function init() {
   };
   syncLibToggle();
   narrowMq.addEventListener("change", syncLibToggle);
-  $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
+  $("chat-toggle").addEventListener("click", () => {
+    withPaperChat(() => {}); // opening the panel is reason enough to have one
+    toggleOverlay("chat", "chat-toggle");
+  });
   window.addEventListener("pagehide", flushPendingDeletesOnUnload);
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
