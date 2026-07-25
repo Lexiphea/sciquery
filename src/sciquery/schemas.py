@@ -123,6 +123,9 @@ class JobStatus(BaseModel):
     error_log: list[str] = Field(default_factory=list)
 
 
+ReadingStatus = Literal["unread", "reading", "read"]
+
+
 class PaperOut(BaseModel):
     paper_id: str
     title: str | None = None
@@ -149,6 +152,9 @@ class PaperOut(BaseModel):
     # payload on single-paper reads. Left null by list responses so ``GET
     # /papers`` never fans out over per-paper source payloads.
     cited_by_count: int | None = None
+    # Reader-owned state, not source metadata.
+    reading_status: ReadingStatus = "unread"
+    last_page: int | None = None
 
 
 SimilarRelation = Literal["vector", "semantic", "cites", "cited_by"]
@@ -177,16 +183,28 @@ class PaperUpdate(BaseModel):
     venue: str | None = Field(default=None, max_length=500)
     doi: str | None = Field(default=None, max_length=500)
     arxiv_id: str | None = Field(default=None, max_length=500)
+    # Reading state. These are local to the reader, so they never take part in
+    # the enrichment protection the metadata fields above drive.
+    reading_status: ReadingStatus | None = None
+    last_page: int | None = Field(default=None, ge=1)
 
 
 class ChunkOut(BaseModel):
+    """One chunk of a paper.
+
+    ``preview`` is always present and carries a whitespace-collapsed opening of
+    the chunk -- enough to render a section outline. ``text`` is the full body
+    and is only filled in when the caller asks for it (``?full=true``).
+    """
+
     chunk_id: str
     paper_id: str
     section_name: str | None = None
     page_start: int | None = None
     page_end: int | None = None
     chunk_index: int | None = None
-    text: str
+    preview: str
+    text: str | None = None
     token_count: int | None = None
 
 

@@ -62,6 +62,12 @@ class Paper(Base):
     source_updated_at: Mapped[datetime | None] = mapped_column()
     arxiv_version: Mapped[str | None] = mapped_column(String)
     version_history: Mapped[list | None] = mapped_column(JSON)
+    # Local reading state, owned by the reader rather than by any source: where
+    # the paper sits in the unread/reading/read cycle and the page last opened.
+    reading_status: Mapped[str] = mapped_column(
+        String, default="unread", server_default="unread"
+    )
+    last_page: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         default=_now, onupdate=_now, server_default=func.now()

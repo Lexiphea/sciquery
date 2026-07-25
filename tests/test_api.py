@@ -5,7 +5,7 @@ import csv
 import hashlib
 import json
 import re
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -422,6 +422,89 @@ def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
     assert api_world.client.patch("/papers/p1", json={"title": "   "}).status_code == 422
     assert api_world.client.patch("/papers/p1", json={}).status_code == 422
     assert api_world.client.patch("/papers/missing", json={"title": "Title"}).status_code == 404
+
+
+def test_reading_state_defaults_updates_and_filters(api_world: ApiWorld) -> None:
+    detail = api_world.client.get("/papers/p1").json()
+    assert detail["reading_status"] == "unread"
+    assert detail["last_page"] is None
+    listed = api_world.client.get("/papers").json()
+    assert {paper["reading_status"] for paper in listed} == {"unread"}
+
+    patched = api_world.client.patch(
+        "/papers/p1", json={"reading_status": "reading", "last_page": 7}
+    )
+    assert patched.status_code == 200
+    assert patched.json()["reading_status"] == "reading"
+    assert patched.json()["last_page"] == 7
+    assert api_world.client.get("/papers/p1").json()["last_page"] == 7
+
+    reading = api_world.client.get("/papers", params={"reading_status": "reading"}).json()
+    assert [paper["paper_id"] for paper in reading] == ["p1"]
+    unread = api_world.client.get("/papers", params={"reading_status": "unread"}).json()
+    assert "p1" not in {paper["paper_id"] for paper in unread}
+
+    # Finishing a paper clears the bookmark by sending an explicit null.
+    finished = api_world.client.patch(
+        "/papers/p1", json={"reading_status": "read", "last_page": None}
+    )
+    assert finished.json()["reading_status"] == "read"
+    assert finished.json()["last_page"] is None
+
+    assert api_world.client.patch("/papers/p1", json={"reading_status": "skimmed"}).status_code == (
+        422
+    )
+    assert api_world.client.patch("/papers/p1", json={"last_page": 0}).status_code == 422
+    assert api_world.client.get("/papers", params={"reading_status": "skimmed"}).status_code == 422
+
+
+def test_reading_state_edit_never_enriches(api_world: ApiWorld) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("reading state must not trigger a metadata lookup")
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.doi = "10.1000/existing"
+        paper.doi_key = "10.1000/existing"
+        session.commit()
+
+    response = api_world.client.patch("/papers/p1", json={"reading_status": "reading"})
+
+    assert response.status_code == 200
+    assert response.json()["reading_status"] == "reading"
+
+
+def test_reading_fields_are_kept_out_of_enrichment_protection(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    protected: list[Collection[str]] = []
+
+    def fake_enrich(
+        metadata: PaperMetadata,
+        adapter_for: object,
+        *,
+        protected_fields: Collection[str] = (),
+    ) -> PaperMetadata:
+        del adapter_for
+        protected.append(set(protected_fields))
+        return metadata
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    monkeypatch.setattr(papers_module, "enrich_metadata", fake_enrich)
+
+    response = api_world.client.patch(
+        "/papers/p1",
+        json={"doi": "10.1000/fresh", "year": 2026, "reading_status": "reading", "last_page": 3},
+    )
+
+    assert response.status_code == 200
+    assert protected == [{"doi", "year"}]
+    assert response.json()["reading_status"] == "reading"
+    assert response.json()["last_page"] == 3
 
 
 def test_paper_edit_reports_doi_conflict(api_world: ApiWorld) -> None:
@@ -1785,6 +1868,34 @@ def test_cited_by_endpoint_returns_incoming_citing_context(api_world: ApiWorld) 
 def test_citation_endpoints_404_on_unknown_paper(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/missing/citations").status_code == 404
     assert api_world.client.get("/papers/missing/cited-by").status_code == 404
+
+
+def test_chunks_endpoint_previews_in_reading_order(api_world: ApiWorld) -> None:
+    body = "Dense retrieval. " * 40
+    with api_world.session_factory() as session:
+        session.add(
+            Chunk(chunk_id="c9", paper_id="p1", section_name="results", chunk_index=2, text=body)
+        )
+        session.commit()
+
+    rows = api_world.client.get("/papers/p1/chunks").json()
+
+    assert [row["chunk_id"] for row in rows] == ["c1", "c2", "c9"]
+    assert [row["section_name"] for row in rows] == ["abstract", "methods", "results"]
+    assert rows[0]["preview"] == "Neural retrieval improves academic search."
+    assert rows[0]["page_start"] is None
+    # A long chunk is truncated, and the body is withheld unless asked for.
+    assert len(rows[2]["preview"]) <= 241
+    assert rows[2]["preview"].endswith("…")
+    assert all(row["text"] is None for row in rows)
+
+    full = api_world.client.get("/papers/p1/chunks", params={"full": "true"}).json()
+    assert full[2]["text"] == body
+    assert full[0]["preview"] == full[0]["text"]
+
+
+def test_chunks_endpoint_404s_on_unknown_paper(api_world: ApiWorld) -> None:
+    assert api_world.client.get("/papers/missing/chunks").status_code == 404
 
 
 def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:

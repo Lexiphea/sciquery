@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -31,7 +31,14 @@ from sciquery.models import (
     ParserRun,
     SourceRecord,
 )
-from sciquery.schemas import ChunkOut, PaperMetadata, PaperOut, PaperUpdate, SimilarPaperOut
+from sciquery.schemas import (
+    ChunkOut,
+    PaperMetadata,
+    PaperOut,
+    PaperUpdate,
+    ReadingStatus,
+    SimilarPaperOut,
+)
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -41,6 +48,14 @@ logger = logging.getLogger(__name__)
 # rows so a heavily cited paper cannot return an unbounded payload.
 CITATION_LIST_CAP = 200
 
+# Enough of a chunk to recognise it in an outline without shipping the body.
+CHUNK_PREVIEW_CHARS = 240
+
+# Reader-owned PATCH fields. They are not source metadata, so they must stay out
+# of the ``protected_fields`` set that tells enrichment which values a user
+# edited by hand.
+READING_FIELDS = frozenset({"reading_status", "last_page"})
+
 
 @router.get("", response_model=list[PaperOut])
 def list_papers(
@@ -49,6 +64,7 @@ def list_papers(
     source: str | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
+    reading_status: ReadingStatus | None = None,
     sort_by: Literal["added", "title", "published"] = "published",
     direction: Literal["asc", "desc"] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
@@ -77,6 +93,8 @@ def list_papers(
         statement = statement.where(Paper.year >= year_min)
     if year_max is not None:
         statement = statement.where(Paper.year <= year_max)
+    if reading_status is not None:
+        statement = statement.where(Paper.reading_status == reading_status)
 
     with state.session_factory() as session:
         return [_paper_out(paper) for paper in session.scalars(statement).all()]
@@ -150,6 +168,10 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
             arxiv_id_changed = arxiv_id_key is not None and arxiv_id_key != paper.arxiv_id_key
             paper.arxiv_id = arxiv_id if arxiv_id_key is not None else None
             paper.arxiv_id_key = arxiv_id_key
+        if update.reading_status is not None:
+            paper.reading_status = update.reading_status
+        if "last_page" in fields:
+            paper.last_page = update.last_page
         session.commit()
         session.refresh(paper)
         if state.active_graph is not None:
@@ -174,7 +196,7 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
         metadata = enrich_metadata(
             current,
             state.adapter_for,
-            protected_fields=fields,
+            protected_fields=fields - READING_FIELDS,
         )
         if metadata is None:
             logger.warning("Metadata enrichment failed after updating paper %s", paper_id)
@@ -309,13 +331,20 @@ def get_paper_pdf(paper_id: str, state: StateDep) -> FileResponse:
 
 
 @router.get("/{paper_id}/chunks", response_model=list[ChunkOut])
-def get_chunks(paper_id: str, state: StateDep) -> list[ChunkOut]:
+def get_chunks(paper_id: str, *, full: bool = False, state: StateDep) -> list[ChunkOut]:
+    """This paper's chunks in reading order -- the backbone of the section outline.
+
+    Previews only by default; ``?full=true`` adds each chunk's full text. Papers
+    run to a few dozen chunks, so the list is returned whole.
+    """
     _require_paper(state, paper_id)
     with state.session_factory() as session:
         chunks = session.scalars(
-            select(Chunk).where(Chunk.paper_id == paper_id).order_by(Chunk.chunk_index)
+            select(Chunk)
+            .where(Chunk.paper_id == paper_id)
+            .order_by(Chunk.chunk_index, Chunk.chunk_id)
         ).all()
-        return [_chunk_out(chunk) for chunk in chunks]
+        return [_chunk_out(chunk, full=full) for chunk in chunks]
 
 
 @router.get("/{paper_id}/citations")
@@ -425,6 +454,8 @@ def _paper_out(paper: Paper, cited_by_count: int | None = None) -> PaperOut:
         arxiv_version=paper.arxiv_version,
         version_history=paper.version_history or [],
         cited_by_count=cited_by_count,
+        reading_status=cast(ReadingStatus, paper.reading_status or "unread"),
+        last_page=paper.last_page,
     )
 
 
@@ -494,7 +525,7 @@ def _raise_identifier_conflict(
             )
 
 
-def _chunk_out(chunk: Chunk) -> ChunkOut:
+def _chunk_out(chunk: Chunk, *, full: bool = False) -> ChunkOut:
     return ChunkOut(
         chunk_id=chunk.chunk_id,
         paper_id=chunk.paper_id,
@@ -502,9 +533,17 @@ def _chunk_out(chunk: Chunk) -> ChunkOut:
         page_start=chunk.page_start,
         page_end=chunk.page_end,
         chunk_index=chunk.chunk_index,
-        text=chunk.text,
+        preview=_chunk_preview(chunk.text),
+        text=chunk.text if full else None,
         token_count=chunk.token_count,
     )
+
+
+def _chunk_preview(text: str) -> str:
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= CHUNK_PREVIEW_CHARS:
+        return collapsed
+    return collapsed[:CHUNK_PREVIEW_CHARS].rstrip() + "…"
 
 
 def _title_lookup(session: Session, paper_ids: list[str | None]) -> dict[str, str | None]:
