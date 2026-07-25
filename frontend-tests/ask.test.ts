@@ -31,9 +31,12 @@ function routes(table: Record<string, Route>): void {
   );
 }
 
+// The view opens in Chat mode; everything below is about the other two, which
+// share the question box and the result region.
 async function startAsk(): Promise<void> {
   const ask = await import("../frontend/ask.js");
   ask.init();
+  $('#ask-mode-seg button[data-ask-mode="report"]').click();
   $<HTMLInputElement>("#ask-query").value = "graph retrieval";
 }
 

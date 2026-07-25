@@ -6,58 +6,6 @@ import type { JsonValue, PaperSummary, UploadResult } from "./types.js";
 // call. Citation chips are green when they jump inside the focused PDF and
 // blue when they point at another corpus paper.
 
-interface Citation {
-  marker?: string;
-  source_id?: string;
-  chunk_id?: string;
-  paper_id?: string;
-  page_start?: number;
-  page_end?: number;
-  section?: string;
-  quote?: string;
-  text?: string;
-  snippet?: string;
-}
-interface CorpusItem extends PaperSummary {
-  score?: number;
-}
-interface StoredStep {
-  type: "tool_start" | "tool_result" | string;
-  tool?: string;
-  query?: string;
-  summary?: string;
-}
-interface StoredMessage {
-  role: "user" | "assistant";
-  text: string;
-  sources?: Citation[];
-  steps_summary?: StoredStep[];
-}
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-interface Conversation {
-  id: string;
-  paper_id: string;
-  title: string | null;
-  updated_at: string;
-}
-interface ChatState {
-  messages: ChatMessage[];
-  dom: HTMLDivElement;
-  streaming: boolean;
-  controller: AbortController | null;
-  conversationId: string | null;
-  conversations: Conversation[];
-  hydrated: boolean;
-  hydration: Promise<void> | null;
-}
-interface ChatTurn extends HTMLDivElement {
-  __conv?: string | null;
-  __msg?: string;
-  __retried?: boolean;
-}
 interface PageWrapper extends HTMLDivElement {
   __page: number;
   __rendered: boolean;
@@ -100,115 +48,9 @@ interface PdfJsModule {
     viewport: PdfViewport;
   }) => { render(): Promise<void> };
 }
-interface SseData {
-  stage?: string;
-  message?: string;
-  tool?: string;
-  query?: string;
-  summary?: string;
-  text?: string;
-  items?: Array<Citation | CorpusItem>;
-  citations?: Citation[];
-  sources?: Citation[];
-}
 type LibrarySort = "added" | "title" | "published";
 type SortDirection = "asc" | "desc";
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-function parsePaper(value: unknown): PaperSummary | null {
-  const item = record(value);
-  if (!item || typeof item.paper_id !== "string") return null;
-  return {
-    paper_id: item.paper_id,
-    title: typeof item.title === "string" ? item.title : item.paper_id,
-    authors: Array.isArray(item.authors) && item.authors.every((v) => typeof v === "string") ? item.authors : null,
-    year: typeof item.year === "number" ? item.year : null,
-    venue: typeof item.venue === "string" ? item.venue : null,
-    source: typeof item.source === "string" ? item.source : null,
-    doi: typeof item.doi === "string" ? item.doi : null,
-    arxiv_id: typeof item.arxiv_id === "string" ? item.arxiv_id : null,
-  };
-}
-function parsePapers(value: unknown): PaperSummary[] {
-  return Array.isArray(value) ? value.map(parsePaper).filter((p): p is PaperSummary => p !== null) : [];
-}
-function parseConversation(value: unknown): Conversation | null {
-  const item = record(value);
-  return item && typeof item.id === "string" && typeof item.paper_id === "string"
-    ? {
-        id: item.id,
-        paper_id: item.paper_id,
-        title: typeof item.title === "string" ? item.title : null,
-        updated_at: typeof item.updated_at === "string" ? item.updated_at : "",
-      }
-    : null;
-}
-function parseConversations(value: unknown): Conversation[] {
-  return Array.isArray(value) ? value.map(parseConversation).filter((v): v is Conversation => v !== null) : [];
-}
-function parseCitation(value: unknown): Citation | null {
-  const item = record(value);
-  if (!item) return null;
-  const citation: Citation = {};
-  for (const key of ["marker", "source_id", "chunk_id", "paper_id", "section", "quote", "text", "snippet"] as const)
-    if (typeof item[key] === "string") citation[key] = item[key];
-  for (const key of ["page_start", "page_end"] as const) if (typeof item[key] === "number") citation[key] = item[key];
-  return citation;
-}
-function parseStoredMessages(value: unknown): StoredMessage[] {
-  if (!Array.isArray(value)) return [];
-  const messages: StoredMessage[] = [];
-  for (const raw of value) {
-    const item = record(raw);
-    if (!item || (item.role !== "user" && item.role !== "assistant") || typeof item.text !== "string") continue;
-    const sources = Array.isArray(item.sources)
-      ? item.sources.map(parseCitation).filter((v): v is Citation => v !== null)
-      : undefined;
-    const steps_summary = Array.isArray(item.steps_summary)
-      ? item.steps_summary.flatMap((step) => {
-          const s = record(step);
-          if (!s || typeof s.type !== "string") return [];
-          return [
-            {
-              type: s.type,
-              tool: typeof s.tool === "string" ? s.tool : undefined,
-              query: typeof s.query === "string" ? s.query : undefined,
-              summary: typeof s.summary === "string" ? s.summary : undefined,
-            },
-          ];
-        })
-      : undefined;
-    messages.push({ role: item.role, text: item.text, sources, steps_summary });
-  }
-  return messages;
-}
-function parseSseData(value: unknown): SseData {
-  const item = record(value);
-  if (!item) return {};
-  const data: SseData = {};
-  for (const key of ["stage", "message", "tool", "query", "summary", "text"] as const)
-    if (typeof item[key] === "string") data[key] = item[key];
-  if (Array.isArray(item.items))
-    data.items = item.items.flatMap((raw) => {
-      const paper = parsePaper(raw);
-      if (paper) {
-        const r = record(raw);
-        return [{ ...paper, score: typeof r?.score === "number" ? r.score : undefined }];
-      }
-      const citation = parseCitation(raw);
-      return citation ? [citation] : [];
-    });
-  for (const key of ["citations", "sources"] as const)
-    if (Array.isArray(item[key])) data[key] = item[key].map(parseCitation).filter((v): v is Citation => v !== null);
-  return data;
-}
 function assertPdfJs(value: unknown): asserts value is PdfJsModule {
   const module = record(value);
   const workerOptions = module?.GlobalWorkerOptions;
@@ -222,18 +64,13 @@ function assertPdfJs(value: unknown): asserts value is PdfJsModule {
   )
     throw new Error("Invalid PDF.js module");
 }
-function parseCreatedConversation(value: unknown): { id: string } {
-  const item = record(value);
-  if (!item || typeof item.id !== "string") throw new Error("The server returned an invalid conversation.");
-  return { id: item.id };
-}
 
-import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
+import { api, forgetHead, headOk } from "./api.js";
+import { ChatPanel, type Citation } from "./chatpanel.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
-import { renderMarkdown } from "./md.js";
+import { errorMessage, parsePaper, parsePapers, record } from "./parse.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
-import { Worklog } from "./worklog.js";
 
 // A chunk that fails to load (offline, or a stale build hash) would otherwise
 // make the chip a dead click with no explanation.
@@ -243,12 +80,37 @@ const openPaperDrawer = (paperId: string): void => {
     .catch(() => toast("Could not open the paper details — reload the page and try again."));
 };
 
-const STAGE_LABELS = {
-  thinking: "thinking",
-  searching_paper: "searching this paper",
-  searching_corpus: "searching the corpus",
-  drafting: "drafting",
-};
+// The per-paper scope of the shared chat panel: the transcript is keyed by
+// paper, a citation is "local" when it lands in the PDF on screen, and the
+// stateless {paper_id, messages[]} form is still available on older backends.
+const inFocusedPaper = (cit: Citation): boolean => !cit.paper_id || cit.paper_id === pdfPaperId;
+const paperChat = new ChatPanel({
+  ids: {
+    log: "chat-log",
+    form: "chat-form",
+    input: "chat-input",
+    send: "chat-send",
+    clear: "chat-clear",
+    history: "chat-history",
+    historyMenu: "chat-history-menu",
+    historyWrap: "chat-history-wrap",
+  },
+  emptyHtml: 'A conversation scoped to this paper.<span class="hint">Ask about methods, results, limitations…</span>',
+  paperIdFor: (key) => key,
+  statelessFallback: true,
+  localToolLabel: "searching this paper for ",
+  isLocal: inFocusedPaper,
+  openCitation: (cit) => {
+    if (inFocusedPaper(cit)) {
+      if (cit.page_start) jumpToPage(cit.page_start);
+    } else if (cit.paper_id) openPaperDrawer(cit.paper_id);
+  },
+  openPassage: (cit) => {
+    if (cit.page_start) jumpToPage(cit.page_start);
+  },
+  openPaper: (paperId) => requestFocus(paperId),
+});
+
 let focusedId: string | null = null;
 let libraryLoaded = false;
 // ---------- PDF viewer state ----------
@@ -263,57 +125,6 @@ let fitMode = true;
 let observer: IntersectionObserver | null = null;
 let renderSeq = 0; // invalidates in-flight renders on reload/zoom
 const renderTasks = new Set<PdfRenderTask>(); // in-flight PDF.js RenderTasks, cancellable
-// ---------- chat state ----------
-const chats = new Map<string, ChatState>(); // paperId -> chat state (see chatState)
-// Tri-state feature flag for persistent conversations: null = unknown,
-// true = backend supports them, false = fall back to the stateless
-// {paper_id, messages[]} form (older backend, or non-pi provider).
-let persistent: boolean | null = null;
-function emptyState(): HTMLDivElement {
-  return el<HTMLDivElement>(
-    '<div class="chat-empty">A conversation scoped to this paper.' +
-      '<span class="hint">Ask about methods, results, limitations…</span></div>',
-  );
-}
-function chatState(paperId: string): ChatState {
-  if (!chats.has(paperId)) {
-    const dom = el<HTMLDivElement>('<div class="chat-turns"></div>');
-    dom.appendChild(emptyState());
-    chats.set(paperId, {
-      messages: [], // only maintained on the stateless code path
-      dom,
-      streaming: false,
-      controller: null,
-      conversationId: null, // active persistent conversation, if any
-      conversations: [], // this paper's conversations, newest first
-      hydrated: false, // has the transcript been fetched for this paper?
-      hydration: null, // in-flight hydrateChat promise
-    });
-  }
-  return chats.get(paperId)!;
-}
-function resetChatDom(st: ChatState): void {
-  st.dom.replaceChildren(emptyState());
-}
-// Relative, human date for the history menu.
-function relTime(iso?: string): string {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return "";
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "just now";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + " min ago";
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + " h ago";
-  const d = Math.floor(h / 24);
-  if (d < 7) return d + " d ago";
-  const w = Math.floor(d / 7);
-  if (w < 5) return w + " w ago";
-  const mo = Math.floor(d / 30);
-  if (mo < 12) return mo + " mo ago";
-  return Math.floor(d / 365) + " y ago";
-}
 // =====================================================================
 // Library
 // =====================================================================
@@ -840,7 +651,7 @@ async function commitDelete(paperId: string): Promise<void> {
   // The cursor counts rows the server still has; one fewer of them now, or
   // "show more" would page past a paper.
   if (libraryOffset > 0) libraryOffset -= 1;
-  chats.delete(paperId);
+  paperChat.forget(paperId);
   if (focusedId !== paperId) return;
   focusedId = null;
   try {
@@ -875,11 +686,7 @@ function requestFocus(paperId: string, meta?: PaperSummary): void {
   }
   // Switching mid-stream stops the stream rather than asking: the partial answer
   // settles into the transcript, so nothing is lost.
-  const st = focusedId ? chats.get(focusedId) : null;
-  if (st?.streaming && st.controller) {
-    st.controller.abort();
-    toast("Stopped the previous answer.");
-  }
+  if (focusedId && paperChat.abortStream(focusedId)) toast("Stopped the previous answer.");
   focusPaper(paperId, meta);
 }
 async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
@@ -907,37 +714,9 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
       })
       .catch(() => {});
   }
-  swapChat(paperId);
-  hydrateChat(paperId);
+  paperChat.show(paperId);
+  void paperChat.hydrate(paperId);
   await loadPdf(paperId);
-}
-// A detached per-paper transcript never passed through app.ts's markSettled, so
-// re-attaching it would replay every turn's entrance animation at once. Turns
-// that were already produced are settled before they go back on screen.
-function markTurnsSettled(dom: HTMLElement): void {
-  dom.querySelectorAll<HTMLElement>(".turn").forEach((turn) => {
-    turn.classList.add("settled");
-  });
-}
-function swapChat(paperId: string): void {
-  const log = $("chat-log");
-  const st = chatState(paperId);
-  closeHistoryMenu();
-  markTurnsSettled(st.dom);
-  log.replaceChildren(st.dom);
-  updateChatHeader(paperId);
-  setChatSendMode(paperId, st.streaming);
-  log.scrollTop = log.scrollHeight;
-}
-// Reflect the current paper's state in the panel header: the "New" button
-// only matters when there is something to clear, the history menu only when
-// there are past conversations.
-function updateChatHeader(paperId: string): void {
-  const st = chats.get(paperId);
-  const hasTurns = !!(st && st.dom.querySelector(".turn"));
-  $("chat-clear").hidden = !hasTurns;
-  const convs = (st && st.conversations) || [];
-  $("chat-history").hidden = convs.length === 0;
 }
 // =====================================================================
 // PDF viewer
@@ -1282,647 +1061,6 @@ async function jumpToDestination(target: LinkTarget): Promise<void> {
   jumpToPage(target.page, offset);
 }
 // =====================================================================
-// Chat
-// =====================================================================
-function stageStatus(wl: Worklog, data: SseData): void {
-  const knownStage =
-    data.stage && data.stage in STAGE_LABELS ? STAGE_LABELS[data.stage as keyof typeof STAGE_LABELS] : undefined;
-  wl.status(data.message || knownStage || data.stage || "working");
-}
-function passageDetail(items: Array<Citation | CorpusItem> = []): HTMLElement {
-  const box = el("<span></span>");
-  for (const it of items.filter((item): item is Citation => !("title" in item)).slice(0, 6)) {
-    const loc =
-      "p. " +
-      (it.page_start ?? "?") +
-      (it.page_end && it.page_end !== it.page_start ? "–" + it.page_end : "") +
-      (it.section ? " · " + it.section : "");
-    const row = el(
-      '<button type="button" class="passage-row"><span class="p-loc">' +
-        esc(loc) +
-        "</span>" +
-        esc(String(it.snippet || "").slice(0, 160)) +
-        "</button>",
-    );
-    row.addEventListener("click", () => {
-      if (it.page_start) jumpToPage(it.page_start);
-    });
-    box.appendChild(row);
-  }
-  return box;
-}
-function corpusDetail(items: Array<Citation | CorpusItem> = []): HTMLElement {
-  const box = el("<span></span>");
-  for (const it of items.filter((item): item is CorpusItem => "title" in item).slice(0, 5)) {
-    const card = el(
-      '<span class="corpus-card"><span class="cc-title">' +
-        esc(it.title || it.paper_id) +
-        "</span>" +
-        '<span class="cc-sub">' +
-        esc([authorsLine(it.authors, 2), it.year].filter(Boolean).join(" · ")) +
-        (typeof it.score === "number" ? ' · <span class="mono">' + it.score.toFixed(3) + "</span>" : "") +
-        "</span></span>",
-    );
-    const open = el('<button type="button" class="cc-open">Open in reader</button>');
-    open.addEventListener("click", () => requestFocus(it.paper_id));
-    card.appendChild(open);
-    box.appendChild(card);
-  }
-  return box;
-}
-// Extract the `[S#]` citation markers referenced in a chat answer's text.
-function markerSet(text: string): Set<string> {
-  return new Set(
-    Array.from(text.matchAll(/\[(S\d+)\]/g), (m) => m[1]).filter((marker): marker is string => marker !== undefined),
-  );
-}
-// Filter citation/source items down to those whose marker (or legacy
-// source_id) key is actually referenced by `text`'s [S#] markers.
-function citationsFor(text: string, items: Citation[] = []): Citation[] {
-  const markers = markerSet(text);
-  return items.filter((c) => {
-    const marker = c.marker || c.source_id;
-    return marker !== undefined && markers.has(marker);
-  });
-}
-// `target` lets a finished answer replace the live streaming element in place,
-// so the citation-resolved render settles into the text the reader is already
-// looking at instead of tearing it down and appending a fresh copy.
-function renderChatAnswer(
-  turn: ChatTurn,
-  data: { text: string; citations?: Citation[]; sources?: Citation[] },
-  target?: HTMLDivElement | null,
-): void {
-  const citations = citationsFor(data.text, data.citations || data.sources);
-  const byMarker = new Map(
-    citations.flatMap((c) => {
-      const marker = c.marker || c.source_id;
-      return marker ? [[marker, c] as const] : [];
-    }),
-  );
-  const ans = target || el<HTMLDivElement>('<div class="turn-a"></div>');
-  ans.classList.remove("streaming");
-  ans.innerHTML = renderMarkdown(data.text, { validMarker: (marker: string) => byMarker.has(marker) });
-  ans.querySelectorAll<HTMLElement>(".cite[data-marker]").forEach((chip) => {
-    const marker = chip.dataset.marker;
-    const cit = marker ? byMarker.get(marker) : undefined;
-    if (!cit) return;
-    const inPaper = !cit.paper_id || cit.paper_id === pdfPaperId;
-    if (!inPaper) chip.classList.add("xref");
-    if (cit.quote) chip.title = "“" + cit.quote + "”";
-    chip.addEventListener("click", () => {
-      if (inPaper && cit.page_start) jumpToPage(cit.page_start);
-      else if (!inPaper && cit.paper_id) openPaperDrawer(cit.paper_id);
-    });
-  });
-  if (!target) turn.appendChild(ans);
-}
-function chatError(turn: ChatTurn, message: string, onRetry: () => void): void {
-  const box = el(
-    '<div class="turn-err">' + esc(message) + '<br><button type="button" class="retry">Try again</button></div>',
-  );
-  box.querySelector<HTMLElement>(".retry")?.addEventListener("click", () => {
-    box.remove();
-    onRetry();
-  });
-  turn.appendChild(box);
-}
-function friendlyStreamError(e: unknown): string {
-  if (e instanceof ApiError && e.status === 404) {
-    return "Chat isn't available on this server yet — the /chat/stream endpoint hasn't been deployed. The reader and library still work.";
-  }
-  if (e instanceof DOMException && e.name === "AbortError") return "Stopped.";
-  return "The stream broke: " + errorMessage(e);
-}
-// =====================================================================
-// Persistent conversations
-// =====================================================================
-// A stored assistant message keeps `sources` (each with a `source_id`
-// marker); reshape them into the citation form renderChatAnswer expects.
-function citationsFromSources(sources: Citation[] | undefined, text: string): Citation[] {
-  if (!Array.isArray(sources)) return [];
-  return citationsFor(text, sources).map((s) => ({
-    marker: s.marker || s.source_id,
-    chunk_id: s.chunk_id,
-    paper_id: s.paper_id,
-    page_start: s.page_start,
-    page_end: s.page_end,
-    quote: s.quote || (s.text ? String(s.text).slice(0, 200) : undefined),
-  }));
-}
-// Render a stored steps_summary as the quiet, collapsed marginalia a finished
-// live worklog leaves behind.
-function renderStoredSteps(turn: ChatTurn, steps: StoredStep[] = []): void {
-  const rows = [];
-  let pending = null;
-  for (const s of steps || []) {
-    if (!s) continue;
-    if (s.type === "tool_start") pending = { tool: s.tool, query: s.query, summary: null };
-    else if (s.type === "tool_result") {
-      rows.push({ tool: s.tool || (pending && pending.tool), query: pending && pending.query, summary: s.summary });
-      pending = null;
-    }
-  }
-  if (!rows.length) {
-    for (const s of steps || []) if (s && s.type === "tool_start") rows.push({ tool: s.tool, query: s.query });
-  }
-  const n = rows.length;
-  if (!n) return;
-  const wrap = el('<div class="worklog"></div>');
-  const det = el(
-    '<details class="marginalia"><summary>§ ' +
-      n +
-      " step" +
-      (n === 1 ? "" : "s") +
-      '</summary><div class="marginalia-steps"></div></details>',
-  );
-  const stepsEl = det.querySelector<HTMLElement>(".marginalia-steps");
-  if (!stepsEl) return;
-  for (const r of rows) {
-    const label =
-      r.summary ||
-      (r.query
-        ? (r.tool === "search_corpus" ? "searched the corpus for " : "searched this paper for ") + "“" + r.query + "”"
-        : (r.tool || "tool") + " completed");
-    stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
-  }
-  wrap.appendChild(det);
-  turn.appendChild(wrap);
-}
-// A stored question whose assistant reply is missing or empty — the model
-// returned nothing, and the turn was persisted anyway. Give it the same inline
-// error affordance the live path uses rather than letting it dangle silently.
-function unansweredTurn(paperId: string, turn: ChatTurn): void {
-  turn.__conv = chatState(paperId).conversationId;
-  chatError(turn, "No answer was recorded for this question.", () => {
-    // The server appends the retried question and its answer at the end of the
-    // conversation, so the turn moves there too — otherwise a reload shows the
-    // question twice, once in place and once where the answer landed.
-    turn.parentElement?.appendChild(turn);
-    void runChatTurn(paperId, turn);
-  });
-}
-// Rebuild the panel from a stored transcript (ordered user/assistant messages).
-function renderTranscript(paperId: string, messages: StoredMessage[]): void {
-  const st = chatState(paperId);
-  st.dom.innerHTML = "";
-  if (!messages || !messages.length) {
-    st.dom.appendChild(emptyState());
-    return;
-  }
-  let turn: ChatTurn | null = null;
-  for (const m of messages) {
-    if (m.role === "user") {
-      if (turn) unansweredTurn(paperId, turn); // the previous question never got a reply
-      turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
-      turn.__msg = m.text;
-      st.dom.appendChild(turn);
-    } else if (m.role === "assistant") {
-      if (!turn) {
-        turn = el<ChatTurn>('<div class="turn"></div>');
-        st.dom.appendChild(turn);
-      }
-      if (Array.isArray(m.steps_summary) && m.steps_summary.length) renderStoredSteps(turn, m.steps_summary);
-      if (m.text.trim()) renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
-      else unansweredTurn(paperId, turn);
-      turn = null;
-    }
-  }
-  if (turn) unansweredTurn(paperId, turn);
-  markTurnsSettled(st.dom); // a stored transcript is history, not an arrival
-  if (focusedId === paperId) {
-    const log = $("chat-log");
-    log.scrollTop = log.scrollHeight;
-  }
-}
-// Empty stored messages (a turn the model never answered) are dropped: the
-// stateless endpoint rejects blank content, so replaying them would 422.
-function statelessFrom(messages: StoredMessage[]): ChatMessage[] {
-  return (messages || []).filter((m) => m.text.trim()).map((m) => ({ role: m.role, content: m.text }));
-}
-// On focus, load the paper's most recent conversation and render its
-// transcript. Runs once per paper; silently disables persistence if the
-// endpoints are absent (older backend).
-async function hydrateChat(paperId: string): Promise<void> {
-  if (persistent === false) return;
-  const st = chatState(paperId);
-  if (st.hydration) return st.hydration;
-  if (st.hydrated) return;
-  st.hydration = (async () => {
-    st.hydrated = true;
-    let convs: Conversation[];
-    try {
-      convs = parseConversations(await api<unknown>("/conversations?paper_id=" + encodeURIComponent(paperId)));
-    } catch (e) {
-      st.hydrated = false;
-      if (e instanceof ApiError && e.status === 404) persistent = false;
-      return;
-    }
-    persistent = true;
-    st.conversations = convs;
-    // Never clobber turns the user has already produced while we were fetching.
-    const hasTurns = !!st.dom.querySelector(".turn");
-    if (st.conversations.length && !hasTurns) {
-      const latest = st.conversations[0];
-      st.conversationId = latest.id;
-      let messages: StoredMessage[] | null;
-      try {
-        messages = parseStoredMessages(
-          await api<unknown>("/conversations/" + encodeURIComponent(latest.id) + "/messages"),
-        );
-      } catch {
-        messages = null;
-      }
-      if (messages) {
-        st.messages = statelessFrom(messages);
-        renderTranscript(paperId, messages);
-      }
-    }
-    if (focusedId === paperId) updateChatHeader(paperId);
-  })();
-  try {
-    await st.hydration;
-  } finally {
-    st.hydration = null;
-  }
-}
-// POST /conversations and mirror the result into st (conversationId +
-// optimistic conversations entry). On 404 (older, non-persistent backend)
-// sets `persistent = false` and returns null instead of throwing; other
-// errors rethrow for the caller.
-async function createConversation(paperId: string, st: ChatState): Promise<string | null> {
-  try {
-    const conv = parseCreatedConversation(
-      await api<unknown>("/conversations", { method: "POST", body: { paper_id: paperId } }),
-    );
-    persistent = true;
-    st.conversationId = conv.id;
-    st.conversations = [
-      { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
-      ...(st.conversations || []),
-    ];
-    return st.conversationId;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) {
-      persistent = false;
-      return null;
-    }
-    throw e;
-  }
-}
-// Ensure the focused paper has a conversation to post into. Returns the
-// conversation id, or null when running in stateless fallback mode.
-async function ensureConversation(paperId: string): Promise<string | null> {
-  if (persistent === false) return null;
-  const st = chatState(paperId);
-  if (st.hydration) await st.hydration;
-  else if (!st.hydrated) await hydrateChat(paperId);
-  if (persistent !== true) return null;
-  if (st.conversationId) return st.conversationId;
-  if (st.conversations && st.conversations.length) {
-    st.conversationId = st.conversations[0].id;
-    return st.conversationId;
-  }
-  try {
-    return await createConversation(paperId, st);
-  } catch {
-    return null; // transient error — the stateless form still works on a pi backend
-  }
-}
-async function loadConversation(paperId: string, convId: string): Promise<void> {
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("Wait for the current answer to finish.");
-    return;
-  }
-  let messages: StoredMessage[];
-  try {
-    messages = parseStoredMessages(await api<unknown>("/conversations/" + encodeURIComponent(convId) + "/messages"));
-  } catch {
-    toast("Could not open that conversation.");
-    return;
-  }
-  if (focusedId !== paperId) return;
-  st.conversationId = convId;
-  st.messages = statelessFrom(messages);
-  renderTranscript(paperId, messages || []);
-  updateChatHeader(paperId);
-}
-async function archiveConversation(paperId: string, convId: string): Promise<void> {
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("Wait for the current answer to finish.");
-    return;
-  }
-  try {
-    await api("/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
-  } catch {
-    toast("Could not archive that conversation.");
-    return;
-  }
-  st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-  if (st.conversationId === convId) {
-    if (st.conversations.length) await loadConversation(paperId, st.conversations[0].id);
-    else {
-      st.conversationId = null;
-      st.messages = [];
-      resetChatDom(st);
-    }
-  }
-  renderHistoryMenu(paperId);
-  updateChatHeader(paperId);
-}
-// ---------- history menu ----------
-function renderHistoryMenu(paperId: string): void {
-  const st = chatState(paperId);
-  const menu = $("chat-history-menu");
-  menu.innerHTML = "";
-  const convs = st.conversations || [];
-  if (!convs.length) {
-    menu.appendChild(el('<div class="empty">No past conversations.</div>'));
-    return;
-  }
-  for (const c of convs) {
-    const row = el('<div class="chat-hist-row"></div>');
-    const open = el(
-      '<button type="button" class="chat-hist-open" role="menuitem">' +
-        '<span class="sg-title">' +
-        esc(c.title || "New conversation") +
-        "</span>" +
-        '<span class="sg-sub">' +
-        esc(relTime(c.updated_at)) +
-        "</span></button>",
-    );
-    if (c.id === st.conversationId) open.classList.add("active");
-    open.addEventListener("click", () => {
-      closeHistoryMenu();
-      loadConversation(paperId, c.id);
-    });
-    const del = el(
-      '<button type="button" class="chat-hist-del" title="Archive conversation" aria-label="Archive conversation">×</button>',
-    );
-    del.addEventListener("click", (e) => {
-      e.stopPropagation();
-      archiveConversation(paperId, c.id);
-    });
-    row.appendChild(open);
-    row.appendChild(del);
-    menu.appendChild(row);
-  }
-}
-function toggleHistoryMenu() {
-  const menu = $("chat-history-menu");
-  if (menu.hidden) {
-    if (!focusedId) return;
-    renderHistoryMenu(focusedId);
-    menu.hidden = false;
-    $("chat-history").setAttribute("aria-expanded", "true");
-  } else {
-    closeHistoryMenu();
-  }
-}
-function closeHistoryMenu() {
-  $("chat-history-menu").hidden = true;
-  $("chat-history").setAttribute("aria-expanded", "false");
-}
-// The "New" button: start a fresh conversation for the focused paper. The old
-// one stays in history. Falls back to an in-memory clear on older backends.
-async function startNewConversation() {
-  if (!focusedId) return;
-  const paperId = focusedId;
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("Wait for the current answer to finish.");
-    return;
-  }
-  if (persistent === false) {
-    st.messages = [];
-    st.conversationId = null;
-    resetChatDom(st);
-    updateChatHeader(paperId);
-    return;
-  }
-  try {
-    await createConversation(paperId, st);
-  } catch {
-    toast("Could not start a new conversation.");
-    return;
-  }
-  st.messages = [];
-  if (!persistent) st.conversationId = null;
-  if (focusedId !== paperId) return;
-  resetChatDom(st);
-  updateChatHeader(paperId);
-}
-// The ask button doubles as the stop control while a stream is live. There is
-// one button and many papers, so it only ever speaks for the focused one: a turn
-// settling for a paper the reader has already left must not steal the Stop
-// control from the stream they are watching now.
-function setChatSendMode(paperId: string, streaming: boolean): void {
-  if (paperId !== focusedId) return;
-  const btn = $<HTMLButtonElement>("chat-send");
-  btn.disabled = false;
-  btn.textContent = streaming ? "Stop" : "Ask";
-  btn.classList.toggle("primary", !streaming);
-  btn.classList.toggle("stop", streaming);
-  btn.title = streaming ? "Stop generating" : "";
-}
-// Abort the live stream; runChatTurn settles whatever text already arrived.
-function stopChat(): void {
-  const st = focusedId ? chats.get(focusedId) : null;
-  st?.controller?.abort();
-}
-async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
-  const st = chatState(paperId);
-  const log = $("chat-log");
-  const wl = new Worklog(turn);
-  st.streaming = true;
-  st.controller = new AbortController();
-  setChatSendMode(paperId, true);
-  let answered = false;
-  let streamError: unknown = null;
-  let streamingAnswer: HTMLDivElement | null = null;
-  // Deltas land far faster than the panel needs to repaint, so the raw markdown
-  // accumulates in a buffer and the answer is re-rendered from it once per
-  // frame. Re-rendering the whole buffer rather than appending text is what
-  // lets a heading or list item take its shape the moment its line completes.
-  let answerText = "";
-  let paintPending = false;
-  // Follow the newest text only while the reader is already at the bottom. If
-  // they scrolled up to re-read something, streaming must not yank them back.
-  const atBottom = (): boolean => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  const paintAnswer = (): void => {
-    paintPending = false;
-    if (!streamingAnswer) return;
-    const follow = atBottom();
-    streamingAnswer.innerHTML = renderMarkdown(answerText);
-    if (follow) log.scrollTop = log.scrollHeight;
-  };
-  const schedulePaint = (): void => {
-    if (paintPending) return;
-    paintPending = true;
-    requestAnimationFrame(paintAnswer);
-  };
-  const convId = turn.__conv || null;
-  const body: JsonValue = convId
-    ? { conversation_id: convId, message: turn.__msg || "" }
-    : {
-        paper_id: paperId,
-        messages: st.messages.map((message) => ({ role: message.role, content: message.content })),
-        top_k: 8,
-      };
-  try {
-    await sseStream<unknown>(
-      "/chat/stream",
-      body,
-      (event, value) => {
-        const data = parseSseData(value);
-        if (event === "status") stageStatus(wl, data);
-        else if (event === "tool_start") {
-          wl.status(
-            (data.tool === "search_corpus" ? "searching the corpus for " : "searching this paper for ") +
-              "“" +
-              (data.query || "") +
-              "”",
-          );
-        } else if (event === "tool_result") {
-          const n = (data.items || []).length;
-          const summary =
-            data.summary ||
-            (data.tool === "search_corpus"
-              ? "searched the corpus for “" + (data.query || "") + "” — " + n + " papers"
-              : "searched this paper for “" + (data.query || "") + "” — " + n + " passages");
-          wl.step(summary, data.tool === "search_corpus" ? corpusDetail(data.items) : passageDetail(data.items));
-        } else if (event === "answer_delta") {
-          wl.status("drafting an answer");
-          if (!streamingAnswer) {
-            streamingAnswer = el<HTMLDivElement>('<div class="turn-a streaming"></div>');
-            turn.appendChild(streamingAnswer);
-          }
-          answerText += data.text || "";
-          schedulePaint();
-        } else if (event === "answer") {
-          if (typeof data.text !== "string") {
-            // Malformed payload (api.js degrades unparseable JSON to {raw});
-            // never present it as an empty successful answer.
-            streamingAnswer?.remove();
-            streamingAnswer = null;
-            streamError = new Error("The server sent a malformed answer payload.");
-          } else {
-            // A final answer can arrive empty even though the stream closed
-            // cleanly. Keep whatever the deltas already put on screen; if there
-            // is nothing at all, leave `answered` false so the turn settles into
-            // the inline error state below instead of an invisible bubble.
-            const text = data.text.trim() ? data.text : answerText;
-            if (!text.trim()) {
-              streamingAnswer?.remove();
-              streamingAnswer = null;
-            } else {
-              answered = true;
-              if (!convId) st.messages.push({ role: "assistant", content: text });
-              const follow = atBottom();
-              // Settle the streamed text in place: same element, now re-rendered
-              // with the citations resolved and its chips wired up.
-              renderChatAnswer(turn, { text, citations: data.citations, sources: data.sources }, streamingAnswer);
-              streamingAnswer = null;
-              if (follow) log.scrollTop = log.scrollHeight;
-            }
-          }
-        } else if (event === "error") {
-          streamingAnswer?.remove();
-          streamingAnswer = null;
-          streamError = new Error(data.message || "The server reported an error.");
-        }
-      },
-      st.controller.signal,
-    );
-  } catch (e) {
-    streamError = e;
-  }
-  st.streaming = false;
-  st.controller = null;
-  // A stopped turn keeps whatever text arrived, but as settled prose: drop the
-  // live class so its unresolved citation chips stop inviting a click.
-  turn.querySelector(".turn-a.streaming")?.classList.remove("streaming");
-  const followEnd = atBottom();
-  setChatSendMode(paperId, false);
-  if (answered && !streamError) {
-    wl.done();
-  } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError && streamError.status === 404) {
-    // This conversation was archived or deleted in another tab. Create a fresh
-    // one and retry once without disabling persistence globally.
-    wl.destroy();
-    turn.__retried = true;
-    st.conversationId = null;
-    st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-    turn.__conv = await ensureConversation(paperId);
-    return runChatTurn(paperId, turn);
-  } else if (
-    convId &&
-    !answered &&
-    !turn.__retried &&
-    streamError instanceof ApiError &&
-    streamError.status === 400 &&
-    streamError.message.includes("Persistent conversations require pi chat")
-  ) {
-    wl.destroy();
-    turn.__retried = true;
-    persistent = false;
-    turn.__conv = null;
-    st.conversationId = null;
-    return runChatTurn(paperId, turn);
-  } else {
-    wl.fail();
-    // A stop that landed after some prose needs no notice — the text is the
-    // receipt. Every other ending, including a stop that beat the first token,
-    // must leave the question with a visible state and a way to retry.
-    const aborted = streamError instanceof DOMException && streamError.name === "AbortError";
-    if (!aborted || !turn.querySelector(".turn-a")) {
-      const msg = streamError ? friendlyStreamError(streamError) : "The model returned no answer.";
-      chatError(turn, msg, () => runChatTurn(paperId, turn));
-    }
-  }
-  if (followEnd) log.scrollTop = log.scrollHeight;
-}
-async function sendChat() {
-  const input = $<HTMLTextAreaElement>("chat-input");
-  const text = input.value.trim();
-  if (!text || !focusedId) return;
-  const paperId = focusedId;
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("An answer is still streaming — wait for it to finish.");
-    return;
-  }
-  st.streaming = true;
-  const empty = st.dom.querySelector(".chat-empty");
-  if (empty) empty.remove();
-  st.messages.push({ role: "user", content: text });
-  const turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(text) + "</div></div>");
-  turn.__msg = text;
-  st.dom.appendChild(turn);
-  input.value = "";
-  autosize(input);
-  $<HTMLButtonElement>("chat-send").disabled = true;
-  $("chat-clear").hidden = false;
-  $("chat-log").scrollTop = $("chat-log").scrollHeight;
-  try {
-    turn.__conv = await ensureConversation(paperId);
-    if (focusedId !== paperId) return;
-    updateChatHeader(paperId);
-    await runChatTurn(paperId, turn);
-  } finally {
-    if (!st.controller) {
-      st.streaming = false;
-      setChatSendMode(paperId, false);
-    }
-  }
-}
-function autosize(ta: HTMLTextAreaElement): void {
-  ta.style.height = "auto";
-  ta.style.height = Math.min(120, ta.scrollHeight) + "px";
-}
-// =====================================================================
 // Overlays (narrow widths)
 // =====================================================================
 function toggleOverlay(id: string, btnId: string): void {
@@ -1988,39 +1126,7 @@ export function init() {
     if (data.paper_id === focusedId) loadPdf(data.paper_id);
     else requestFocus(data.paper_id);
   });
-  $("chat-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    sendChat();
-  });
-  // In stop mode the click must not reach the form, or the submit handler would
-  // toast "still streaming" at the very reader who just asked it to stop.
-  $("chat-send").addEventListener("click", (e) => {
-    const st = focusedId ? chats.get(focusedId) : null;
-    if (!st?.controller) return;
-    e.preventDefault();
-    stopChat();
-  });
-  $("chat-input").addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && focusedId && chats.get(focusedId)?.controller) {
-      e.preventDefault();
-      stopChat();
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      // Escape is the stop gesture; Enter mid-stream does nothing.
-      if (focusedId && chats.get(focusedId)?.streaming) return;
-      sendChat();
-    }
-  });
-  $("chat-input").addEventListener("input", (e) => {
-    if (e.target instanceof HTMLTextAreaElement) autosize(e.target);
-  });
-  $("chat-clear").addEventListener("click", () => startNewConversation());
-  $("chat-history").addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleHistoryMenu();
-  });
+  paperChat.init();
   $("paper-edit-form").addEventListener("submit", (event) => {
     event.preventDefault();
     savePaperDetails();
@@ -2028,8 +1134,6 @@ export function init() {
   $("paper-edit-close").addEventListener("click", () => closePaperEditor());
   $("paper-edit-cancel").addEventListener("click", () => closePaperEditor());
   document.addEventListener("click", (e) => {
-    if (e.target instanceof Node && !$("chat-history-menu").hidden && !$("chat-history-wrap").contains(e.target))
-      closeHistoryMenu();
     if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target)) closePaperMenu();
   });
   document.addEventListener("focusin", (e) => {
