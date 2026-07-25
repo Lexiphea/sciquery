@@ -1,7 +1,13 @@
 /* SciQuery — "the interactive preprint"
-   Palette: paper white + ink, arXiv red accent, hyperref-style semantic links
-   (green = jump inside the focused document, blue = elsewhere in the corpus,
-   red = external). Serif = STIX Two Text; chrome = system sans; data = mono. */
+   Palette anchors: #EAEAEA alabaster, #CBC5EA periwinkle, #73628A vintage
+   lavender, #313D5A twilight indigo, #183642 jet (a deep teal-navy). Light =
+   alabaster surfaces under jet ink with a lavender accent; dark = a jet desk
+   with indigo elevations, alabaster ink and a periwinkle accent. Everything
+   else here is a tint or shade of those five.
+   Hyperref-style semantic links keep their three-way distinction, restated in
+   the new hues: teal = jump inside the focused document, indigo = elsewhere in
+   the corpus, lavender = external / actions.
+   Serif = STIX Two Text; chrome = system sans; data = mono. */
 
 @font-face {
   font-family: "STIX Two Text";
@@ -21,32 +27,41 @@
 :root {
   color-scheme: light dark;
 
-  --paper: #fcfbf8;
-  --well: #f2f0e8;          /* inset surfaces: pdf desk, inputs, code */
+  --paper: #f7f8fa;         /* alabaster lifted toward white, indigo-tinted */
+  --well: #eaeaea;          /* the alabaster anchor: pdf desk, inputs, code */
   --card: #ffffff;
-  --hair: #e4e1d8;
-  --hair-strong: #cfcbbe;
-  --ink: #1a1916;
-  --muted: #6b675f;
-  --faint: #98937f;
+  --hair: #dddce2;          /* alabaster shaded toward indigo */
+  --hair-strong: #c6c4d1;
+  /* Periwinkle wash. --well is material (an inset made of alabaster); --tint is
+     behaviour (a surface responding to the pointer or holding a selection), so
+     the two never have to fight over the same job. */
+  --tint: #efeff7;
+  --tint-strong: #e9e8f5;
+  --ink: #183642;           /* jet */
+  --muted: #313d5a;         /* twilight indigo */
+  --faint: #6d6480;         /* lavender desaturated — still AA on paper & well */
 
-  --accent: #b31b1b;        /* arXiv red: primary actions, active nav, external links */
-  --accent-ink: #fdfcf9;
-  --jump: #0e7a5f;          /* internal jumps within the focused PDF */
-  --link: #1b4fb3;          /* corpus links: other papers in SciQuery */
+  --accent: #73628a;        /* vintage lavender: primary actions, active nav, external */
+  --accent-ink: #f7f8fa;
+  --jump: #0b706a;          /* jet's teal pushed green: jumps inside the PDF */
+  --link: #3c57b3;          /* twilight indigo brightened: papers in the corpus */
 
   --ok: var(--jump);
-  --warn: #9a6a14;
-  --bad: var(--accent);
+  --warn: #826426;          /* the palette's saturation register, gold side */
+  --bad: #9d324d;           /* ditto, rose side — plum-red, not signal red */
 
-  --cluster-0: #4f7396;
-  --cluster-1: #7a8748;
-  --cluster-2: #ad841f;
-  --cluster-3: #ab5d3e;
-  --cluster-4: #3f8d80;
-  --cluster-5: #9a6580;
-  --cluster-6: #857462;
-  --cluster-7: #a34d5e;
+  /* Categorical cluster ramp: eight steps around the cool arc from the jet's
+     teal through indigo, periwinkle and lavender out to rose, plus one gold to
+     break the loop. Lightness alternates dark/light so the set survives
+     desaturation as far as a single-family palette allows. */
+  --cluster-0: #1c5c69;
+  --cluster-1: #7b98b5;
+  --cluster-2: #545faa;
+  --cluster-3: #aba0c7;
+  --cluster-4: #82579b;
+  --cluster-5: #b78bb2;
+  --cluster-6: #9e4163;
+  --cluster-7: #a78747;
 
   /* Halo painted behind graph label glyphs so they survive crossing a node or
      an edge bundle. On paper it is just the paper. */
@@ -56,8 +71,8 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 
-  --shadow-page: 0 1px 2px rgba(26, 25, 22, 0.12), 0 4px 14px rgba(26, 25, 22, 0.08);
-  --shadow-float: 0 10px 34px rgba(26, 25, 22, 0.16);
+  --shadow-page: 0 1px 2px rgba(24, 54, 66, 0.14), 0 4px 14px rgba(24, 54, 66, 0.10);
+  --shadow-float: 0 10px 34px rgba(24, 54, 66, 0.18);
 
   /* Motion: paper settling onto a desk. Short, decelerating, never springy.
      Everything that moves uses these two durations; see the motion section. */
@@ -68,38 +83,45 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* reading lamp */
-    --paper: #191713;
-    --well: #211f1a;
-    --card: #211f1a;
-    --hair: #322e26;
-    --hair-strong: #48432f;
-    --ink: #e9e4d8;
-    --muted: #a49c8a;
-    --faint: #776f5e;
+    /* Night: the jet anchor becomes the material. The desk is jet deepened, the
+       inset well is the anchor itself, and anything that lifts off the desk
+       (menus, cards, dialogs) lifts into twilight indigo. */
+    --paper: #12262f;
+    --well: #183642;
+    --card: #2d3655;
+    /* Halfway between the jet desk and the indigo elevations, so one hairline
+       hue reads correctly on both. */
+    --hair: #2f4356;
+    --hair-strong: #445a72;
+    --tint: #1b2e38;
+    --tint-strong: #263744;
+    --ink: #eaeaea;           /* alabaster */
+    --muted: #a9afc3;
+    --faint: #9ba1b2;
 
-    --accent: #e0604f;
-    --accent-ink: #191713;
-    --jump: #45b592;
-    --link: #82a7ec;
+    --accent: #cbc5ea;        /* periwinkle: lavender has no contrast down here */
+    --accent-ink: #16303c;
+    --jump: #58cfb7;
+    --link: #8ba3e6;
 
-    --warn: #d1a04a;
+    --warn: #dfb656;
+    --bad: #e48d9e;
 
-    --cluster-0: #7d9dc0;
-    --cluster-1: #a3b077;
-    --cluster-2: #d0a94e;
-    --cluster-3: #cd8666;
-    --cluster-4: #6cb3a6;
-    --cluster-5: #bd8fa8;
-    --cluster-6: #a8977f;
-    --cluster-7: #c97e8d;
+    --cluster-0: #2f94a6;
+    --cluster-1: #9cc2e4;
+    --cluster-2: #6e80d4;
+    --cluster-3: #bfafea;
+    --cluster-4: #a470c4;
+    --cluster-5: #dda8d6;
+    --cluster-6: #ce6e8c;
+    --cluster-7: #d9ba82;
 
     /* Darker than the canvas: a halo the colour of --paper leaves label ink
        muddy where it crosses a node fill under lamplight. */
-    --graph-halo: #0c0b09;
+    --graph-halo: #0d1b23;
 
-    --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
-    --shadow-float: 0 12px 38px rgba(0, 0, 0, 0.55);
+    --shadow-page: 0 1px 3px rgba(3, 10, 13, 0.55), 0 6px 20px rgba(3, 10, 13, 0.4);
+    --shadow-float: 0 12px 38px rgba(3, 10, 13, 0.6);
   }
 }
 
@@ -127,7 +149,7 @@ a.ext { color: var(--accent); }
 .mono { font-family: var(--mono); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-::selection { background: color-mix(in srgb, var(--link) 25%, transparent); }
+::selection { background: color-mix(in srgb, var(--tint-strong) 78%, transparent); }
 
 /* ---------- topbar ---------- */
 
@@ -178,7 +200,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.ghost { border-color: var(--hair-strong); color: var(--ink); background: transparent; }
-.btn.ghost:hover { border-color: var(--faint); background: var(--well); }
+.btn.ghost:hover { border-color: var(--faint); background: var(--tint); }
 .btn.danger { background: var(--bad); color: var(--accent-ink); }
 .btn.danger:hover { filter: brightness(1.08); }
 /* Interrupt, not a primary action: the accent outlines it instead of filling it,
@@ -216,7 +238,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .seg button { padding: 5px 12px; font-size: 12.5px; color: var(--muted); border-left: 1px solid var(--hair); }
 .seg button:first-child { border-left: 0; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
-.seg button:not([aria-pressed="true"]):hover { background: var(--well); color: var(--ink); }
+.seg button:not([aria-pressed="true"]):hover { background: var(--tint); color: var(--ink); }
 
 input[type="search"], input[type="text"], input[type="number"], select, textarea {
   background: var(--well);
@@ -296,7 +318,7 @@ details.fold[open] > summary::before { transform: rotate(90deg); }
   border-bottom: 1px solid var(--hair);
 }
 .suggest button:last-child { border-bottom: 0; }
-.suggest button:hover, .suggest button.active { background: var(--well); }
+.suggest button:hover, .suggest button.active { background: var(--tint); }
 .suggest .sg-title { font-family: var(--serif); font-size: 13px; }
 .suggest .sg-sub { display: block; color: var(--faint); font-size: 11px; margin-top: 1px; }
 .suggest .sg-empty { padding: 10px 12px; font-size: 12px; color: var(--faint); }
@@ -397,7 +419,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   font-family: var(--sans); font-size: 11.5px; color: var(--faint);
 }
 
-/* passages returned by search_paper: green internal jumps */
+/* passages returned by search_paper: teal internal jumps */
 .passage-row {
   display: block; width: 100%; text-align: left;
   margin-top: 4px; padding: 4px 6px 4px 8px;
@@ -407,7 +429,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .passage-row:hover { background: color-mix(in srgb, var(--jump) 7%, transparent); }
 .passage-row .p-loc { font-family: var(--mono); color: var(--jump); margin-right: 6px; }
 
-/* papers returned by search_corpus: blue corpus cards */
+/* papers returned by search_corpus: indigo corpus cards */
 .corpus-card {
   display: block;
   margin-top: 5px; padding: 6px 8px;
@@ -484,8 +506,8 @@ details.marginalia > summary:hover { color: var(--muted); }
   display: block; width: 100%; text-align: left;
   padding: 9px 42px 8px 14px;
 }
-.lib-item:hover { background: var(--well); }
-.lib-item[aria-current="true"] { background: var(--well); box-shadow: inset 2px 0 0 var(--accent); }
+.lib-item:hover { background: var(--tint); }
+.lib-item[aria-current="true"] { background: var(--tint-strong); box-shadow: inset 2px 0 0 var(--accent); }
 .lib-item-menu-button {
   position: absolute; top: 8px; right: 8px; z-index: 2;
   width: 26px; height: 26px; padding: 0; font-size: 20px; font-weight: 700; line-height: 22px;
@@ -525,7 +547,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   text-decoration: none; cursor: pointer;
 }
 .paper-menu :is(button, a):last-child { border-bottom: 0; }
-.paper-menu :is(button, a):hover { background: var(--well); }
+.paper-menu :is(button, a):hover { background: var(--tint); }
 .paper-menu :is(button, a):disabled { color: var(--faint); background: transparent; cursor: default; }
 /* A re-fetch waits inside the menu that asked for it, so the gesture keeps a
    visible home instead of vanishing into a background request. */
@@ -535,10 +557,10 @@ details.marginalia > summary:hover { color: var(--muted); }
 .paper-menu .paper-delete:hover { background: color-mix(in srgb, var(--bad) 8%, var(--paper)); }
 .paper-edit-dialog {
   width: min(520px, calc(100vw - 32px)); padding: 0;
-  color: var(--ink); background: var(--paper); border: 1px solid var(--hair-strong); border-radius: 8px;
+  color: var(--ink); background: var(--card); border: 1px solid var(--hair-strong); border-radius: 8px;
   box-shadow: var(--shadow-float);
 }
-.paper-edit-dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
+.paper-edit-dialog::backdrop { background: rgba(18, 38, 47, 0.55); }
 .paper-edit-dialog form { display: grid; gap: 14px; padding: 18px; }
 .paper-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .paper-edit-head h2 { margin: 0; font-family: var(--serif); font-size: 19px; }
@@ -564,6 +586,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .pdf-page {
   position: relative;
   margin: 0 auto 18px;
+  /* Not a theme surface: this is the author's paper, and it is white. */
   background: #fff;
   box-shadow: var(--shadow-page);
 }
@@ -606,11 +629,13 @@ details.marginalia > summary:hover { color: var(--muted); }
   color: transparent; position: absolute; white-space: pre;
   cursor: text; transform-origin: 0% 0%;
 }
-.textLayer ::selection { background: rgba(27, 79, 179, 0.3); }
+/* Fixed rather than themed: the rendered page under this layer is white in both
+   themes, so a selection wash tracking dark-mode --link would wash out on it. */
+.textLayer ::selection { background: rgba(60, 87, 179, 0.28); }
 
 /* PDF link annotations. Invisible until hovered — the typeset "[64]" is the
-   affordance — then the same wash the rest of the app uses for links: green
-   for a jump inside this document, red for one that leaves it. Above the text
+   affordance — then the same wash the rest of the app uses for links: teal
+   for a jump inside this document, lavender for one that leaves it. Above the text
    layer, so a citation click wins over starting a selection. */
 .linkLayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .linkLayer a {
@@ -702,7 +727,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .chat-history-menu .chat-hist-row:last-child { border-bottom: 0; }
 .chat-history-menu button { border-bottom: 0; }
 .chat-history-menu .chat-hist-open { flex: 1; min-width: 0; width: auto; }
-.chat-history-menu .chat-hist-open.active { background: var(--well); box-shadow: inset 2px 0 0 var(--accent); }
+.chat-history-menu .chat-hist-open.active { background: var(--tint-strong); box-shadow: inset 2px 0 0 var(--accent); }
 .chat-history-menu .chat-hist-open .sg-title {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -710,7 +735,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   flex: none; width: 32px; padding: 0; text-align: center;
   font-size: 15px; line-height: 1; color: var(--faint);
 }
-.chat-history-menu .chat-hist-del:hover { color: var(--bad); background: var(--well); }
+.chat-history-menu .chat-hist-del:hover { color: var(--bad); background: var(--tint); }
 .chat-history-menu .empty { padding: 10px 12px; font-size: 12px; color: var(--faint); }
 
 /* ---------- ASK ---------- */
@@ -728,7 +753,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .ask-chat {
   display: flex; flex-direction: column;
   height: min(64vh, 620px);
-  background: var(--paper);
+  background: var(--card);
   border: 1px solid var(--hair); border-radius: 8px;
   overflow: hidden;
 }
@@ -881,7 +906,7 @@ details.marginalia > summary:hover { color: var(--muted); }
    .skeleton-line into a .skeleton-block with widths echoing the real rows. */
 .skeleton-line {
   display: block; width: 16em; max-width: 100%; height: 0.72em; border-radius: 2px;
-  background: var(--hair);
+  background: var(--tint-strong);
   background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--paper) 75%, transparent), transparent);
   background-size: 45% 100%; background-repeat: no-repeat;
   animation: skeleton-shimmer 1.4s ease-in-out infinite;
@@ -993,10 +1018,10 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hull-labels.k-high .hlab { opacity: 0.4; }
 
 /* Dark mode: the graph is the one place where the muted print palette stops
-   carrying. Label ink has to clear both the near-black canvas and the node
-   fills it crosses, and a dense bundle of tan edges washes into grey mush at
-   the alphas that read as "faint pencil" on paper. Node fills are deliberately
-   left alone — the muted cluster ramp is the point. */
+   carrying. Label ink has to clear both the jet canvas and the node fills it
+   crosses, and a dense bundle of indigo edges washes into grey mush at the
+   alphas that read as "faint pencil" on paper. Node fills are deliberately
+   left alone — the cluster ramp already has its own dark set. */
 @media (prefers-color-scheme: dark) {
   .gnode text { stroke-width: calc(4px * var(--ls, 1)); }
   /* Hull labels borrow their cluster's hue (--hl, set per hull by graph.js),
@@ -1004,7 +1029,7 @@ details.marginalia > summary:hover { color: var(--muted); }
      signage — and so they never read as another node label. */
   .hull-label.terms { fill: color-mix(in srgb, var(--hl, var(--ink)) 55%, var(--ink)); }
   .hull-label.count { fill: var(--muted); }
-  .cluster-hull { fill-opacity: 0.1; }
+  .cluster-hull { fill-opacity: 0.085; }
   /* Lower alpha, so overlap accumulates into visible structure instead of a
      flat wash; emphasis still lifts an edge clear of the bundle. */
   .glink.citation { stroke-opacity: 0.3; }
@@ -1108,7 +1133,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .cl-chip:hover { color: var(--ink); border-color: var(--hair-strong); }
-.cl-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--well); }
+.cl-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--tint); }
 .cl-chip .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
 .cl-chip .cl-count { color: var(--faint); font-size: 10px; }
 
@@ -1204,7 +1229,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 /* ---------- drawer / scrim / toast ---------- */
 
-.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(20, 18, 14, 0.4); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(18, 38, 47, 0.45); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .scrim.show { opacity: 1; }
 /* The scrim, drawer and toast are unhidden and given .show in the same style
    recalc, so the pre-change style is display:none and a plain transition has
@@ -1215,7 +1240,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 41;
   width: min(540px, 100%);
   display: flex; flex-direction: column;
-  background: var(--paper); border-left: 1px solid var(--hair-strong);
+  background: var(--card); border-left: 1px solid var(--hair-strong);
   box-shadow: var(--shadow-float);
   transform: translateX(100%); transition: transform var(--dur-2) var(--ease-out);
 }
@@ -1258,7 +1283,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .drawer-kw { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px; }
 .drawer-kw .kw {
   padding: 1px 7px; font-size: 10.5px; color: var(--muted);
-  background: var(--well); border-radius: 999px;
+  background: var(--tint); border-radius: 999px;
 }
 .drawer-kw .kw-more { color: var(--faint); background: none; border: 1px solid var(--hair); }
 .drawer-kw .kw-more:hover { color: var(--ink); border-color: var(--hair-strong); }
@@ -1282,7 +1307,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 }
 .intent-chip .i-count { font-family: var(--mono); font-size: 10px; color: var(--faint); }
 .intent-chip:hover { color: var(--ink); border-color: var(--hair-strong); }
-.intent-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--well); }
+.intent-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--tint); }
 .intent-chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 32%, transparent); }
 .intent-chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 32%, transparent); }
 .intent-chip.warn[aria-pressed="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--paper)); }
@@ -1316,7 +1341,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   transition: background-color var(--dur-1) var(--ease-out);
 }
 .sim-list .sim-row:last-child { border-bottom: 0; }
-.sim-row:hover { background: var(--well); }
+.sim-row:hover { background: var(--tint); }
 .sim-title { display: block; font-family: var(--serif); font-size: 13.5px; line-height: 1.4; color: var(--link); }
 .sim-row:hover .sim-title { text-decoration: underline; text-underline-offset: 2px; }
 .sim-meta { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
