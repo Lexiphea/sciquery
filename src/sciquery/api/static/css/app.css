@@ -738,6 +738,58 @@ details.marginalia > summary:hover { color: var(--muted); }
 .chat-history-menu .chat-hist-del:hover { color: var(--bad); background: var(--tint); }
 .chat-history-menu .empty { padding: 10px 12px; font-size: 12px; color: var(--faint); }
 
+/* ---------- READ · reading state ---------- */
+
+/* Marginalia, not a badge wall. Three states, one 5px slot in the row's left
+   gutter: filled for a paper never opened, hollow for one in progress, empty
+   for one finished — whose title steps back to faint instead. */
+.lib-item[data-reading] { position: relative; }
+.lib-item[data-reading="unread"]::before,
+.lib-item[data-reading="reading"]::before {
+  content: ""; position: absolute; left: 5px; top: 14px;
+  width: 5px; height: 5px; border-radius: 50%;
+  border: 1px solid var(--accent);
+}
+.lib-item[data-reading="unread"]::before { background: var(--accent); }
+.lib-item[data-reading="unread"] .li-title { font-weight: 600; }
+.lib-item[data-reading="read"] .li-title { color: var(--faint); }
+/* The years row sizes its inputs; the status row needs its own width so the
+   select does not stretch the fold. */
+.lib-filter-row select { padding: 3px 5px; font-size: 11px; }
+
+/* ---------- READ · section outline ---------- */
+
+/* In flow rather than over the page: the outline narrows the viewer and the
+   fitted page refits, so nothing the reader was looking at is covered up. */
+.reader-body { flex: 1; min-height: 0; display: flex; }
+.reader-body .pdf-scroll { min-width: 0; }
+.outline {
+  flex: none; width: 218px; min-width: 0;
+  display: flex; flex-direction: column;
+  background: var(--paper); border-right: 1px solid var(--hair);
+}
+.outline-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 8px 7px 12px; border-bottom: 1px solid var(--hair);
+}
+.outline-head .tool-btn { min-width: 22px; height: 22px; padding: 0 6px; font-size: 14px; line-height: 1; }
+.outline-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 10px; }
+.outline-row {
+  display: flex; align-items: baseline; gap: 8px; width: 100%;
+  padding: 5px 10px 5px 12px; text-align: left;
+  font-size: 12.5px; line-height: 1.35; color: var(--ink);
+}
+.outline-row .ol-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-row .ol-page { flex: none; font-size: 10.5px; color: var(--faint); }
+.outline-row:hover { background: var(--tint); color: var(--accent); }
+/* A section the detector could not name is still a landmark, but it is not a
+   heading — it reads as an aside. */
+.outline-row[data-unlabeled="true"] { color: var(--faint); font-style: italic; }
+.outline-row:disabled { color: var(--faint); cursor: default; background: none; }
+.outline-body .state-quiet { padding: 16px 12px; font-size: 12px; }
+.outline-body .busy-line { padding: 14px 12px; font-size: 11px; }
+@media (max-width: 860px) { .outline { width: 168px; } }
+
 /* ---------- ASK ---------- */
 
 .view-ask { overflow-y: auto; }
