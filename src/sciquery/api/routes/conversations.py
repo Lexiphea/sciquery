@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
 from sciquery.models import Conversation, ConversationMessage, Paper
+from sciquery.synthesis.chat import comparison_title
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -17,17 +18,48 @@ StateDep = Annotated[AppState, Depends(get_state)]
 
 class ConversationCreate(BaseModel):
     paper_id: str | None = None
+    # A comparison conversation is pinned to 2-3 papers. It is a scope, not a
+    # filter: the same body cannot also name a single focused paper.
+    paper_ids: list[str] | None = Field(default=None, min_length=2, max_length=3)
+
+    @model_validator(mode="after")
+    def _one_scope(self) -> ConversationCreate:
+        if self.paper_ids is not None:
+            if self.paper_id is not None:
+                raise ValueError("paper_id and paper_ids are mutually exclusive")
+            if len(set(self.paper_ids)) != len(self.paper_ids):
+                raise ValueError("paper_ids must name distinct papers")
+        return self
 
 
 @router.post("")
-def create_conversation(request: ConversationCreate, state: StateDep) -> dict[str, str]:
+def create_conversation(request: ConversationCreate, state: StateDep) -> dict[str, object]:
     with state.session_factory() as session:
         if request.paper_id is not None and session.get(Paper, request.paper_id) is None:
             raise HTTPException(status_code=404, detail="Paper not found")
-        conversation = Conversation(paper_id=request.paper_id)
+        conversation = Conversation(paper_id=request.paper_id, paper_ids=request.paper_ids)
+        if request.paper_ids is not None:
+            papers = [session.get(Paper, paper_id) for paper_id in request.paper_ids]
+            missing = [
+                paper_id
+                for paper_id, paper in zip(request.paper_ids, papers, strict=True)
+                if paper is None
+            ]
+            if missing:
+                # Unknown ids make the requested scope unsatisfiable, so the
+                # whole body is rejected rather than silently narrowed.
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown paper_ids: {', '.join(missing)}",
+                )
+            # The panel labels a comparison by its title, so the papers are named
+            # once here instead of being looked up per history row.
+            conversation.title = comparison_title(
+                [paper.title for paper in papers if paper is not None]
+            )
         session.add(conversation)
         session.commit()
-        return {"id": conversation.id}
+        return {"id": conversation.id, "paper_ids": conversation.paper_ids}
 
 
 @router.get("")
@@ -47,6 +79,7 @@ def list_conversations(
             {
                 "id": conversation.id,
                 "paper_id": conversation.paper_id,
+                "paper_ids": conversation.paper_ids,
                 "title": conversation.title,
                 "updated_at": conversation.updated_at,
             }
