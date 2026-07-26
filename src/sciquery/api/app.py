@@ -28,6 +28,7 @@ from sciquery.api.routes import (
     conversations,
     evaluate,
     graph,
+    highlights,
     ingest,
     papers,
     search,
@@ -46,7 +47,7 @@ from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.logging import configure_logging
 
 # Routers mounted under both the unversioned legacy paths and the /v1 prefix.
-_VERSIONED_ROUTERS = (papers, search, graph, ingest, evaluate, chat, conversations)
+_VERSIONED_ROUTERS = (papers, highlights, search, graph, ingest, evaluate, chat, conversations)
 
 
 def create_app(state: AppState | None = None) -> FastAPI:
