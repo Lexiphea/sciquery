@@ -299,7 +299,25 @@
               <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
             </span>
           </label>
+          <button type="button" class="tool-btn trace-toggle" id="graph-trace-toggle" aria-expanded="false"
+                  aria-controls="graph-trace-bar">Trace</button>
           <button type="button" class="tool-btn" id="graph-reset">Reset</button>
+
+          <!-- Claim trace: two endpoints on their own toolbar row. -->
+          <div class="trace-bar" id="graph-trace-bar" hidden>
+            <div class="trace-field">
+              <input id="trace-from-input" type="search" placeholder="Trace from…"
+                     aria-label="Trace from paper" autocomplete="off">
+              <div class="suggest" id="trace-from-suggest" hidden></div>
+            </div>
+            <span class="trace-to-arrow" aria-hidden="true">→</span>
+            <div class="trace-field">
+              <input id="trace-to-input" type="search" placeholder="Trace to…"
+                     aria-label="Trace to paper" autocomplete="off">
+              <div class="suggest" id="trace-to-suggest" hidden></div>
+            </div>
+            <button type="button" class="tool-btn trace-go" id="trace-run">Trace</button>
+          </div>
         </div>
 
         <div class="graph-viewport" role="group" aria-label="Zoom">
@@ -322,6 +340,7 @@
       </div>
 
       <aside class="graph-panel" id="graph-panel" aria-label="Paper detail" hidden></aside>
+      <aside class="trace-panel" id="graph-trace-panel" aria-label="Claim chain" hidden></aside>
     </section>
   </main>
 

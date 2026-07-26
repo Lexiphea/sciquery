@@ -14,6 +14,8 @@ import { api } from "./api.js";
 import { emit } from "./bus.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, skeleton } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
+import * as trace from "./trace.js";
+import { mountPaperTypeahead } from "./typeahead.js";
 
 interface GraphNode extends D3.SimulationNodeDatum {
   paper_id: string;
@@ -121,6 +123,8 @@ interface GraphState {
   selected: string | null;
   focusId: string | null;
   neighbors: Set<string>;
+  pathIds: Set<string>;
+  pathEdges: Set<string>;
   isolateCluster: number | null;
   hoverCluster: number | null;
   maxDeg: number;
@@ -163,6 +167,8 @@ const G: GraphState = {
   selected: null, // paper shown in the detail panel
   focusId: null, // node whose 1-hop neighbourhood is emphasised
   neighbors: new Set(),
+  pathIds: new Set(), // nodes on the traced claim chain, when it is all on-slice
+  pathEdges: new Set(), // its consecutive pairs, keyed order-independently
   isolateCluster: null,
   hoverCluster: null,
   maxDeg: 1,
@@ -578,6 +584,9 @@ function partition() {
       G.neighbors = neighborIds(G.focusId);
     }
   }
+  // A chain is highlighted all-or-nothing: once any of its papers leaves the
+  // slice, a partial highlight would read as a shorter path than the one traced.
+  if (G.pathIds.size && ![...G.pathIds].every((id) => G.activeIds.has(id))) clearPath();
   // A cluster isolate/hover whose members all dropped to the tray would dim the
   // whole graph with no on-screen chip to undo it — clear it automatically.
   if (G.isolateCluster != null && !G.activeClusters.has(G.isolateCluster)) G.isolateCluster = null;
@@ -863,7 +872,13 @@ function scheduleAltitude(fromZoom = false) {
 }
 // Placement priority when labels compete for screen space.
 const labPrio = (d: GraphNode) =>
-  d.paper_id === G.seed ? 0 : d.paper_id === G.selected ? 1 : G.focusId != null && G.neighbors.has(d.paper_id) ? 2 : 3;
+  d.paper_id === G.seed || G.pathIds.has(d.paper_id)
+    ? 0
+    : d.paper_id === G.selected
+      ? 1
+      : G.focusId != null && G.neighbors.has(d.paper_id)
+        ? 2
+        : 3;
 let lastAltBand: number | null = null;
 function updateAltitude(fromZoom = false) {
   if (!G.nodeSel) return;
@@ -889,6 +904,7 @@ function updateAltitude(fromZoom = false) {
   const wants = (d: GraphNode) =>
     d.paper_id === G.seed ||
     d.paper_id === G.selected ||
+    G.pathIds.has(d.paper_id) ||
     (G.focusId != null && G.neighbors.has(d.paper_id)) ||
     (d.__labRank != null && d.__labRank < cutoff);
   // Greedy screen-space declutter: place candidates in priority order and
@@ -953,44 +969,52 @@ function neighborIds(id: string) {
   }
   return s;
 }
-// Recompute dim / focus classes from the current focus + cluster modes. Focus
-// wins over cluster hover/isolate when both are set. `skipAltitude` skips the
-// trailing label re-place: label placement depends on focus/selection, not
-// cluster dimming, so cluster-chip hover/isolate must not trigger the
-// O(n log n) declutter — only a focus change does.
+// Recompute dim / focus classes from the current chain, focus and cluster
+// modes. A traced chain leads — it is the thing just asked for — then focus,
+// then cluster hover/isolate. `skipAltitude` skips the trailing label re-place:
+// label placement depends on chain/focus/selection, not cluster dimming, so
+// cluster-chip hover/isolate must not trigger the O(n log n) declutter.
 function refreshEmphasis(skipAltitude = false) {
   if (!G.nodeSel) return;
+  const onPath = G.pathIds.size > 0;
   const foc = G.focusId,
     iso = G.isolateCluster,
     hov = G.hoverCluster;
-  const modeOn = foc != null || iso != null || hov != null;
+  const modeOn = onPath || foc != null || iso != null || hov != null;
+  const pathEdge = (l: GraphLink) => G.pathEdges.has(edgeKey(srcId(l), tgtId(l)));
   const nodeEmp = (n: GraphNode) =>
-    foc != null
-      ? n.paper_id === foc || G.neighbors.has(n.paper_id)
-      : iso != null
-        ? clusterOf(n) === iso
-        : hov != null
-          ? clusterOf(n) === hov
-          : true;
+    onPath
+      ? G.pathIds.has(n.paper_id)
+      : foc != null
+        ? n.paper_id === foc || G.neighbors.has(n.paper_id)
+        : iso != null
+          ? clusterOf(n) === iso
+          : hov != null
+            ? clusterOf(n) === hov
+            : true;
   const linkEmp = (l: GraphLink) => {
     const a = srcId(l),
       b = tgtId(l);
-    return foc != null
-      ? a === foc || b === foc
-      : iso != null
-        ? clOf(a) === iso && clOf(b) === iso
-        : hov != null
-          ? clOf(a) === hov && clOf(b) === hov
-          : true;
+    return onPath
+      ? pathEdge(l)
+      : foc != null
+        ? a === foc || b === foc
+        : iso != null
+          ? clOf(a) === iso && clOf(b) === iso
+          : hov != null
+            ? clOf(a) === hov && clOf(b) === hov
+            : true;
   };
   G.nodeSel
     .classed("dim", (n: GraphNode) => modeOn && !nodeEmp(n))
     .classed("selected", (n: GraphNode) => n.paper_id === G.selected)
+    .classed("path-node", (n: GraphNode) => G.pathIds.has(n.paper_id))
     .classed("focus-node", (n: GraphNode) => foc != null && n.paper_id === foc)
     .classed("focus-neighbor", (n: GraphNode) => foc != null && n.paper_id !== foc && G.neighbors.has(n.paper_id));
   if (G.linkSel) {
     G.linkSel
       .classed("dim", (l: GraphLink) => modeOn && !linkEmp(l))
+      .classed("path-edge", (l: GraphLink) => onPath && pathEdge(l))
       .classed("focus-edge", (l: GraphLink) => foc != null && (srcId(l) === foc || tgtId(l) === foc));
   }
   if (G.hullG) {
@@ -1007,6 +1031,27 @@ function refreshEmphasis(skipAltitude = false) {
 function clearFocus() {
   G.focusId = null;
   G.neighbors = new Set();
+  refreshEmphasis();
+}
+// =====================================================================
+// Claim chain on the canvas
+// =====================================================================
+// Edges are undirected as far as the render is concerned — a chain hop may run
+// against its citation — so the key ignores order.
+const edgeKey = (a: string, b: string) => (a < b ? a + "|" + b : b + "|" + a);
+function clearPath() {
+  G.pathIds = new Set();
+  G.pathEdges = new Set();
+}
+// Light up a traced chain, but only when the whole of it is in the current
+// slice: a partial highlight would misrepresent the path, and re-fetching the
+// graph to fit the chain would move the view out from under the reader.
+function highlightPath(ids: string[] | null) {
+  clearPath();
+  if (ids && ids.length > 1 && ids.every((id) => G.activeIds.has(id))) {
+    G.pathIds = new Set(ids);
+    for (let i = 0; i < ids.length - 1; i++) G.pathEdges.add(edgeKey(ids[i], ids[i + 1]));
+  }
   refreshEmphasis();
 }
 // =====================================================================
@@ -1038,10 +1083,28 @@ function showInGraph(id: string, title?: string | null) {
   if (n && G.activeIds.has(id)) focusNode(n);
   else seedFrom(id, title);
 }
+// A chain card points at the canvas without taking the rail back from the
+// chain: pan to the paper when it is already on the map, travel there when it
+// is not (which may drop the chain highlight, honestly, along with the slice).
+function revealOnCanvas(id: string, title?: string | null) {
+  const n = G.byId.get(id);
+  if (n && G.activeIds.has(id)) panToNode(n);
+  else seedFrom(id, title);
+}
 function showPanel() {
+  trace.closePanel(); // one rail, one occupant
   $("graph-panel").hidden = false;
   $("view-graph").classList.add("panel-open");
   resize(); // stage shrank by the panel width — recompute centre for panToNode
+}
+// The chain rail opening or closing changes the stage width exactly as the
+// detail panel does; reclaimed space gets re-framed.
+function traceRailChanged(open: boolean) {
+  resize();
+  if (!open) {
+    G.fitPending = true;
+    if (G.sim) G.sim.alpha(0.2).restart();
+  }
 }
 function closePanel() {
   const wasOpen = !$("graph-panel").hidden;
@@ -1140,6 +1203,16 @@ async function populatePanel(node: GraphNode) {
   detailBtn.addEventListener("click", () => openPaperDrawer(paperId));
   actions.appendChild(readBtn);
   actions.appendChild(detailBtn);
+  // Claim trace: the label names whichever end of the chain this paper becomes,
+  // so the action is legible before it is pressed.
+  const seedNode = G.seed ? G.byId.get(G.seed) : null;
+  const action = trace.traceAction(
+    { id: paperId, title: node.title || paperId },
+    seedNode ? { id: seedNode.paper_id, title: seedNode.title || seedNode.paper_id } : null,
+  );
+  const traceBtn = el('<button type="button" class="btn ghost">' + esc(action.label) + "</button>");
+  traceBtn.addEventListener("click", action.run);
+  actions.appendChild(traceBtn);
   renderTabs(
     panel,
     [
@@ -1470,60 +1543,8 @@ function reseedAnimated(paperId: string, title?: string | null) {
       G.zoomLayer.transition().delay(60).duration(260).style("opacity", 1);
     });
 }
-function wireTypeahead() {
-  const input = $<HTMLInputElement>("graph-seed-input");
-  const box = $("graph-suggest");
-  let searchToken = 0; // discard out-of-order typeahead responses
-  const search = debounce(async () => {
-    const token = ++searchToken;
-    const q = input.value.trim();
-    if (!q) {
-      box.hidden = true;
-      box.innerHTML = "";
-      return;
-    }
-    let papers: GraphNode[];
-    try {
-      papers = await api<GraphNode[]>("/papers?limit=8&query=" + encodeURIComponent(q));
-    } catch {
-      // Say so rather than leaving the last query's hits sitting there as if
-      // they still answered what was typed.
-      if (token !== searchToken) return;
-      box.innerHTML = '<div class="sg-empty mono">search unavailable — is the API up?</div>';
-      box.hidden = false;
-      return;
-    }
-    if (token !== searchToken) return;
-    box.innerHTML = "";
-    if (!papers || !papers.length) {
-      box.innerHTML = '<div class="sg-empty">No matching papers.</div>';
-      box.hidden = false;
-      return;
-    }
-    for (const p of papers) {
-      const sub = [authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ");
-      const b = el(
-        '<button type="button"><span class="sg-title">' +
-          esc(p.title || p.paper_id) +
-          "</span>" +
-          (sub ? '<span class="sg-sub">' + esc(sub) + "</span>" : "") +
-          "</button>",
-      );
-      b.addEventListener("click", () => {
-        box.hidden = true;
-        box.innerHTML = "";
-        seedFrom(p.paper_id, p.title);
-      });
-      box.appendChild(b);
-    }
-    box.hidden = false;
-  }, 220);
-  input.addEventListener("input", search);
-  document.addEventListener("click", (e: MouseEvent) => {
-    if (!box.hidden && e.target instanceof Node && !box.contains(e.target) && e.target !== input) box.hidden = true;
-  });
-}
 export function suggestOpen() {
+  if (trace.closeTraceSuggest()) return true;
   const box = $("graph-suggest");
   if (!box.hidden) {
     box.hidden = true;
@@ -1533,6 +1554,7 @@ export function suggestOpen() {
 }
 // Esc handler (app.js): clear focus and/or close the panel.
 export function panelOpen() {
+  if (trace.closePanel()) return true;
   // Esc teardown: also unwinds a cluster isolate even with no panel/focus open.
   if (!$("graph-panel").hidden || G.focusId != null || G.isolateCluster != null) {
     closePanel();
@@ -1581,7 +1603,17 @@ export function init() {
     closePanel();
     loadGraph({ seed: null });
   });
-  wireTypeahead();
+  mountPaperTypeahead({
+    input: $<HTMLInputElement>("graph-seed-input"),
+    box: $("graph-suggest"),
+    onPick: (paper) => seedFrom(paper.paper_id, paper.title),
+  });
+  trace.init({
+    highlightPath,
+    railChanged: traceRailChanged,
+    closeDetail: closePanel,
+    reveal: revealOnCanvas,
+  });
   // 'f' fits the view — but not while typing into the seed box.
   document.addEventListener("keydown", (e: KeyboardEvent) => {
     if ($("view-graph").hidden) return;
