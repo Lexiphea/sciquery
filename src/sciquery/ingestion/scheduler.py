@@ -75,6 +75,8 @@ class IngestionScheduler:
         sleep: AsyncSleep = asyncio.sleep,
         process_paper: PaperProcessor | None = None,
         after_job: Callable[[], None] | None = None,
+        digest_runner: Callable[[], None] | None = None,
+        digest_interval_seconds: int = 24 * 60 * 60,
     ) -> None:
         self.session_factory = session_factory
         self.job_runner = job_runner
@@ -85,6 +87,11 @@ class IngestionScheduler:
         self.sleep = sleep
         self.process_paper = process_paper
         self.after_job = after_job
+        # The digest review queue (F15) rides the same loop on its own, much
+        # longer, interval. It ingests nothing -- it only refills the queue.
+        self.digest_runner = digest_runner
+        self.digest_interval_seconds = digest_interval_seconds
+        self._digest_last_run: datetime | None = None
 
     async def run_forever(self) -> None:
         while True:
@@ -101,7 +108,23 @@ class IngestionScheduler:
                 )
             except Exception:
                 logger.exception("scheduler_tick_failed")
+            await self._maybe_run_digest()
             await self.sleep(self.interval_seconds)
+
+    async def _maybe_run_digest(self) -> None:
+        if self.digest_runner is None:
+            return
+        now = self.clock()
+        due_after = timedelta(seconds=self.digest_interval_seconds)
+        if self._digest_last_run is not None and _as_utc(self._digest_last_run) > now - due_after:
+            return
+        # Marked before the run so a failing fetch waits out the interval rather
+        # than retrying on every tick.
+        self._digest_last_run = now
+        try:
+            await asyncio.to_thread(self.digest_runner)
+        except Exception:
+            logger.exception("digest_tick_failed")
 
 
 def _due_schedules(session_factory: SessionFactory, now: datetime) -> list[ScheduledQuery]:
