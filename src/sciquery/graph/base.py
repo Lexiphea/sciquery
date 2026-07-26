@@ -50,7 +50,7 @@ class BaseKnowledgeGraph(ABC):
         """Return papers that connect the given ``paper_ids`` in the graph."""
 
     @abstractmethod
-    def citation_path(self, a: str, b: str) -> list[str]:
+    def citation_path(self, a: str, b: str, *, max_hops: int | None = None) -> list[str]:
         """Return a citation path from ``a`` to ``b`` (empty if none)."""
 
     @abstractmethod

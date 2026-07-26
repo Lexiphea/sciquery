@@ -208,6 +208,61 @@ class ChunkOut(BaseModel):
     token_count: int | None = None
 
 
+class ClaimPaperOut(BaseModel):
+    """Paper identity carried by a claim-chain hop."""
+
+    paper_id: str
+    title: str | None = None
+    year: int | None = None
+
+
+HopDirection = Literal["forward", "reverse"]
+PathDirection = Literal["forward", "reverse", "mixed"]
+
+
+class ClaimHopOut(BaseModel):
+    """One citation edge on a claim chain.
+
+    ``citing``/``cited`` always follow the real citation direction. ``direction``
+    says how that relates to the walk: ``forward`` when the hop moves from the
+    requested ``from`` paper towards ``to`` along the citation, ``reverse`` when
+    the citation points back against the walk. The quoted evidence is the
+    highest-confidence ``Citation`` row for the pair; ``other_citations`` counts
+    the remaining rows between the same two papers. All evidence fields are null
+    when the graph has the edge but no citation row backs it.
+    """
+
+    citing: ClaimPaperOut
+    cited: ClaimPaperOut
+    direction: HopDirection
+    citation_id: str | None = None
+    context_sentence: str | None = None
+    section_name: str | None = None
+    intent: str | None = None
+    resolution_confidence: float | None = None
+    other_citations: int = 0
+
+
+class ClaimPathOut(BaseModel):
+    """Provenance chain between two papers, over citation edges only.
+
+    ``path`` is the node sequence, always ordered from ``from_paper_id`` to
+    ``to_paper_id``; ``hops[i]`` is the edge between ``path[i]`` and
+    ``path[i + 1]``. ``direction`` summarises the hops (``forward`` when every
+    hop cites onward, ``reverse`` when every hop cites back, ``mixed``
+    otherwise) and is null when there are no hops.
+    """
+
+    from_paper_id: str
+    to_paper_id: str
+    reachable: bool
+    direction: PathDirection | None = None
+    hop_count: int
+    max_hops: int
+    path: list[str] = Field(default_factory=list)
+    hops: list[ClaimHopOut] = Field(default_factory=list)
+
+
 class CitationOut(BaseModel):
     citation_id: str
     citing_paper_id: str

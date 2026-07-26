@@ -98,6 +98,14 @@ def test_citation_path_directed_undirected_and_empty(graph: NetworkXKnowledgeGra
     assert graph.citation_path("p1", "p7") == []
 
 
+def test_citation_path_honours_max_hops(graph: NetworkXKnowledgeGraph) -> None:
+    assert graph.citation_path("p1", "p3", max_hops=2) == ["p1", "p2", "p3"]
+    assert graph.citation_path("p1", "p3", max_hops=1) == []
+    # The reverse-direction candidate is bounded the same way.
+    assert graph.citation_path("p3", "p1", max_hops=2) == ["p3", "p2", "p1"]
+    assert graph.citation_path("p3", "p1", max_hops=1) == []
+
+
 def test_save_load_roundtrip_preserves_graph(tmp_path: Path, graph: NetworkXKnowledgeGraph) -> None:
     path = tmp_path / "graph.json"
     graph.save(path)
