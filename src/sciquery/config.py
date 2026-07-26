@@ -110,6 +110,18 @@ class Settings(BaseSettings):
     expansion_max_papers: int = 50
     expansion_min_citation_count: int = 1
 
+    # arXiv digest review queue (F15). A fetch only *lists* candidates; nothing
+    # is ingested without an explicit accept. ``digest_enabled`` gates only the
+    # periodic fetch (which additionally requires the ingestion scheduler); the
+    # manual trigger and the queue itself are always available.
+    digest_enabled: bool = False
+    digest_interval_hours: int = 24
+    # Comma-separated arXiv categories overriding the ones derived from the
+    # corpus (e.g. "cs.CL,cs.IR"). Empty means derive.
+    digest_categories: str = ""
+    digest_max_categories: int = 6
+    digest_max_results_per_fetch: int = 50
+
 
 @lru_cache
 def get_settings() -> Settings:

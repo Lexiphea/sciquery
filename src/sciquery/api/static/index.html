@@ -52,7 +52,14 @@
               </select>
             </div>
           </details>
-          <div class="lib-count mono" id="lib-count" role="status" aria-live="polite"></div>
+          <div class="lib-head-foot">
+            <div class="lib-count mono" id="lib-count" role="status" aria-live="polite"></div>
+            <!-- The digest lives beside the library because that is what it feeds. -->
+            <button type="button" class="tool-btn lib-digest" id="digest-open"
+                    aria-haspopup="dialog" aria-expanded="false"
+                    title="Recent arXiv papers near your corpus, awaiting review">Digest<span
+                    class="digest-badge mono" id="digest-badge" hidden></span></button>
+          </div>
         </div>
         <div id="lib-list" class="lib-list" role="list" aria-label="Papers"></div>
         <div class="lib-foot">
@@ -360,6 +367,24 @@
 
   <div class="scrim" id="scrim" hidden></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Paper detail" hidden></aside>
+  <!-- arXiv digest review queue (F15). A review surface, not an ingestion one:
+       every row waits for an explicit Accept. -->
+  <aside class="drawer digest-panel" id="digest-panel" role="dialog" aria-modal="true"
+         aria-labelledby="digest-heading" hidden>
+    <div class="drawer-head">
+      <div class="drawer-top">
+        <h2 class="drawer-title" id="digest-heading">arXiv digest</h2>
+        <button type="button" class="tool-btn" id="digest-close" aria-label="Close the digest">&times;</button>
+      </div>
+      <p class="drawer-sub">Recent arXiv listings in your corpus' categories, closest first. Nothing is added to the library until you accept it.</p>
+      <div class="digest-bar">
+        <button type="button" class="btn ghost" id="digest-fetch">Fetch now</button>
+        <span class="digest-scope mono" id="digest-scope"></span>
+      </div>
+      <div class="status-line" id="digest-status" role="status" aria-live="polite"></div>
+    </div>
+    <div class="drawer-body digest-body" id="digest-list"></div>
+  </aside>
   <dialog class="paper-edit-dialog" id="paper-edit-dialog" aria-labelledby="paper-edit-heading">
     <form id="paper-edit-form">
       <div class="paper-edit-head">
