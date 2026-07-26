@@ -13,6 +13,11 @@ interface CorpusFixture {
   messages?: Array<Record<string, unknown>>;
   // Answers /conversations with a 404, as a backend without persistent chat does.
   noConversations?: boolean;
+  // Answers /conversations POST with a 404, leaving GET working: an older
+  // backend that lists conversations but cannot open one.
+  noNewConversations?: boolean;
+  // Typeahead hits for the comparison picker.
+  papers?: Array<Record<string, unknown>>;
   stream?: (send: (block: string) => void, close: () => void) => void;
 }
 
@@ -50,8 +55,12 @@ function mockApi(fixture: CorpusFixture): void {
         if (fixture.noConversations) return Promise.resolve(Response.json({ detail: "Not found" }, { status: 404 }));
         return Promise.resolve(Response.json(fixture.conversations || []));
       }
-      if (path === "/conversations" && init?.method === "POST")
-        return Promise.resolve(Response.json({ id: "conv-c1" }));
+      if (path.startsWith("/papers?")) return Promise.resolve(Response.json(fixture.papers || []));
+      if (path === "/conversations" && init?.method === "POST") {
+        if (fixture.noNewConversations) return Promise.resolve(Response.json({ detail: "Not found" }, { status: 404 }));
+        const body = bodies[bodies.length - 1].body as { paper_ids?: string[] } | undefined;
+        return Promise.resolve(Response.json(body?.paper_ids ? { id: "conv-cmp" } : { id: "conv-c1" }));
+      }
       if (path.endsWith("/messages")) return Promise.resolve(Response.json(fixture.messages || []));
       if (path === "/chat/stream") {
         const body = new ReadableStream({
@@ -216,4 +225,172 @@ it("switches the view between chat, report and search", async () => {
   const reopened = await import("../frontend/ask.js");
   reopened.init();
   expect($("#ask-mode-seg button[data-ask-mode='search']").getAttribute("aria-pressed")).toBe("true");
+});
+
+// ---------------------------------------------------------------------
+// Comparison scope: the same panel, pinned to 2–3 chosen papers.
+// ---------------------------------------------------------------------
+const COMPARE_PAPERS = [
+  { paper_id: "p1", title: "Neural Retrieval", authors: ["Ada"], year: 2024 },
+  { paper_id: "p2", title: "Citation Graphs", authors: ["Grace"], year: 2022 },
+  { paper_id: "p3", title: "Survey of Retrieval", authors: ["Alan"], year: 2025 },
+];
+
+// Type into the picker and take the suggestion for `title`.
+async function pickPaper(title: string): Promise<void> {
+  const input = $<HTMLInputElement>("#ask-compare-input");
+  input.value = title;
+  input.dispatchEvent(new Event("input"));
+  await vi.waitFor(() => {
+    const hit = Array.from(document.querySelectorAll<HTMLButtonElement>("#ask-compare-suggest button")).find((button) =>
+      button.textContent?.includes(title),
+    );
+    if (!hit) throw new Error(`No suggestion for ${title}`);
+    hit.click();
+  });
+}
+
+function chipLabels(): string[] {
+  return Array.from(document.querySelectorAll("#ask-compare-chips .fc-text")).map((chip) => chip.textContent ?? "");
+}
+
+async function beginComparison(titles: string[]): Promise<void> {
+  $("#ask-compare-toggle").click();
+  for (const title of titles) await pickPaper(title);
+  $("#ask-compare-start").click();
+}
+
+it("opens a comparison conversation over the picked papers and names them", async () => {
+  mockApi({
+    papers: COMPARE_PAPERS,
+    stream: (send, close) => {
+      send('event: answer\ndata: {"text":"They differ in retrieval [S1].","citations":[],"sources":[]}\n\n');
+      send("event: done\ndata: {}\n\n");
+      close();
+    },
+  });
+  await openCorpusChat();
+  await vi.waitFor(() => expect(sent("/conversations?paper_id=").length).toBe(1));
+
+  $("#ask-compare-toggle").click();
+  expect($("#ask-compare-bar").hidden).toBe(false);
+  // Two papers is the floor, so one chip is not yet a comparison.
+  await pickPaper("Neural Retrieval");
+  expect($<HTMLButtonElement>("#ask-compare-start").disabled).toBe(true);
+  expect($("#ask-compare-note").textContent).toContain("Pick 2–3 papers");
+  await pickPaper("Citation Graphs");
+  expect(chipLabels()).toEqual(["Neural Retrieval", "Citation Graphs"]);
+  expect($<HTMLButtonElement>("#ask-compare-start").disabled).toBe(false);
+
+  $("#ask-compare-start").click();
+
+  // The scope is declared on the wire as paper_ids — never alongside a paper_id,
+  // which the server would reject.
+  await vi.waitFor(() => expect(sent("/conversations").length).toBe(1));
+  expect(sent("/conversations")[0]).toEqual({ paper_ids: ["p1", "p2"] });
+  // Both the header and the empty transcript name what is being compared.
+  expect($("#ask-chat-scope").textContent).toBe("Comparing: Neural Retrieval vs Citation Graphs");
+  expect($("#ask-chat-log .chat-empty").textContent).toContain("Comparing Neural Retrieval vs Citation Graphs");
+
+  askCorpus("How do their methods differ?");
+  await vi.waitFor(() => expect($("#ask-chat-log .turn-a").textContent).toContain("They differ in retrieval"));
+  expect(sent("/chat/stream")[0]).toEqual({
+    conversation_id: "conv-cmp",
+    message: "How do their methods differ?",
+  });
+});
+
+it("stops the comparison picker at three papers and ignores a repeat", async () => {
+  mockApi({ papers: COMPARE_PAPERS });
+  await openCorpusChat();
+
+  $("#ask-compare-toggle").click();
+  await pickPaper("Neural Retrieval");
+  await pickPaper("Neural Retrieval"); // the same paper cannot compare with itself
+  expect(chipLabels()).toEqual(["Neural Retrieval"]);
+  await pickPaper("Citation Graphs");
+  await pickPaper("Survey of Retrieval");
+  expect(chipLabels()).toHaveLength(3);
+  // At the limit the input goes away rather than accepting a fourth pick.
+  expect($("#ask-compare-pick").hidden).toBe(true);
+  expect($("#ask-compare-note").textContent).toContain("Three papers is the limit");
+});
+
+it("labels comparison conversations in the history menu", async () => {
+  mockApi({
+    conversations: [
+      {
+        id: "conv-cmp-old",
+        paper_id: null,
+        paper_ids: ["p1", "p2"],
+        title: "Comparing: Neural Retrieval vs Citation Graphs",
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: "conv-c1",
+        paper_id: null,
+        paper_ids: null,
+        title: "Where does it split?",
+        updated_at: new Date().toISOString(),
+      },
+    ],
+    messages: [],
+    papers: COMPARE_PAPERS,
+  });
+  await openCorpusChat();
+  await vi.waitFor(() => expect($("#ask-chat-history").hidden).toBe(false));
+
+  $("#ask-chat-history").click();
+  const rows = Array.from(document.querySelectorAll("#ask-chat-history-menu .sg-title")).map((r) => r.textContent);
+  // A comparison keeps the papers as its name, so history says what it compares.
+  expect(rows).toEqual(["Comparing: Neural Retrieval vs Citation Graphs", "Where does it split?"]);
+});
+
+it("returns to the corpus conversation when the comparison is left, keeping its transcript", async () => {
+  mockApi({
+    conversations: [
+      { id: "conv-c1", paper_id: null, paper_ids: null, title: "Corpus", updated_at: new Date().toISOString() },
+    ],
+    messages: [
+      { role: "user", text: "Where does the literature disagree?" },
+      { role: "assistant", text: "On evaluation protocol.", sources: [] },
+    ],
+    papers: COMPARE_PAPERS,
+  });
+  await openCorpusChat();
+  await vi.waitFor(() => expect($("#ask-chat-log .turn-a").textContent).toContain("On evaluation protocol."));
+
+  await beginComparison(["Neural Retrieval", "Citation Graphs"]);
+  await vi.waitFor(() => expect(sent("/conversations").length).toBe(1));
+  // The comparison starts empty; the corpus transcript is not carried into it.
+  expect(document.querySelector("#ask-chat-log .turn")).toBeNull();
+
+  // "New" in a comparison has nowhere to go but back to the corpus.
+  $("#ask-chat-clear").click();
+  await vi.waitFor(() => expect(document.querySelector("#ask-chat-log .turn-a")).not.toBeNull());
+  expect($("#ask-chat-log .turn-a").textContent).toContain("On evaluation protocol.");
+  expect($("#ask-chat-scope").textContent).toBe("Across the corpus");
+  expect($("#ask-compare-bar").hidden).toBe(true);
+  // Leaving is not starting: no second conversation was created.
+  expect(sent("/conversations").length).toBe(1);
+});
+
+it("drops a chip back into the picker, and says so when the server cannot hold a comparison", async () => {
+  mockApi({ papers: COMPARE_PAPERS, noNewConversations: true });
+  await openCorpusChat();
+
+  await beginComparison(["Neural Retrieval", "Citation Graphs"]);
+
+  // The comparison could not be stored, so the corpus is handed back with a
+  // quiet notice rather than an empty scope that cannot answer.
+  await vi.waitFor(() => expect($("#ask-compare-note").textContent).toContain("cannot hold a comparison"));
+  expect($("#ask-chat-scope").textContent).toBe("Across the corpus");
+  // The chips survive so the picker can be retried or trimmed.
+  expect(chipLabels()).toEqual(["Neural Retrieval", "Citation Graphs"]);
+  $<HTMLButtonElement>("#ask-compare-chips .fc-x").click();
+  expect(chipLabels()).toEqual(["Citation Graphs"]);
+  // Dropping the last chip closes the picker altogether.
+  $<HTMLButtonElement>("#ask-compare-chips .fc-x").click();
+  expect($("#ask-compare-bar").hidden).toBe(true);
+  expect($("#ask-compare-toggle").hidden).toBe(false);
 });

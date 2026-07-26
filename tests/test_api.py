@@ -70,6 +70,7 @@ from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider, OpenAICompatibleProvider
 from sciquery.synthesis.base import SynthesisResult
 from sciquery.synthesis.chat import conversation_chat_events
+from sciquery.synthesis.chat_sources import ChatSourceRegistry
 
 TERMS = ("neural", "retrieval", "citation", "graph", "bayesian", "statistics", "search")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -1297,6 +1298,128 @@ def test_conversation_crud_filters_and_archives(api_world: ApiWorld) -> None:
 
     assert api_world.client.delete(f"/conversations/{paper_id}").json() == {"status": "archived"}
     assert paper_id not in {item["id"] for item in api_world.client.get("/conversations").json()}
+
+
+def test_comparison_conversation_round_trips_its_papers(api_world: ApiWorld) -> None:
+    created = api_world.client.post("/conversations", json={"paper_ids": ["p1", "p2"]})
+
+    assert created.status_code == 200
+    assert created.json()["paper_ids"] == ["p1", "p2"]
+    conversation_id = created.json()["id"]
+    # A comparison has no focused paper, so it lists with the corpus-wide ones —
+    # named after the papers it compares rather than left as "New conversation".
+    listed = next(
+        item
+        for item in api_world.client.get("/conversations", params={"paper_id": ""}).json()
+        if item["id"] == conversation_id
+    )
+    assert listed["paper_id"] is None
+    assert listed["paper_ids"] == ["p1", "p2"]
+    assert listed["title"] == "Comparing: Neural Retrieval vs Citation Graphs"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"paper_ids": ["p1"]}, id="one_paper_is_not_a_comparison"),
+        pytest.param({"paper_ids": ["p1", "p2", "p3", "p4"]}, id="four_papers_exceeds_the_bound"),
+        pytest.param({"paper_ids": ["p1", "p1"]}, id="a_paper_cannot_compare_with_itself"),
+        pytest.param({"paper_ids": ["p1", "missing"]}, id="unknown_paper"),
+        pytest.param({"paper_id": "p1", "paper_ids": ["p1", "p2"]}, id="two_scopes_at_once"),
+    ],
+)
+def test_comparison_conversation_rejects_an_unsatisfiable_scope(
+    api_world: ApiWorld, body: dict[str, object]
+) -> None:
+    assert api_world.client.post("/conversations", json=body).status_code == 422
+
+
+def test_comparison_conversation_prompt_frames_the_papers_and_cites_across_them(
+    api_world: ApiWorld,
+) -> None:
+    """The comparison turn: one system prompt naming the papers, and [S#] markers
+    that resolve across all of them exactly as a corpus turn's do."""
+
+    class ComparisonPiChat:
+        def __init__(self, registry: object) -> None:
+            self.registry = registry
+            self.prompts: list[str] = []
+
+        async def stream(
+            self,
+            prompt: PiPrompt,
+            *,
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
+            await _run_pi_callback(on_acquired)
+            self.prompts.append(_resolve_prompt(prompt))
+            try:
+                yield {"type": "session", "session_id": "pi-session-cmp"}
+                # What the pi extension's search_paper tool does per paper: hand
+                # the passages to the active registry, which assigns the markers.
+                for paper_id, chunk_id in (("p1", "p1-c1"), ("p2", "p2-c1")):
+                    yield {
+                        "type": "tool_start",
+                        "tool": "search_paper",
+                        "args_summary": json.dumps({"paper_id": paper_id, "query": "method"}),
+                    }
+                    cast(ChatSourceRegistry, self.registry).register_active(
+                        [{"paper_id": paper_id, "chunk_id": chunk_id, "text": f"{paper_id} method"}]
+                    )
+                    yield {"type": "tool_result", "tool": "search_paper"}
+                answer = "p1 embeds [S1]; p2 walks the graph [S2]."
+                yield {"type": "text_delta", "text": answer}
+                yield {"type": "done", "text": answer}
+            finally:
+                await _run_pi_callback(on_released)
+
+        async def close(self) -> None:
+            return None
+
+    pi_chat = ComparisonPiChat(api_world.state.chat_source_registry)
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "How do their methods differ?"},
+    )
+    events = _read_sse(response.iter_lines())
+
+    prompt = pi_chat.prompts[0]
+    assert "comparing exactly these 2 papers" in prompt
+    for fragment in (
+        'p1 — “Neural Retrieval” (Ada; 2024)',
+        'p2 — “Citation Graphs” (Grace; 2022)',
+        "Call search_paper once per paper",
+        "Do not use search_corpus",
+    ):
+        assert fragment in prompt
+    # A comparison declares its scope; it never preloads a focused paper.
+    assert "Preloaded excerpts from the current paper" not in prompt
+
+    answer = next(payload for name, payload in events if name == "answer")
+    citations = cast(list[dict[str, object]], answer["citations"])
+    assert [(item["marker"], item["paper_id"]) for item in citations] == [
+        ("S1", "p1"),
+        ("S2", "p2"),
+    ]
+    assert not api_world.state.chat_source_registry.entries
+
+    # The stored transcript keeps those markers, and the comparison keeps its
+    # name — the question does not rewrite the title of a named scope.
+    messages = api_world.client.get(f"/conversations/{conversation_id}/messages").json()
+    assert [source["source_id"] for source in messages[1]["sources"]] == ["S1", "S2"]
+    with api_world.session_factory() as session:
+        conversation = _required(session.get(Conversation, conversation_id))
+        assert conversation.title == "Comparing: Neural Retrieval vs Citation Graphs"
+        assert conversation.paper_ids == ["p1", "p2"]
 
 
 def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiWorld) -> None:
