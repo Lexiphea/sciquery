@@ -232,6 +232,54 @@ class HighlightOut(BaseModel):
     created_at: datetime
 
 
+# Long enough for a paragraph of thinking, short enough that a note stays a note
+# rather than becoming a second manuscript.
+NOTE_MAX_CHARS = 4000
+
+
+class NoteCreate(BaseModel):
+    """A note the reader wrote (F14).
+
+    ``highlight_id`` attaches the note to one highlight; omitted, the note stands
+    alone on the paper. The referenced highlight must belong to the same paper --
+    a note never reaches across papers.
+    """
+
+    text: str = Field(min_length=1, max_length=NOTE_MAX_CHARS)
+    highlight_id: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _text_has_content(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("text must contain something")
+        return text
+
+
+class NoteUpdate(BaseModel):
+    """A rewrite of a note's text. Clearing a note is a delete, not an update."""
+
+    text: str = Field(min_length=1, max_length=NOTE_MAX_CHARS)
+
+    @field_validator("text")
+    @classmethod
+    def _text_has_content(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("text must contain something")
+        return text
+
+
+class NoteOut(BaseModel):
+    id: str
+    paper_id: str
+    highlight_id: str | None = None
+    text: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class ChunkOut(BaseModel):
     """One chunk of a paper.
 

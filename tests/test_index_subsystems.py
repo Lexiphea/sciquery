@@ -785,3 +785,54 @@ def test_manager_get_vectors_rejects_unknown_namespace() -> None:
 def _normalized(vectors: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(vectors, axis=1, keepdims=True)
     return vectors / np.maximum(norms, 1e-12)
+
+
+def test_hnsw_remove_retires_ids_and_frees_the_k_slot() -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.9, 0.1], [0.0, 1.0]], dtype=np.float32))
+    index = HnswVectorIndex(dim=2, initial_capacity=3, ef_search=20)
+    index.add([1, 2, 3], vectors)
+
+    index.remove([2, 99])  # 99 was never held: removal is idempotent
+
+    assert index.count == 2
+    # The retired node no longer eats one of the two slots asked for.
+    assert [label for label, _score in index.search(vectors[0], k=2)] == [1, 3]
+
+
+def test_hnsw_remove_survives_persistence_and_leaves_room_to_grow(tmp_path: Path) -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.9, 0.1], [0.0, 1.0]], dtype=np.float32))
+    index = HnswVectorIndex(dim=2, initial_capacity=3, ef_search=20)
+    index.add([1, 2, 3], vectors)
+    index.remove([2])
+    # A retired node still occupies its slot, so a later add must resize rather
+    # than overflow the declared capacity.
+    index.add([4], _normalized(np.asarray([[0.5, 0.5]], dtype=np.float32)))
+    index.save(tmp_path / "vector")
+
+    reloaded = HnswVectorIndex(ef_search=20)
+    reloaded.load(tmp_path / "vector")
+
+    assert reloaded.count == 3
+    assert [label for label, _score in reloaded.search(vectors[0], k=3)] == [1, 4, 3]
+
+
+def test_manager_remove_unmaps_notes_and_persists_only_that_namespace(tmp_path: Path) -> None:
+    vectors = _normalized(np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+    index_dir = tmp_path / "indexes"
+    manager = IndexManager(initial_capacity=2, ef_search=20)
+    manager.add_chunks(["c1"], vectors[:1])
+    manager.add_notes(["n1", "n2"], vectors)
+    manager.save_namespace(index_dir, "notes")
+
+    # Only the notes namespace was asked for, so only it is on disk.
+    assert (index_dir / "notes" / "id_map.json").exists()
+    assert not (index_dir / "chunks").exists()
+
+    manager.remove("notes", ["n1"])
+    manager.save_namespace(index_dir, "notes")
+
+    assert manager.search_notes(vectors[0], k=2) == [("n2", pytest.approx(0.0, abs=1e-6))]
+    assert "n1" not in manager.namespaces["notes"].entity_to_int
+    reloaded = IndexManager(initial_capacity=2, ef_search=20)
+    reloaded.load_all(index_dir)
+    assert [note_id for note_id, _score in reloaded.search_notes(vectors[1], k=2)] == ["n2"]

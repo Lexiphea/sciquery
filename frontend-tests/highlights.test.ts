@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Highlight } from "../frontend/highlights.js";
+import type { Highlight, Note } from "../frontend/highlights.js";
 
 // Highlights (F13): anchoring by text quote, painting the marks a page's text
 // layer can still account for, and the pane that lists the rest.
@@ -11,6 +11,7 @@ type Module = typeof import("../frontend/highlights.js");
 
 let highlights: Module;
 let stored: Highlight[];
+let storedNotes: Note[];
 let jumps: number[];
 let refits: number;
 let nextId: number;
@@ -32,6 +33,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   stored = [];
+  storedNotes = [];
   jumps = [];
   refits = 0;
   nextId = 0;
@@ -40,6 +42,8 @@ beforeEach(() => {
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
+      const notes = /^\/papers\/([^/]+)\/notes(?:\/(.+))?$/.exec(path);
+      if (notes) return Promise.resolve(noteResponse(notes[1], notes[2], init));
       const match = /^\/papers\/([^/]+)\/highlights(?:\/(.+))?$/.exec(path);
       if (!match) return Promise.resolve(Response.json({}));
       if (init?.method === "POST") {
@@ -56,6 +60,29 @@ beforeEach(() => {
     }),
   );
 });
+
+function noteResponse(paper: string, id: string | undefined, init?: RequestInit): Response {
+  const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+  if (init?.method === "POST") {
+    const created: Note = {
+      id: "n" + ++nextId,
+      highlight_id: typeof body.highlight_id === "string" ? body.highlight_id : null,
+      text: String(body.text),
+    };
+    storedNotes.push(created);
+    return Response.json({ ...created, paper_id: paper }, { status: 201 });
+  }
+  if (init?.method === "PATCH") {
+    storedNotes = storedNotes.map((note) => (note.id === id ? { ...note, text: String(body.text) } : note));
+    const patched = storedNotes.find((note) => note.id === id);
+    return Response.json({ ...patched, paper_id: paper });
+  }
+  if (init?.method === "DELETE") {
+    storedNotes = storedNotes.filter((note) => note.id !== id);
+    return Response.json({ status: "deleted" });
+  }
+  return Response.json(storedNotes.map((note) => ({ ...note, paper_id: paper })));
+}
 
 function paperId(): string {
   return "paper-" + ++paperCounter;
@@ -329,5 +356,155 @@ describe("the highlights pane", () => {
     expect(document.querySelector<HTMLElement>("#highlights")?.hidden).toBe(true);
     expect(document.querySelector<HTMLElement>("#highlights-toggle")?.hidden).toBe(true);
     expect(rows()).toHaveLength(0);
+  });
+});
+
+describe("notes in the highlights pane", () => {
+  const CLAIM: Highlight = {
+    id: "h1",
+    page: 2,
+    quote: "attention is all you need",
+    prefix: null,
+    suffix: null,
+    tag: "claim",
+  };
+
+  function composer(): HTMLTextAreaElement {
+    const editor = document.querySelector<HTMLTextAreaElement>("#highlights-body .note-new .note-input");
+    if (!editor) throw new Error("Missing the note composer");
+    return editor;
+  }
+  function noteRows(): HTMLElement[] {
+    return Array.from(document.querySelectorAll<HTMLElement>("#highlights-body .note-list .note-item"));
+  }
+  // Typing into an editor and clicking away, which is how a note is saved.
+  function write(editor: HTMLTextAreaElement, text: string): void {
+    editor.value = text;
+    editor.dispatchEvent(new Event("input"));
+    editor.dispatchEvent(new Event("blur"));
+  }
+  function requests(method: string): Array<{ url: string; body: Record<string, unknown> }> {
+    return vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === method)
+      .map(([url, init]) => {
+        const body = (init as RequestInit).body;
+        return { url: String(url), body: body ? (JSON.parse(String(body)) as Record<string, unknown>) : {} };
+      });
+  }
+
+  it("offers a composer for a note on the paper as a whole", async () => {
+    await focus(paperId());
+    expect(composer().placeholder).toContain("Note on this paper");
+
+    write(composer(), "  the framing is the contribution  ");
+
+    // Sent trimmed and with no highlight to hang on, then listed as its own row.
+    await vi.waitFor(() => expect(noteRows()).toHaveLength(1));
+    expect(requests("POST").map((request) => request.body)).toEqual([{ text: "the framing is the contribution" }]);
+    expect(noteRows()[0].querySelector(".hl-note")?.textContent).toBe("the framing is the contribution");
+    // The composer is empty again, ready for the next thought.
+    expect(composer().value).toBe("");
+  });
+
+  it("saves a note on Cmd-Enter without waiting for a click away", async () => {
+    await focus(paperId());
+    const editor = composer();
+    editor.value = "worth revisiting";
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    editor.dispatchEvent(new Event("blur"));
+
+    await vi.waitFor(() => expect(requests("POST")).toHaveLength(1));
+    expect(requests("POST")[0].body).toEqual({ text: "worth revisiting" });
+  });
+
+  it("writes nothing for an empty note, or for one abandoned with Escape", async () => {
+    await focus(paperId());
+    write(composer(), "   ");
+    expect(requests("POST")).toEqual([]);
+
+    const editor = composer();
+    editor.value = "second thoughts";
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    editor.dispatchEvent(new Event("blur"));
+    expect(requests("POST")).toEqual([]);
+    expect(noteRows()).toHaveLength(0);
+  });
+
+  it("notes a highlight, and shows the note under its quote", async () => {
+    stored = [CLAIM];
+    await focus(paperId());
+    const row = rows()[0];
+    expect(row.querySelector(".hl-note")).toBeNull();
+
+    row.querySelector<HTMLButtonElement>(".hl-note-add")?.click();
+    const editor = row.querySelector<HTMLTextAreaElement>(".note-input");
+    if (!editor) throw new Error("Pressing the affordance must open an editor");
+    write(editor, "overstated for the data shown");
+
+    await vi.waitFor(() =>
+      expect(rows()[0].querySelector(".hl-note")?.textContent).toBe("overstated for the data shown"),
+    );
+    expect(requests("POST").map((request) => request.body)).toEqual([
+      { text: "overstated for the data shown", highlight_id: "h1" },
+    ]);
+    // A noted highlight is not a standalone note.
+    expect(noteRows()).toHaveLength(0);
+  });
+
+  it("edits a note in place", async () => {
+    storedNotes = [{ id: "n9", highlight_id: null, text: "first pass" }];
+    await focus(paperId());
+    expect(noteRows()).toHaveLength(1);
+
+    noteRows()[0].querySelector<HTMLElement>(".hl-note")?.click();
+    const editor = noteRows()[0].querySelector<HTMLTextAreaElement>(".note-input");
+    if (!editor) throw new Error("Clicking a note must open an editor");
+    expect(editor.value).toBe("first pass");
+    write(editor, "second pass");
+
+    await vi.waitFor(() => expect(noteRows()[0].querySelector(".hl-note")?.textContent).toBe("second pass"));
+    expect(requests("PATCH").map((request) => request.body)).toEqual([{ text: "second pass" }]);
+    expect(requests("PATCH")[0].url).toMatch(/\/notes\/n9$/);
+  });
+
+  it("does not write when an edit changes nothing", async () => {
+    storedNotes = [{ id: "n9", highlight_id: null, text: "unchanged" }];
+    await focus(paperId());
+    noteRows()[0].querySelector<HTMLElement>(".hl-note")?.click();
+    const editor = noteRows()[0].querySelector<HTMLTextAreaElement>(".note-input");
+    editor?.dispatchEvent(new Event("blur"));
+
+    expect(requests("PATCH")).toEqual([]);
+    expect(noteRows()[0].querySelector(".hl-note")?.textContent).toBe("unchanged");
+  });
+
+  it("deletes a note at once and says so", async () => {
+    storedNotes = [
+      { id: "n1", highlight_id: null, text: "keep" },
+      { id: "n2", highlight_id: null, text: "drop" },
+    ];
+    await focus(paperId());
+
+    noteRows()[1].querySelector<HTMLButtonElement>(".hl-del")?.click();
+
+    // Gone before the request settles, like a highlight.
+    expect(noteRows().map((row) => row.dataset.note)).toEqual(["n1"]);
+    await vi.waitFor(() => expect(document.querySelector("#toast")?.textContent).toBe("Note deleted."));
+    expect(requests("DELETE").map((request) => request.url)).toEqual([expect.stringMatching(/\/notes\/n2$/)]);
+  });
+
+  it("keeps a note whose highlight was deleted, as a note on the paper", async () => {
+    stored = [CLAIM];
+    storedNotes = [{ id: "n1", highlight_id: "h1", text: "the thinking outlives the passage" }];
+    await focus(paperId());
+    expect(noteRows()).toHaveLength(0);
+
+    rows()[0].querySelector<HTMLButtonElement>(".hl-del")?.click();
+
+    expect(rows()).toHaveLength(0);
+    expect(noteRows().map((row) => row.querySelector(".hl-note")?.textContent)).toEqual([
+      "the thinking outlives the passage",
+    ]);
   });
 });
