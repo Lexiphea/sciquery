@@ -1930,7 +1930,7 @@ def test_frontend_bundles_lazy_pdfjs_and_worker(api_world: ApiWorld) -> None:
     app_js = api_world.client.get("/static/js/app.js").text
     worker_match = re.search(r'"(?P<url>/[^"]*pdf\.worker\.min[^"]*\.mjs)"', app_js)
 
-    assert "/chat/stream" in app_js
+    assert "/chat/stream" in _frontend_chunk(api_world, "chatpanel")
     assert worker_match is not None
     assert api_world.client.get(worker_match.group("url")).status_code == 200
     assert api_world.client.get("/static/vendor/pdfjs/pdf.min.mjs").status_code == 404
