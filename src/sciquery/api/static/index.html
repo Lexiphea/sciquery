@@ -79,6 +79,8 @@
           <div class="reader-tools">
             <button type="button" class="tool-btn" id="outline-toggle"
                     aria-expanded="false" aria-controls="outline" hidden>Outline</button>
+            <button type="button" class="tool-btn" id="highlights-toggle"
+                    aria-expanded="false" aria-controls="highlights" hidden>Highlights</button>
             <span class="page-ind mono" id="page-ind" hidden>p. – / –</span>
             <span class="tool-group" id="zoom-tools" hidden>
               <button type="button" class="tool-btn" id="zoom-out" aria-label="Zoom out">&minus;</button>
@@ -97,6 +99,14 @@
                       aria-label="Hide the outline">&times;</button>
             </div>
             <div class="outline-body" id="outline-body"></div>
+          </aside>
+          <aside class="outline highlights" id="highlights" aria-label="Highlights in this paper" hidden>
+            <div class="outline-head">
+              <span class="pane-label">Highlights</span>
+              <button type="button" class="tool-btn" id="highlights-close"
+                      aria-label="Hide the highlights">&times;</button>
+            </div>
+            <div class="outline-body" id="highlights-body"></div>
           </aside>
           <div class="pdf-scroll" id="pdf-scroll" tabindex="0">
             <div class="pdf-pages" id="pdf-pages"></div>
@@ -421,6 +431,8 @@
     </form>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <!-- Tag buttons are generated from the tag vocabulary in highlights.ts. -->
+  <div class="hl-bar" id="hl-bar" role="toolbar" aria-label="Tag the selected passage" hidden></div>
 
   <script type="module" src="/static/js/app.js"></script>
 </body>

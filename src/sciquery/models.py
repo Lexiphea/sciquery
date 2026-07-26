@@ -111,6 +111,29 @@ class ConversationMessage(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 
+class Highlight(Base):
+    """A reader's tagged passage in a paper's PDF (F13).
+
+    Anchored by text quote, never by byte offset: the PDF is a content-addressed
+    blob that is never rewritten, so a highlight lives beside the file instead of
+    inside it. ``prefix``/``suffix`` are short slices of the surrounding text,
+    used only to pick the right occurrence when the quote appears more than once
+    on the page. A quote the reader can no longer find (a re-parse, a replaced
+    PDF) is orphaned — still listed, simply not painted.
+    """
+
+    __tablename__ = "highlights"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(Text)
+    prefix: Mapped[str | None] = mapped_column(String)
+    suffix: Mapped[str | None] = mapped_column(String)
+    tag: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
 class PaperVersion(Base):
     __tablename__ = "paper_versions"
 

@@ -1805,3 +1805,92 @@ details.marginalia > summary:hover { color: var(--muted); }
   .dg-meter { grid-template-columns: minmax(40px, 1fr) 44px; }
   .dg-meter-lbl { display: none; }
 }
+
+/* ==================================================================
+   HIGHLIGHTS (F13) — Read · marks, selection toolbar, pane
+   Annotations live beside the PDF, so nothing here draws on the page image:
+   the marks are a translucent layer under the text layer, above the canvas.
+   Each tag borrows one hue from the palette — lavender/periwinkle for a claim,
+   teal for a method, indigo for a result, gold for a question, plum-red for a
+   to-do — carried on a single --hl-hue so the mark, the chip and the toolbar
+   button all agree without repeating the mapping three times.
+   ================================================================== */
+.hl-mark, .hl-chip, .hl-tag { --hl-hue: var(--accent); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="method"] { --hl-hue: var(--jump); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="result"] { --hl-hue: var(--link); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="question"] { --hl-hue: var(--warn); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="todo"] { --hl-hue: var(--bad); }
+
+/* Under the text layer (z-index 2) so the glyphs stay legible, above the
+   canvas so the wash reads as ink on the page. Never a click target: the text
+   underneath still has to be selectable. */
+.highlightLayer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.hl-rect {
+  position: absolute;
+  border-radius: 2px;
+  /* The rendered page stays white in both themes, so the wash is mixed against
+     the hue itself rather than a theme surface. Light enough to read through. */
+  background: color-mix(in srgb, var(--hl-hue) 26%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--hl-hue) 55%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  /* Dark-mode inks are lighter, so they need more of themselves on white. */
+  .hl-rect { background: color-mix(in srgb, var(--hl-hue) 34%, transparent); }
+}
+
+/* Floating over everything, pinned to viewport coordinates — it retires on
+   scroll rather than trying to follow the page. */
+.hl-bar {
+  position: fixed; z-index: 60;
+  display: flex; gap: 4px; padding: 5px;
+  border: 1px solid var(--hair-strong); border-radius: 999px;
+  background: var(--card); box-shadow: var(--shadow-float);
+}
+.hl-tag {
+  padding: 3px 10px; border-radius: 999px;
+  font-size: 11.5px; letter-spacing: 0.01em; color: var(--ink);
+  background: color-mix(in srgb, var(--hl-hue) 14%, transparent);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.hl-tag:hover { background: color-mix(in srgb, var(--hl-hue) 30%, transparent); }
+
+/* The pane is the outline's twin — same column, same chrome — so a reader who
+   knows one knows the other. */
+.highlights .outline-body { padding: 6px 0 10px; }
+.hl-item-wrap { position: relative; display: flex; align-items: flex-start; }
+.hl-row {
+  flex: 1; min-width: 0;
+  display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 7px;
+  padding: 6px 4px 6px 12px; text-align: left;
+  font-size: 12px; line-height: 1.4; color: var(--ink);
+}
+.hl-row:hover { background: var(--tint); }
+.hl-chip {
+  padding: 1px 7px; border-radius: 999px;
+  font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--ink); background: color-mix(in srgb, var(--hl-hue) 22%, transparent);
+}
+/* Two lines of the passage: enough to recognise it, never enough to retype the
+   paragraph into the sidebar. */
+.hl-quote {
+  min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+.hl-page { font-size: 10.5px; color: var(--faint); }
+/* Cheap to remake, so the delete is one quiet click with a toast after it —
+   no confirm, no undo window. Visible on hover, and always to the keyboard. */
+.hl-del {
+  flex: none; align-self: center; width: 20px; height: 20px; margin-right: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 13px; line-height: 1; color: var(--faint);
+  opacity: 0;
+}
+.hl-item-wrap:hover .hl-del, .hl-del:focus-visible { opacity: 1; }
+.hl-del:hover { color: var(--bad); background: var(--tint-strong); }
+/* A quote the page no longer contains. The row still jumps to the page it was
+   made on — it just cannot be shown there. */
+.hl-item-wrap[data-orphan="true"] .hl-quote { color: var(--faint); font-style: italic; }
+.hl-item-wrap[data-orphan="true"] .hl-chip { background: var(--well); color: var(--faint); }
+@media (prefers-reduced-motion: reduce) {
+  .hl-tag { transition: none; }
+}
