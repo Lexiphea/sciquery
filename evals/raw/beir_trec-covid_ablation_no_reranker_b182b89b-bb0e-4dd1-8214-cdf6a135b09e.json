@@ -1,0 +1,874 @@
+{
+  "benchmark_name": "trec-covid",
+  "retrieval_mode": "ablation_no_reranker",
+  "metrics": {
+    "precision_at_k": 0.376,
+    "recall_at_k": 0.0044294095278563875,
+    "hit_rate_at_k": 0.72,
+    "ndcg_at_k": 0.34668820550352836,
+    "mrr": 0.5703333333333334,
+    "ap_at_k": 0.3184,
+    "ndcg_ci95": [
+      0.2679904241686313,
+      0.43697015108020176
+    ],
+    "mrr_ci95": [
+      0.45199999999999996,
+      0.6940000000000001
+    ],
+    "mean_latency_sec": 0.006523480339674279,
+    "num_queries": 50.0
+  },
+  "per_query": {
+    "1": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.0015698587127158557,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.07132875491150918,
+      "mrr": 0.5,
+      "ap_at_k": 0.1,
+      "query": "what is the origin of COVID-19",
+      "ranked_doc_ids": [
+        "7w8foz3t",
+        "u7u75sl0",
+        "fpaxo0mq",
+        "058hkuog",
+        "bottynnr"
+      ],
+      "latency_sec": 0.0067306560013093986
+    },
+    "2": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.0031847133757961785,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.13120507751234178,
+      "mrr": 0.2,
+      "ap_at_k": 0.04,
+      "query": "how does the coronavirus respond to changes in the weather",
+      "ranked_doc_ids": [
+        "gctnx6j1",
+        "5s3en8g5",
+        "zibyhw7e",
+        "81wf1a0a",
+        "3dgd54xr"
+      ],
+      "latency_sec": 0.005842298000061419
+    },
+    "3": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.0015923566878980893,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.04373502583744726,
+      "mrr": 0.2,
+      "ap_at_k": 0.04,
+      "query": "will SARS-CoV2 infected people develop immunity? Is cross protection possible?",
+      "ranked_doc_ids": [
+        "epw1wt6m",
+        "5v8d4ci3",
+        "y3envkbs",
+        "ry97bngd",
+        "t3sjv4hv"
+      ],
+      "latency_sec": 0.006394263997208327
+    },
+    "4": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what causes death from Covid-19?",
+      "ranked_doc_ids": [
+        "33ekwc0f",
+        "njhti0x3",
+        "7wic7uzw",
+        "mmpwzlue",
+        "k79i7c2w"
+      ],
+      "latency_sec": 0.005637371999910101
+    },
+    "5": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what drugs have been active against SARS-CoV or SARS-CoV-2 in animal studies?",
+      "ranked_doc_ids": [
+        "gtlen4z0",
+        "5v8d4ci3",
+        "epw1wt6m",
+        "8xm0kacj",
+        "bmvp21th"
+      ],
+      "latency_sec": 0.006049561998224817
+    },
+    "6": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.0020855057351407717,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.1843821566693812,
+      "mrr": 1.0,
+      "ap_at_k": 0.4,
+      "query": "what types of rapid testing for Covid-19 have been developed?",
+      "ranked_doc_ids": [
+        "sodmxkgg",
+        "j6fjsl7m",
+        "xlcmq2b9",
+        "ep69y8nt",
+        "fh38443f"
+      ],
+      "latency_sec": 0.006092601994168945
+    },
+    "7": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.004158004158004158,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.5087403079104241,
+      "mrr": 1.0,
+      "ap_at_k": 0.3333333333333333,
+      "query": "are there serological tests that detect antibodies to coronavirus?",
+      "ranked_doc_ids": [
+        "tu5hoitm",
+        "vc67l6gm",
+        "qkqi484x",
+        "fdfearkn",
+        "ekc1tkyt"
+      ],
+      "latency_sec": 0.006377075005730148
+    },
+    "8": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.0015822784810126582,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.13120507751234178,
+      "mrr": 0.2,
+      "ap_at_k": 0.04,
+      "query": "how has lack of testing availability led to underreporting of true incidence of Covid-19?",
+      "ranked_doc_ids": [
+        "ncz1b8dl",
+        "tgddtwtv",
+        "qmyb365g",
+        "th2byzpj",
+        "ee22gcx1"
+      ],
+      "latency_sec": 0.006133349997980986
+    },
+    "9": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "how has COVID-19 affected Canada",
+      "ranked_doc_ids": [
+        "344rhiw0",
+        "y9ewnodl",
+        "14a727f0",
+        "n9fqqjo8",
+        "2cg5fvho"
+      ],
+      "latency_sec": 0.005467306997161359
+    },
+    "10": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "has social distancing had an impact on slowing the spread of COVID-19?",
+      "ranked_doc_ids": [
+        "9bv1s0rr",
+        "yv3x3g4u",
+        "kk38cfli",
+        "almfutqy",
+        "doaeyx7c"
+      ],
+      "latency_sec": 0.0066402989978087135
+    },
+    "11": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what are the guidelines for triaging patients infected with coronavirus?",
+      "ranked_doc_ids": [
+        "b1yzjm2z",
+        "k86pf2yf",
+        "bekoudno",
+        "32e78awp",
+        "irkjiqll"
+      ],
+      "latency_sec": 0.0055450549989473075
+    },
+    "12": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.003246753246753247,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.3956869061525521,
+      "mrr": 1.0,
+      "ap_at_k": 0.3333333333333333,
+      "query": "what are best practices in hospitals and at home in maintaining quarantine?",
+      "ranked_doc_ids": [
+        "pkh8puhp",
+        "awdly1ze",
+        "1fo24dq8",
+        "yo2zancp",
+        "levps6ht"
+      ],
+      "latency_sec": 0.0066077689989469945
+    },
+    "13": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what are the transmission routes of coronavirus?",
+      "ranked_doc_ids": [
+        "lv39vicw",
+        "jrdr219f",
+        "s8af6j58",
+        "ber3dkh2",
+        "wk7moopd"
+      ],
+      "latency_sec": 0.005789019000076223
+    },
+    "14": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what evidence is there related to COVID-19 super spreaders",
+      "ranked_doc_ids": [
+        "yvbrvn6w",
+        "58o8xcyz",
+        "vkz2iot3",
+        "xmnlzp7i",
+        "qsmbjm4x"
+      ],
+      "latency_sec": 0.006838102999608964
+    },
+    "15": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "how long can the coronavirus live outside the body",
+      "ranked_doc_ids": [
+        "5whs0d59",
+        "dcg0zqt9",
+        "jrdr219f",
+        "7p7j75ju",
+        "nnftb092"
+      ],
+      "latency_sec": 0.006560149995493703
+    },
+    "16": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.002583979328165375,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.33916020527361607,
+      "mrr": 1.0,
+      "ap_at_k": 0.2,
+      "query": "how long does coronavirus remain stable  on surfaces?",
+      "ranked_doc_ids": [
+        "4xhc0lgu",
+        "p6x5ovv5",
+        "3q1v4amf",
+        "z36tzorm",
+        "57q0buzy"
+      ],
+      "latency_sec": 0.006446043000323698
+    },
+    "17": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.004491017964071856,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.7227265726449517,
+      "mrr": 1.0,
+      "ap_at_k": 0.6,
+      "query": "are there any clinical trials available for the coronavirus",
+      "ranked_doc_ids": [
+        "h10o18ss",
+        "dzvfaa8z",
+        "68xv786q",
+        "eanrbr0a",
+        "6olrc9se"
+      ],
+      "latency_sec": 0.006607488998270128
+    },
+    "18": {
+      "precision_at_k": 1.0,
+      "recall_at_k": 0.007961783439490446,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.7738931964842558,
+      "mrr": 1.0,
+      "ap_at_k": 1.0,
+      "query": "what are the best masks for preventing infection by Covid-19?",
+      "ranked_doc_ids": [
+        "st7c4v9v",
+        "84asc8do",
+        "s65ffpf1",
+        "8je46886",
+        "6wxjm7m0"
+      ],
+      "latency_sec": 0.00667377799982205
+    },
+    "19": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.009009009009009009,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.07132875491150918,
+      "mrr": 0.5,
+      "ap_at_k": 0.1,
+      "query": "what type of hand sanitizer is needed to destroy Covid-19?",
+      "ranked_doc_ids": [
+        "wva4rc56",
+        "rq8sjc8q",
+        "0a8sp3iz",
+        "k5lz7ql7",
+        "t7004uw2"
+      ],
+      "latency_sec": 0.005978814006084576
+    },
+    "20": {
+      "precision_at_k": 1.0,
+      "recall_at_k": 0.007122507122507123,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.8573424901769816,
+      "mrr": 1.0,
+      "ap_at_k": 1.0,
+      "query": "are patients taking Angiotensin-converting enzyme inhibitors (ACE) at increased risk for COVID-19?",
+      "ranked_doc_ids": [
+        "xl9wh4wv",
+        "dr22zgkf",
+        "gidz04sj",
+        "3ljfeizg",
+        "fo3n8gf2"
+      ],
+      "latency_sec": 0.006171230001200456
+    },
+    "21": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.0015873015873015873,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.11305340175787203,
+      "mrr": 1.0,
+      "ap_at_k": 0.2,
+      "query": "what are the mortality rates overall and in specific populations",
+      "ranked_doc_ids": [
+        "519u31z6",
+        "7sddz7ck",
+        "a1vcaml0",
+        "gs9nvs5h",
+        "r086n6hq"
+      ],
+      "latency_sec": 0.005678101006196812
+    },
+    "22": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.003663003663003663,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.3156484524795145,
+      "mrr": 0.3333333333333333,
+      "ap_at_k": 0.16666666666666666,
+      "query": "are cardiac complications likely in patients with COVID-19?",
+      "ranked_doc_ids": [
+        "dohh33lm",
+        "pjvgzj2b",
+        "zzla4frm",
+        "emj1wdac",
+        "1hzwaao4"
+      ],
+      "latency_sec": 0.00632362599571934
+    },
+    "23": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.0026954177897574125,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.14606834984270645,
+      "mrr": 0.25,
+      "ap_at_k": 0.05,
+      "query": "what kinds of complications related to COVID-19 are associated with hypertension?",
+      "ranked_doc_ids": [
+        "t5zdmken",
+        "bmsw715l",
+        "j12siti1",
+        "i7ng9gzw",
+        "yxqkh120"
+      ],
+      "latency_sec": 0.006406923996109981
+    },
+    "24": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.007425742574257425,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.5296347172140421,
+      "mrr": 0.5,
+      "ap_at_k": 0.3833333333333333,
+      "query": "what kinds of complications related to COVID-19 are associated with diabetes",
+      "ranked_doc_ids": [
+        "6yb3mf4c",
+        "o3in3rdo",
+        "6duc06et",
+        "wb1j0yld",
+        "7i6lhnfr"
+      ],
+      "latency_sec": 0.00653302000137046
+    },
+    "25": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.005671077504725898,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.6164336326286644,
+      "mrr": 1.0,
+      "ap_at_k": 0.42000000000000004,
+      "query": "which biomarkers predict the severe clinical course of 2019-nCOV infection?",
+      "ranked_doc_ids": [
+        "r8mn4lzv",
+        "4krbz13g",
+        "gy1eojnh",
+        "8ceabd6e",
+        "8nz2lcsa"
+      ],
+      "latency_sec": 0.006346585003484506
+    },
+    "26": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what are the initial symptoms of Covid-19?",
+      "ranked_doc_ids": [
+        "f95i3al5",
+        "6m70ltbw",
+        "vtjhn7xy",
+        "w341jsae",
+        "faho965z"
+      ],
+      "latency_sec": 0.0062749369972152635
+    },
+    "27": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.0035335689045936395,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.35938347831696177,
+      "mrr": 0.3333333333333333,
+      "ap_at_k": 0.2866666666666666,
+      "query": "what is known about those infected with Covid-19 but are asymptomatic?",
+      "ranked_doc_ids": [
+        "rvzv8s7t",
+        "9orjecom",
+        "qprzgmwz",
+        "jwb2hj4y",
+        "n15i01tn"
+      ],
+      "latency_sec": 0.006211527994310018
+    },
+    "28": {
+      "precision_at_k": 0.8,
+      "recall_at_k": 0.007259528130671506,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.8304198973631919,
+      "mrr": 1.0,
+      "ap_at_k": 0.71,
+      "query": "what evidence is there for the value of hydroxychloroquine in treating Covid-19?",
+      "ranked_doc_ids": [
+        "hpgrbhkl",
+        "z434n5k1",
+        "fpn9y7e6",
+        "tqm2q4dt",
+        "xx8snj1h"
+      ],
+      "latency_sec": 0.006529990998387802
+    },
+    "29": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.004966887417218543,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.7227265726449517,
+      "mrr": 1.0,
+      "ap_at_k": 0.6,
+      "query": "which SARS-CoV-2 proteins-human proteins interactions indicate potential for drug targets. Are there approved drugs that can be repurposed based on this information?",
+      "ranked_doc_ids": [
+        "qrfx165d",
+        "38d6gb7o",
+        "beva0bkg",
+        "dolbt1v7",
+        "otybrdov"
+      ],
+      "latency_sec": 0.006515690998639911
+    },
+    "30": {
+      "precision_at_k": 0.8,
+      "recall_at_k": 0.010810810810810811,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.8687949224876581,
+      "mrr": 1.0,
+      "ap_at_k": 0.8,
+      "query": "is remdesivir an effective treatment for COVID-19",
+      "ranked_doc_ids": [
+        "zlmv67ia",
+        "40vtvseh",
+        "wcdq0fqj",
+        "twn38v3a",
+        "wudmrzqk"
+      ],
+      "latency_sec": 0.005805168999359012
+    },
+    "31": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "How does the coronavirus differ from seasonal flu?",
+      "ranked_doc_ids": [
+        "pauzgepm",
+        "pq6vm550",
+        "o56gfl79",
+        "27xoiosp",
+        "a7iwlykj"
+      ],
+      "latency_sec": 0.00563079200219363
+    },
+    "32": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "Does SARS-CoV-2 have any subtypes, and if so what are they?",
+      "ranked_doc_ids": [
+        "xowemfq7",
+        "mfwfibki",
+        "b5o2le0s",
+        "454l9wy1",
+        "o5enerl8"
+      ],
+      "latency_sec": 0.0061684399988735095
+    },
+    "33": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.0071174377224199285,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.5531464700081437,
+      "mrr": 1.0,
+      "ap_at_k": 0.4,
+      "query": "What vaccine candidates are being tested for Covid-19?",
+      "ranked_doc_ids": [
+        "gf44xeb6",
+        "aoxsl823",
+        "9j63ilwo",
+        "rr6k91jr",
+        "16o9f5m1"
+      ],
+      "latency_sec": 0.005724399998143781
+    },
+    "34": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.005813953488372093,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.07132875491150918,
+      "mrr": 0.5,
+      "ap_at_k": 0.1,
+      "query": "What are the longer-term complications of those who recover from COVID-19?",
+      "ranked_doc_ids": [
+        "4anreqk3",
+        "ptv9svtv",
+        "oj0678v9",
+        "gc48frcp",
+        "4s625end"
+      ],
+      "latency_sec": 0.006559419998666272
+    },
+    "35": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "What new public datasets are available related to COVID-19?",
+      "ranked_doc_ids": [
+        "i33j5ecn",
+        "tl2kah8s",
+        "cs1g1z9b",
+        "h0kznnuw",
+        "rzpbpxw2"
+      ],
+      "latency_sec": 0.0057450700041954406
+    },
+    "36": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.004909983633387889,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.7227265726449517,
+      "mrr": 1.0,
+      "ap_at_k": 0.6,
+      "query": "What is the protein structure of the SARS-CoV-2 spike?",
+      "ranked_doc_ids": [
+        "co27h1kj",
+        "f5g2r4n9",
+        "0e3pyxgb",
+        "814l8cq0",
+        "nth42tz8"
+      ],
+      "latency_sec": 0.006668376998277381
+    },
+    "37": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.006666666666666667,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.7227265726449517,
+      "mrr": 1.0,
+      "ap_at_k": 0.6,
+      "query": "What is the result of phylogenetic analysis of SARS-CoV-2 genome sequence?",
+      "ranked_doc_ids": [
+        "o6rr66kc",
+        "48ul34xo",
+        "5nhh01wa",
+        "wvkbihj8",
+        "ypgrw78s"
+      ],
+      "latency_sec": 0.007404689000395592
+    },
+    "38": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "What is the mechanism of inflammatory response and pathogenesis of COVID-19 cases?",
+      "ranked_doc_ids": [
+        "5653k0mr",
+        "uzplho3t",
+        "g3jirarw",
+        "kdfbdv5w",
+        "8q6qjzon"
+      ],
+      "latency_sec": 0.009160276000329759
+    },
+    "39": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.0034883720930232558,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.4542239860225726,
+      "mrr": 1.0,
+      "ap_at_k": 0.52,
+      "query": "What is the mechanism of cytokine storm syndrome on the COVID-19?",
+      "ranked_doc_ids": [
+        "y26r9g3m",
+        "6io0zd0z",
+        "jxatb4fk",
+        "kdfbdv5w",
+        "0q16p6qz"
+      ],
+      "latency_sec": 0.00793545700435061
+    },
+    "40": {
+      "precision_at_k": 0.8,
+      "recall_at_k": 0.007194244604316547,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.8687949224876581,
+      "mrr": 1.0,
+      "ap_at_k": 0.8,
+      "query": "What are the observed mutations in the SARS-CoV-2 genome and how often do the mutations occur?",
+      "ranked_doc_ids": [
+        "ypwo98k7",
+        "5od0tegt",
+        "crq9wgyi",
+        "ltzk9tku",
+        "7xusd9go"
+      ],
+      "latency_sec": 0.006828823999967426
+    },
+    "41": {
+      "precision_at_k": 0.8,
+      "recall_at_k": 0.012861736334405145,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.642688118971914,
+      "mrr": 1.0,
+      "ap_at_k": 0.8,
+      "query": "What are the impacts of COVID-19 among African-Americans that differ from the rest of the U.S. population?",
+      "ranked_doc_ids": [
+        "ybkuoivn",
+        "cv3op3bb",
+        "ujlsdpzf",
+        "fs983x5g",
+        "nm8ye4g3"
+      ],
+      "latency_sec": 0.0074104390005231835
+    },
+    "42": {
+      "precision_at_k": 1.0,
+      "recall_at_k": 0.0205761316872428,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.7738931964842558,
+      "mrr": 1.0,
+      "ap_at_k": 1.0,
+      "query": "Does Vitamin D impact COVID-19 prevention and treatment?",
+      "ranked_doc_ids": [
+        "ay562jqu",
+        "lcqn2fk1",
+        "at0tm7tp",
+        "0ngg5pef",
+        "xk7s39t5"
+      ],
+      "latency_sec": 0.006580009998288006
+    },
+    "43": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.007905138339920948,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.38289523111106333,
+      "mrr": 1.0,
+      "ap_at_k": 0.27999999999999997,
+      "query": "How has the COVID-19 pandemic impacted violence in society, including violent crimes?",
+      "ranked_doc_ids": [
+        "rosqr2a5",
+        "wkvoar4t",
+        "s7tstgvc",
+        "xma86umz",
+        "o5qlcc2r"
+      ],
+      "latency_sec": 0.006654507997154724
+    },
+    "44": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.006211180124223602,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.6399453854227659,
+      "mrr": 1.0,
+      "ap_at_k": 0.4533333333333333,
+      "query": "How much impact do masks have on preventing the spread of the COVID-19?",
+      "ranked_doc_ids": [
+        "t3gr6bc8",
+        "o051ijup",
+        "a6gaoeie",
+        "114ku0qw",
+        "91x9zn77"
+      ],
+      "latency_sec": 0.006399753998266533
+    },
+    "45": {
+      "precision_at_k": 1.0,
+      "recall_at_k": 0.00620347394540943,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.8869465982421278,
+      "mrr": 1.0,
+      "ap_at_k": 1.0,
+      "query": "How has the COVID-19 pandemic impacted mental health?",
+      "ranked_doc_ids": [
+        "wbwd7m5w",
+        "hze88sr4",
+        "ub0tl046",
+        "1m5juaqg",
+        "26yvryhw"
+      ],
+      "latency_sec": 0.005649812002957333
+    },
+    "46": {
+      "precision_at_k": 0.4,
+      "recall_at_k": 0.01098901098901099,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.5531464700081437,
+      "mrr": 1.0,
+      "ap_at_k": 0.4,
+      "query": "what evidence is there for dexamethasone as a treatment for COVID-19?",
+      "ranked_doc_ids": [
+        "0bxt3hr2",
+        "tw3luwll",
+        "c0lv5a6t",
+        "oj0678v9",
+        "l8bblgxf"
+      ],
+      "latency_sec": 0.00631789599719923
+    },
+    "47": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 0.002380952380952381,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.21398626473452753,
+      "mrr": 0.5,
+      "ap_at_k": 0.1,
+      "query": "what are the health outcomes for children who contract COVID-19?",
+      "ranked_doc_ids": [
+        "i4cyss06",
+        "0lvsvuf2",
+        "ozkr7810",
+        "uk4jzyko",
+        "80auwag3"
+      ],
+      "latency_sec": 0.00770534200273687
+    },
+    "48": {
+      "precision_at_k": 0.6,
+      "recall_at_k": 0.006756756756756757,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.5147714448836773,
+      "mrr": 0.5,
+      "ap_at_k": 0.35333333333333333,
+      "query": "what are the benefits and risks of re-opening schools in the midst of the COVID-19 pandemic?",
+      "ranked_doc_ids": [
+        "zt6hlpy5",
+        "sdoxki4n",
+        "mlf8369r",
+        "0baq72ui",
+        "bf7rrfqb"
+      ],
+      "latency_sec": 0.0091900959960185
+    },
+    "49": {
+      "precision_at_k": 0.8,
+      "recall_at_k": 0.016194331983805668,
+      "hit_rate_at_k": 1.0,
+      "ndcg_at_k": 0.600292335865279,
+      "mrr": 1.0,
+      "ap_at_k": 0.71,
+      "query": "do individuals who recover from COVID-19 show sufficient immune response, including antibody levels and T-cell mediated immunity, to prevent re-infection?",
+      "ranked_doc_ids": [
+        "cjw88eoq",
+        "l9n7mklv",
+        "n08f4c9o",
+        "88px7oq2",
+        "b54m4o16"
+      ],
+      "latency_sec": 0.007896627001173329
+    },
+    "50": {
+      "precision_at_k": 0.0,
+      "recall_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "mrr": 0.0,
+      "ap_at_k": 0.0,
+      "query": "what is known about an mRNA vaccine for the SARS-CoV-2 virus?",
+      "ranked_doc_ids": [
+        "znx5p3yp",
+        "ymoigqdw",
+        "ynekhl3o",
+        "dvlc8xg4",
+        "1s7xps43"
+      ],
+      "latency_sec": 0.007335981004871428
+    }
+  }
+}
