@@ -59,7 +59,7 @@ The profile adds:
 
 Redis is only exposed to services on the Compose network; it is not published
 on a host port. Its health check must pass before the worker starts. The API,
-worker, and Redis services use `restart: unless-stopped`, and the API exposes a
+worker, and Redis services do not restart automatically, and the API exposes a
 container health check backed by `GET /health`.
 
 Relevant settings:
