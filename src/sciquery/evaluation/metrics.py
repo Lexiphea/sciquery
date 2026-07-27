@@ -27,6 +27,14 @@ def precision_at_k(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: i
     return sum(1 for doc_id in retrieved if doc_id in relevant) / k
 
 
+def hit_rate_at_k(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int) -> float:
+    """Return 1 when at least one relevant document appears in the top k."""
+    if k <= 0:
+        return 0.0
+    relevant = _relevant_docs(qrels)
+    return float(any(doc_id in relevant for doc_id in _dedupe_ranked(ranked_doc_ids)[:k]))
+
+
 def recall_at_k(ranked_doc_ids: Sequence[str], qrels: Mapping[str, int], k: int) -> float:
     if k <= 0:
         return 0.0
@@ -103,6 +111,7 @@ def retrieval_metrics_at_k(
     return {
         "precision_at_k": precision_at_k(ranked_doc_ids, qrels, k),
         "recall_at_k": recall_at_k(ranked_doc_ids, qrels, k),
+        "hit_rate_at_k": hit_rate_at_k(ranked_doc_ids, qrels, k),
         "ndcg_at_k": ndcg_at_k(ranked_doc_ids, qrels, k),
         "mrr": mrr(ranked_doc_ids, qrels),
         "ap_at_k": average_precision_at_k(ranked_doc_ids, qrels, k),

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +14,17 @@ from sciquery.config import Settings
 from sciquery.db import init_db
 from sciquery.embedding import EmbeddingRegistry
 from sciquery.evaluation import BeirBenchmark, config_hash, export_html, render_report, save_run
-from sciquery.evaluation.beir_benchmark import beir_id_mapper, resolve_beir_dataset
+from sciquery.evaluation.base import EvalResult
+from sciquery.evaluation.beir_benchmark import (
+    DATASET_REGISTRY,
+    beir_id_mapper,
+    resolve_beir_dataset,
+)
 from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import load_corpus, upsert_paper
-from sciquery.models import Paper, compute_corpus_manifest
+from sciquery.models import Paper
 from sciquery.retrieval import RetrievalMode
+from sciquery.retrieval.base import BaseRetriever
 
 _DENSE_MODES = {
     RetrievalMode.semantic_only,
@@ -33,6 +41,23 @@ _BM25_MODES = {
     RetrievalMode.ablation_no_reranker,
 }
 _EMBED_PROGRESS_CHUNK = 4096
+_CACHE_FINGERPRINT_FILE = "beir_cache.sha256"
+_INDEX_CACHE_VERSION = 1
+_COMPARISON_MODES = [
+    RetrievalMode.baseline_bm25,
+    RetrievalMode.semantic_only,
+    RetrievalMode.ablation_no_reranker,
+    RetrievalMode.hybrid,
+]
+_COMPARISON_METRICS = (
+    "ndcg_at_k",
+    "mrr",
+    "hit_rate_at_k",
+    "precision_at_k",
+    "recall_at_k",
+    "ap_at_k",
+    "mean_latency_sec",
+)
 
 
 def _status(message: str) -> None:
@@ -155,9 +180,98 @@ def _ensure_empty_or_reusable(path: Path, label: str, *, reuse: bool) -> None:
         return
     msg = (
         f"Refusing to run BEIR evaluation with non-empty {label} at {path}. "
-        "Pass --reuse to reuse it or remove the directory."
+        "Remove the directory or omit --fresh."
     )
     raise RuntimeError(msg)
+
+
+def _hash_beir_dataset(dataset_dir: Path, split: str = "test") -> str:
+    digest = hashlib.sha256()
+    for relative_path in (
+        Path("corpus.jsonl"),
+        Path("queries.jsonl"),
+        Path("qrels") / f"{split}.tsv",
+    ):
+        path = dataset_dir / relative_path
+        digest.update(relative_path.as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                digest.update(chunk)
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _cache_fingerprint_path(settings: Settings) -> Path:
+    return Path(settings.data_dir) / _CACHE_FINGERPRINT_FILE
+
+
+def _index_cache_fingerprint(settings: Settings, dataset_hash: str) -> str:
+    return config_hash(
+        {
+            "version": _INDEX_CACHE_VERSION,
+            "dataset_hash": dataset_hash,
+            "paper_embedding_model": settings.paper_embedding_model,
+            "embedding_target_dim": settings.embedding_target_dim,
+            "hnsw_m": settings.hnsw_m,
+            "hnsw_ef_construction": settings.hnsw_ef_construction,
+        }
+    )
+
+
+def _prepare_dataset_cache(settings: Settings, cache_fingerprint: str, *, reuse: bool) -> None:
+    if not reuse:
+        return
+    index_dir = Path(settings.index_dir)
+    db_dir = Path(settings.db_url.removeprefix("sqlite:///")).parent
+    has_cache = any(index_dir.iterdir()) or any(db_dir.iterdir())
+    hash_path = _cache_fingerprint_path(settings)
+    cached_hash = hash_path.read_text(encoding="utf-8").strip() if hash_path.exists() else None
+    if not has_cache or cached_hash == cache_fingerprint:
+        return
+
+    _status("[prepare] Dataset or index configuration changed; rebuilding the cache")
+    shutil.rmtree(index_dir)
+    shutil.rmtree(db_dir)
+    index_dir.mkdir(parents=True)
+    db_dir.mkdir(parents=True)
+
+
+def _write_cache_fingerprint(settings: Settings, cache_fingerprint: str) -> None:
+    path = _cache_fingerprint_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(cache_fingerprint + "\n", encoding="utf-8")
+
+
+def _evaluation_config(
+    settings: Settings,
+    retriever: Any,
+    name: str,
+    mode: RetrievalMode,
+    k: int,
+    seed: int,
+) -> dict[str, object]:
+    return {
+        "dataset": name,
+        "mode": str(mode),
+        "k": k,
+        "seed": seed,
+        "paper_embedding_model": settings.paper_embedding_model,
+        "embedding_target_dim": settings.embedding_target_dim,
+        "cross_encoder_model": settings.cross_encoder_model,
+        "cross_encoder_device": settings.cross_encoder_device,
+        "hnsw_m": settings.hnsw_m,
+        "hnsw_ef_construction": settings.hnsw_ef_construction,
+        "hnsw_ef_search": settings.hnsw_ef_search,
+        "semantic_edge_threshold": settings.semantic_edge_threshold,
+        "semantic_edge_top_k": settings.semantic_edge_top_k,
+        "fusion_weights": dict(retriever.fusion_weights),
+        "overfetch_factor": retriever.overfetch_factor,
+        "max_per_paper": retriever.max_per_paper,
+        "current_year": retriever.current_year,
+        "parallel_channels": retriever.parallel_channels,
+        "max_hops": 2,
+    }
 
 
 def _stored_beir_mapping(state: AppState) -> dict[str, str]:
@@ -199,6 +313,41 @@ def _indexes_ready(state: AppState, modes: list[RetrievalMode], expected_ids: se
     return True
 
 
+def _comparison_rows(results: dict[str, EvalResult]) -> dict[str, dict[str, object]]:
+    baseline = results.get(str(RetrievalMode.baseline_bm25))
+    rows: dict[str, dict[str, object]] = {}
+    for mode, result in results.items():
+        metrics = {
+            metric: result.metrics[metric]
+            for metric in (*_COMPARISON_METRICS, "num_queries")
+            if metric in result.metrics
+        }
+        if baseline is not None:
+            for metric in _COMPARISON_METRICS:
+                value = result.metrics.get(metric)
+                baseline_value = baseline.metrics.get(metric)
+                if isinstance(value, int | float) and isinstance(baseline_value, int | float):
+                    metrics[f"{metric}_delta_vs_bm25"] = value - baseline_value
+        rows[mode] = {
+            "benchmark_name": result.benchmark_name,
+            "retrieval_mode": result.retrieval_mode,
+            "metrics": metrics,
+        }
+    return rows
+
+
+def _warm_up_retriever(
+    benchmark: BeirBenchmark, retriever: BaseRetriever, modes: list[RetrievalMode], k: int
+) -> None:
+    queries = getattr(benchmark, "queries", {})
+    first_query = next(iter(queries.values()), None)
+    if first_query is None:
+        return
+    _status("[eval] Warming models before latency measurement...")
+    for mode in modes:
+        retriever.retrieve(first_query, mode=mode, top_k=k)
+
+
 def run_beir_evals(
     name: str,
     modes: list[RetrievalMode],
@@ -211,9 +360,14 @@ def run_beir_evals(
 ) -> list[Path]:
     if not modes:
         raise ValueError("at least one retrieval mode is required")
+    if k <= 0:
+        raise ValueError("k must be greater than zero")
 
     dataset_dir = resolve_beir_dataset(name)
+    dataset_hash = _hash_beir_dataset(dataset_dir)
     settings = build_isolated_settings(name, dataset_dir=dataset_dir, workdir=workdir, reuse=reuse)
+    cache_fingerprint = _index_cache_fingerprint(settings, dataset_hash)
+    _prepare_dataset_cache(settings, cache_fingerprint, reuse=reuse)
     engine = init_db(settings)
     state = AppState(settings=settings, engine=engine)
     mapping = _stored_beir_mapping(state) if reuse else {}
@@ -235,28 +389,36 @@ def run_beir_evals(
     else:
         mapping = ingest_beir_corpus(state, dataset_dir, modes)
 
-    dataset_hash, _ = compute_corpus_manifest(list(mapping.values()))
+    _write_cache_fingerprint(settings, cache_fingerprint)
     benchmark = BeirBenchmark(
         dataset_dir, id_mapper=beir_id_mapper(state.session_factory), ci_seed=seed
     )
+    retriever = state.retriever
+    if RetrievalMode.hybrid in modes and getattr(retriever, "graph", None) is None:
+        _status("[prepare] No citation graph is available; hybrid uses SPECTER + BM25 + reranking")
+    _warm_up_retriever(benchmark, retriever, modes, k)
     reports_dir.mkdir(parents=True, exist_ok=True)
     raw_dir = reports_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     output_paths: list[Path] = []
+    results: dict[str, EvalResult] = {}
     for position, mode in enumerate(modes, start=1):
         _status(f"[eval {position}/{len(modes)}] Running {mode}...")
-        result = benchmark.run(state.retriever, mode=mode, k=k)
+        result = benchmark.run(retriever, mode=mode, k=k)
+        results[str(mode)] = result
         with state.session_factory() as session:
-            save_run(
+            saved_run = save_run(
                 session,
                 result,
                 embedding_model=getattr(state.embedder, "model_name", None),
                 dataset_hash=dataset_hash,
-                config_hash=config_hash({"name": name, "mode": str(mode), "k": k, "seed": seed}),
+                config_hash=config_hash(
+                    _evaluation_config(settings, retriever, name, mode, k, seed)
+                ),
                 random_seed=seed,
             )
             session.commit()
-        result_name = f"beir_{name}_{mode}"
+        result_name = f"beir_{name}_{mode}_{saved_run.run_id}"
         output_path = reports_dir / f"{result_name}.md"
         output_path.write_text(render_report({str(mode): result}) + "\n", encoding="utf-8")
         export_html({str(mode): result}, reports_dir / f"{result_name}.html")
@@ -265,6 +427,14 @@ def run_beir_evals(
         )
         output_paths.append(output_path)
         _status(f"[eval {position}/{len(modes)}] Wrote {output_path}")
+
+    if len(results) > 1:
+        comparison_path = reports_dir / f"beir_{name}_comparison.md"
+        comparison = _comparison_rows(results)
+        comparison_path.write_text(render_report(comparison) + "\n", encoding="utf-8")
+        export_html(comparison, reports_dir / f"beir_{name}_comparison.html")
+        output_paths.append(comparison_path)
+        _status(f"[eval] Wrote comparison report {comparison_path}")
     return output_paths
 
 
@@ -289,17 +459,26 @@ def run_beir_eval(
     )[0]
 
 
+def _downloaded_dataset_names() -> list[str]:
+    return [name for name, path in DATASET_REGISTRY.items() if path.exists()]
+
+
+def _positive_int(value: str) -> int:
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return parsed
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run a BEIR retrieval benchmark.")
-    parser.add_argument("name", choices=["scifact", "trec-covid"])
+    parser = argparse.ArgumentParser(description="Evaluate SciQuery hybrid retrieval on BEIR.")
     parser.add_argument(
-        "--mode",
-        dest="modes",
-        action="append",
-        choices=[mode.value for mode in RetrievalMode],
-        help="Retrieval mode to evaluate; repeat to evaluate several modes after one index build.",
+        "name",
+        nargs="?",
+        choices=sorted(DATASET_REGISTRY),
+        help="Dataset to evaluate. Omit to evaluate every downloaded BEIR dataset.",
     )
-    parser.add_argument("--k", type=int, default=10)
+    parser.add_argument("--k", type=_positive_int, default=10)
     parser.add_argument(
         "--reports-dir",
         default="evals",
@@ -312,25 +491,33 @@ def main() -> None:
         help="Scratch directory for isolated BEIR data, index, and SQLite files.",
     )
     parser.add_argument(
-        "--reuse",
-        action="store_true",
-        help="Reuse a non-empty BEIR workdir instead of failing fast.",
+        "--fresh",
+        dest="reuse",
+        action="store_false",
+        help="Refuse to run if the dataset workdir is non-empty.",
     )
+    parser.set_defaults(reuse=True)
     args = parser.parse_args()
-    modes = [RetrievalMode(mode) for mode in args.modes or [RetrievalMode.hybrid.value]]
-    try:
-        paths = run_beir_evals(
-            args.name,
-            modes,
-            args.k,
-            Path(args.reports_dir),
-            reuse=args.reuse,
-            workdir=args.workdir,
-        )
-    except RuntimeError as exc:
-        parser.error(str(exc))
-    for path in paths:
-        print(path)
+    names = [args.name] if args.name else _downloaded_dataset_names()
+    if not names:
+        parser.error("No downloaded BEIR datasets found. Run scripts/download_beir.py first.")
+
+    for position, name in enumerate(names, start=1):
+        _status(f"[dataset {position}/{len(names)}] Starting {name}")
+        workdir = args.workdir / name if args.workdir and len(names) > 1 else args.workdir
+        try:
+            paths = run_beir_evals(
+                name,
+                _COMPARISON_MODES,
+                args.k,
+                Path(args.reports_dir),
+                reuse=args.reuse,
+                workdir=workdir,
+            )
+        except (FileNotFoundError, RuntimeError, ValueError) as exc:
+            parser.error(str(exc))
+        for path in paths:
+            print(path)
 
 
 if __name__ == "__main__":
