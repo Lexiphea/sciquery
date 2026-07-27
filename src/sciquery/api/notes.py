@@ -48,8 +48,9 @@ def index_note(state: AppState, note_id: str, text: str) -> None:
     """Embed a note under its own id. Re-indexing the same id replaces its vector."""
     try:
         vectors = state.embedder.embed_texts([text])
-        state.index_manager.add_notes([note_id], vectors)
-        _persist(state)
+        with state.index_write_lock:
+            state.index_manager.add_notes([note_id], vectors)
+            _persist(state)
     except Exception:
         logger.exception("Note %s was saved, but it could not be indexed", note_id)
 
@@ -59,8 +60,9 @@ def unindex_notes(state: AppState, note_ids: list[str]) -> None:
     if not note_ids:
         return
     try:
-        state.index_manager.remove(NOTES_NAMESPACE, note_ids)
-        _persist(state)
+        with state.index_write_lock:
+            state.index_manager.remove(NOTES_NAMESPACE, note_ids)
+            _persist(state)
     except Exception:
         logger.exception("Notes %s were deleted, but the index still holds them", note_ids)
 
@@ -98,10 +100,15 @@ def search_notes(state: AppState, query: str, limit: int) -> list[NoteHit]:
 
 
 def _persist(state: AppState) -> None:
-    """Write just the notes namespace to disk.
+    """Write just the notes namespace to disk. Call under ``index_write_lock``.
 
     A note is a single-row write on the request path, so it must not pay for a
     full-corpus save -- and it must not be lost when the process reloads indexes
-    after some unrelated ingest bumps the generation token.
+    after some unrelated ingest bumps the generation token. The lock is the same
+    one ingestion takes around ``save_all``, which shares these files.
     """
     state.index_manager.save_namespace(Path(state.settings.index_dir), NOTES_NAMESPACE)
+    # Same contract as an ingest: sibling workers only reload from disk when the
+    # generation token moves, so without the bump the note stays findable in the
+    # one process that wrote it and nowhere else.
+    state.bump_index_generation()

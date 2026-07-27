@@ -160,6 +160,10 @@ def claim_path(
     provenance. A pair with no chain is a 200 with ``reachable: false``; the
     absence of a path is an answer, not an error.
     """
+    if from_paper == to_paper:
+        # A paper is not its own provenance, and an empty chain reported as
+        # reachable would say that it is.
+        raise HTTPException(status_code=422, detail="from and to must name different papers")
     _require_paper(state, from_paper)
     _require_paper(state, to_paper)
 

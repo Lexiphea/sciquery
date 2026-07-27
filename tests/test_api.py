@@ -1306,16 +1306,37 @@ def test_comparison_conversation_round_trips_its_papers(api_world: ApiWorld) -> 
     assert created.status_code == 200
     assert created.json()["paper_ids"] == ["p1", "p2"]
     conversation_id = created.json()["id"]
-    # A comparison has no focused paper, so it lists with the corpus-wide ones —
+    # A comparison has no focused paper, so it carries its scope in paper_ids —
     # named after the papers it compares rather than left as "New conversation".
     listed = next(
         item
-        for item in api_world.client.get("/conversations", params={"paper_id": ""}).json()
+        for item in api_world.client.get("/conversations").json()
         if item["id"] == conversation_id
     )
     assert listed["paper_id"] is None
     assert listed["paper_ids"] == ["p1", "p2"]
     assert listed["title"] == "Comparing: Neural Retrieval vs Citation Graphs"
+
+
+def test_corpus_listing_excludes_comparison_conversations(api_world: ApiWorld) -> None:
+    """A comparison is pinned to its papers, so the corpus panel must not adopt it.
+
+    Both rows have ``paper_id`` NULL. Listing the corpus scope on that alone would
+    hand the newest comparison to a corpus conversation, whose prompt then forbids
+    the corpus-wide search it exists to do.
+    """
+    corpus_id = api_world.client.post("/conversations", json={}).json()["id"]
+    comparison_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+
+    listed = [
+        item["id"]
+        for item in api_world.client.get("/conversations", params={"paper_id": ""}).json()
+    ]
+
+    assert listed == [corpus_id]
+    assert comparison_id not in listed
 
 
 @pytest.mark.parametrize(
@@ -1395,8 +1416,8 @@ def test_comparison_conversation_prompt_frames_the_papers_and_cites_across_them(
     prompt = pi_chat.prompts[0]
     assert "comparing exactly these 2 papers" in prompt
     for fragment in (
-        'p1 — “Neural Retrieval” (Ada; 2024)',
-        'p2 — “Citation Graphs” (Grace; 2022)',
+        "p1 — “Neural Retrieval” (Ada; 2024)",
+        "p2 — “Citation Graphs” (Grace; 2022)",
         "Call search_paper once per paper",
         "Do not use search_corpus",
     ):
@@ -4729,6 +4750,12 @@ def test_claim_path_hop_picks_the_highest_confidence_citation_row(api_world: Api
     assert hop["resolution_confidence"] == 0.98
     # x1 and x4 also cite p2 from p1 but lost the confidence ranking.
     assert hop["other_citations"] == 2
+
+
+def test_claim_path_of_a_paper_to_itself_is_rejected(api_world: ApiWorld) -> None:
+    """A paper is not its own provenance, so the empty chain is not "reachable"."""
+    response = api_world.client.get("/graph/path", params={"from": "p1", "to": "p1"})
+    assert response.status_code == 422
 
 
 def test_claim_path_unknown_paper_404(api_world: ApiWorld) -> None:
