@@ -413,9 +413,17 @@ export class ChatPanel {
   }
 
   // Drop a scope entirely — the Read view calls this when a paper is deleted.
+  // A stream still running against a conversation whose paper is gone is nobody's
+  // answer, so it is stopped the way the Stop button stops one: the turn settles
+  // into the transcript on its way out, and the send control is handed back while
+  // this scope still owns it.
   forget(key: string): void {
+    this.abortStream(key);
+    if (this.active === key) {
+      this.setSendMode(key, false);
+      this.active = null;
+    }
     this.chats.delete(key);
-    if (this.active === key) this.active = null;
   }
 
   // Abort a live stream for a scope. Returns whether there was one to stop.

@@ -155,6 +155,10 @@ export function anchorFromRange(pageEl: HTMLElement, range: Range): HighlightAnc
   const layer = pageEl.querySelector(".textLayer");
   const page = Number(pageEl.dataset.page);
   if (!layer || !Number.isInteger(page) || page < 1) return null;
+  // A highlight is a mark on one page. A drag that ran into the next page has an
+  // end this page's text index cannot place, which would silently quote the whole
+  // tail of it — so the selection is declined instead.
+  if (!pageEl.contains(range.endContainer)) return null;
   const index = buildTextIndex(layer);
   let start = pointAt(index, range.startContainer, range.startOffset);
   let end = pointAt(index, range.endContainer, range.endOffset);
@@ -274,8 +278,13 @@ export interface HighlightHooks {
   jumpToPage(page: number): void;
   // Opening the pane narrows the viewer, so a fitted page has to refit.
   refit(): void;
+  // Which paper the pages currently in the viewer belong to. During a switch the
+  // focused paper is already the new one while the old one's pages are still on
+  // screen, and painting one paper's quotes onto another's pages would mark them
+  // all orphaned.
+  viewerPaper(): string | null;
 }
-let hooks: HighlightHooks = { jumpToPage: () => {}, refit: () => {} };
+let hooks: HighlightHooks = { jumpToPage: () => {}, refit: () => {}, viewerPaper: () => null };
 const cache = new Map<string, Highlight[]>();
 const noteCache = new Map<string, Note[]>();
 // Whether a highlight's quote was found the last time its page was painted.
@@ -307,15 +316,22 @@ function markOrphan(row: HTMLElement, orphan: boolean): void {
   else row.removeAttribute("title");
 }
 
+// Whether the pages on screen are the focused paper's. Only they can say
+// anything about where its quotes are, or whether they are still there.
+function viewerShowsActive(): boolean {
+  return activePaper !== null && hooks.viewerPaper() === activePaper;
+}
+
 function repaint(): void {
   const pages = document.getElementById("pdf-pages");
-  if (!pages) return;
+  if (!pages || !viewerShowsActive()) return;
   const highlights = listOf(activePaper);
   for (const pageEl of pages.querySelectorAll<HTMLElement>(".pdf-page")) paintPage(pageEl, highlights);
 }
 
 // Called by the reader once a page's text layer is in the DOM.
 export function paintPageHighlights(pageEl: HTMLElement): void {
+  if (!viewerShowsActive()) return;
   paintPage(pageEl, listOf(activePaper));
 }
 
@@ -601,10 +617,12 @@ export function focusHighlights(paperId: string | null): void {
 // A paper whose PDF or parse was replaced: the highlights are still the
 // reader's, but which of them still resolve is now an open question.
 export function forgetHighlights(paperId: string): void {
+  // Where each quote was found is a fact about the old text, so it goes first —
+  // reading the list after dropping it would have nothing left to clear.
+  for (const highlight of listOf(paperId)) located.delete(highlight.id);
   cache.delete(paperId);
   // Notes survive a re-parse untouched: they quote nothing, so there is nothing
   // in them for a new text layer to invalidate.
-  for (const highlight of listOf(paperId)) located.delete(highlight.id);
   if (activePaper === paperId) void loadHighlights(paperId);
 }
 
@@ -631,6 +649,13 @@ function placeBar(bar: HTMLElement, range: Range): void {
 function textLayerOf(node: Node): Element | null {
   const element = node instanceof Element ? node : node.parentElement;
   return element ? element.closest(".textLayer") : null;
+}
+
+// Where the live selection begins, when that is inside a rendered page. Nothing
+// editable lives in a text layer, so this also answers "not the composer".
+function selectionInTextLayer(): boolean {
+  const anchor = window.getSelection()?.anchorNode ?? null;
+  return anchor !== null && textLayerOf(anchor) !== null;
 }
 
 // Reads the live selection and offers to tag it. Anything that is not a
@@ -705,7 +730,11 @@ export function initHighlights(next: HighlightHooks): void {
   });
   document.addEventListener("keyup", (event) => {
     if (event.key === "Escape") hideBar();
-    else if (event.shiftKey) captureSelection(); // shift-arrow selection
+    // Shift-arrow grows a selection in the page, but Shift is also just the
+    // capitals key: a keystroke only reaches the toolbar when the selection it
+    // could have grown is one inside a text layer. Typing in the composer or a
+    // note editor is left alone — including the pending capture it would retire.
+    else if (event.shiftKey && selectionInTextLayer()) captureSelection();
   });
   // A toolbar pinned to viewport coordinates cannot follow the page under it.
   $("pdf-scroll").addEventListener("scroll", hideBar);
