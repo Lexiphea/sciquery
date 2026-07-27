@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
@@ -35,12 +35,15 @@ from sciquery.retrieval.fusion import (
 MetadataLookup = Callable[[str], dict[str, Any] | None]
 ChunkLookup = Callable[[str], dict[str, Any] | None]
 CitationContextLookup = Callable[[str], dict[str, Any] | None]
+BatchLookup = Callable[[Sequence[str]], Mapping[str, dict[str, Any]]]
 
 # RRF channel weights (ADR-008): raw scores are uncalibrated, so weights bias
 # reciprocal ranks rather than raw scores. Default to 1.0-equivalent bias.
 DEFAULT_FUSION_WEIGHTS = {"semantic": 0.5, "bm25": 0.2, "graph": 0.3}
 SEMANTIC_EDGE_DISCOUNT = 0.7
 _FUSION_CHANNELS = ("semantic", "bm25", "graph")
+_CHANNEL_EXECUTOR = ThreadPoolExecutor(thread_name_prefix="sciquery-retrieval")
+_MISSING = object()
 
 
 class Retriever(BaseRetriever):
@@ -56,6 +59,9 @@ class Retriever(BaseRetriever):
         metadata_lookup: MetadataLookup | None = None,
         chunk_lookup: ChunkLookup | None = None,
         citation_context_lookup: CitationContextLookup | None = None,
+        metadata_batch_lookup: BatchLookup | None = None,
+        chunk_batch_lookup: BatchLookup | None = None,
+        citation_context_batch_lookup: BatchLookup | None = None,
         reranker: Any | None = None,
         fusion_weights: Mapping[str, float] | None = None,
         overfetch_factor: int = 4,
@@ -72,6 +78,9 @@ class Retriever(BaseRetriever):
         self.metadata_lookup = metadata_lookup or (lambda _paper_id: None)
         self.chunk_lookup = chunk_lookup or (lambda _chunk_id: None)
         self.citation_context_lookup = citation_context_lookup or (lambda _context_id: None)
+        self.metadata_batch_lookup = metadata_batch_lookup
+        self.chunk_batch_lookup = chunk_batch_lookup
+        self.citation_context_batch_lookup = citation_context_batch_lookup
         self.reranker = reranker
         self.fusion_weights = dict(fusion_weights or DEFAULT_FUSION_WEIGHTS)
         self.overfetch_factor = max(1, overfetch_factor)
@@ -181,24 +190,35 @@ class Retriever(BaseRetriever):
         return max(top_k * self.overfetch_factor, top_k)
 
     def _semantic_items(
-        self, query: str, k: int, filters: dict | None = None
+        self,
+        query: str,
+        k: int,
+        filters: dict | None = None,
+        *,
+        query_vector: np.ndarray | None = None,
     ) -> list[RetrievedItem]:
-        vector = self.embedder.embed_query(query)
+        vector = query_vector if query_vector is not None else self.embedder.embed_query(query)
         results = self.index_manager.search_chunks(
             vector, k, allow_ids=self._chunk_predicate(filters)
         )
         if results:
-            return [self._chunk_item(chunk_id, score, "semantic") for chunk_id, score in results]
+            chunks = self._lookup_chunks([chunk_id for chunk_id, _score in results])
+            return [
+                self._chunk_item(chunk_id, score, "semantic", chunk=chunks.get(chunk_id))
+                for chunk_id, score in results
+            ]
 
         paper_results = self.index_manager.search_papers(
             vector, k, allow_ids=self._paper_predicate(filters)
         )
+        metadata = self._lookup_metadata([paper_id for paper_id, _score in paper_results])
         return [
             self._paper_item(
                 paper_id,
                 score,
                 {"semantic": score},
                 "semantic match on abstract",
+                metadata=metadata.get(paper_id),
             )
             for paper_id, score in paper_results
         ]
@@ -210,9 +230,19 @@ class Retriever(BaseRetriever):
         # step to lose filtered matches in; overfetching then post-filtering in
         # ``_finish`` (paper-level) recovers full top-k under selective filters.
         fetch = k * self.overfetch_factor if filters else k
+        results = self.bm25.search(query, fetch)
+        chunks = self._lookup_chunks([doc_id for doc_id, _score in results])
+        paper_ids = [doc_id for doc_id, _score in results if doc_id not in chunks]
+        metadata = self._lookup_metadata(paper_ids)
         return [
-            self._keyword_item(doc_id, score, "bm25")
-            for doc_id, score in self.bm25.search(query, fetch)
+            self._keyword_item(
+                doc_id,
+                score,
+                "bm25",
+                chunk=chunks.get(doc_id),
+                metadata=metadata.get(doc_id),
+            )
+            for doc_id, score in results
         ]
 
     def _tfidf_items(self, query: str, k: int, filters: dict | None = None) -> list[RetrievedItem]:
@@ -267,12 +297,16 @@ class Retriever(BaseRetriever):
             candidates = self._filter_candidates(candidates, filters)
             graph_scores = self._graph_scores(query, candidates, seed_ids, {})
         report.candidate_counts["graph"] = len(candidates)
+        _reachable, direct_citations = self._citation_provenance(seed_ids, max_hops)
+        explanations = self._graph_explanations(candidates, seed_ids, frozenset(), direct_citations)
+        metadata = self._lookup_metadata(candidates)
         return [
             self._paper_item(
                 paper_id,
                 graph_scores.get(paper_id, 0.0),
                 {"graph": graph_scores.get(paper_id, 0.0)},
-                self._citation_explanation(paper_id, seed_ids),
+                explanations[paper_id],
+                metadata=metadata.get(paper_id),
             )
             for paper_id in sorted(
                 candidates,
@@ -300,8 +334,10 @@ class Retriever(BaseRetriever):
         seed_ids = self._seed_paper_ids(seeds)
         semantic_scores = self._paper_semantic_scores(seeds)
         with report.stage("graph"):
-            expanded = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
-            citation_reachable = self._citation_reachable(seed_ids, max_hops)
+            expanded, bridges = self._graph_expansion_details(
+                seed_ids, policy, report, max_hops=max_hops
+            )
+            citation_reachable, direct_citations = self._citation_provenance(seed_ids, max_hops)
             expanded = self._filter_candidates(expanded, filters)
             candidates = list(dict.fromkeys([*seed_ids, *expanded]))
             graph_scores = self._graph_scores(
@@ -312,6 +348,11 @@ class Retriever(BaseRetriever):
                 citation_reachable=citation_reachable,
             )
         report.candidate_counts["graph"] = len(expanded)
+        graph_paper_ids = [paper_id for paper_id in candidates if paper_id not in semantic_scores]
+        explanations = self._graph_explanations(
+            graph_paper_ids, seed_ids, bridges, direct_citations
+        )
+        metadata = self._lookup_metadata(graph_paper_ids)
         graph_items = [
             self._paper_item(
                 paper_id,
@@ -320,10 +361,10 @@ class Retriever(BaseRetriever):
                     "semantic": semantic_scores.get(paper_id, 0.0),
                     "graph": graph_scores.get(paper_id, 0.0),
                 },
-                self._graph_explanation(paper_id, seed_ids),
+                explanations[paper_id],
+                metadata=metadata.get(paper_id),
             )
-            for paper_id in candidates
-            if paper_id not in semantic_scores
+            for paper_id in graph_paper_ids
         ]
         with report.stage("fusion"):
             merged = self._merge_items([*seeds, *graph_items], self.fusion_weights)
@@ -344,9 +385,16 @@ class Retriever(BaseRetriever):
         # Dense and sparse are independent channels; run them concurrently
         # (FR-003). hnswlib/numpy release the GIL, so a thread pool overlaps
         # their latency. Assembly order stays fixed for deterministic fusion.
+        query_vector: np.ndarray | None = None
+
+        def semantic_channel() -> list[RetrievedItem]:
+            nonlocal query_vector
+            query_vector = self.embedder.embed_query(query)
+            return self._semantic_items(query, k, filters, query_vector=query_vector)
+
         channel_results = self._run_channels(
             {
-                "semantic": lambda: self._semantic_items(query, k, filters),
+                "semantic": semantic_channel,
                 "sparse": lambda: self._bm25_items(query, k, filters),
             },
             report,
@@ -363,24 +411,36 @@ class Retriever(BaseRetriever):
             seed_ids = self._seed_paper_ids(semantic)
             semantic_scores = self._paper_semantic_scores(semantic)
             with report.stage("graph"):
-                candidates = self._graph_expansion(seed_ids, policy, report, max_hops=max_hops)
-                citation_reachable = self._citation_reachable(seed_ids, max_hops)
+                candidates, bridges = self._graph_expansion_details(
+                    seed_ids, policy, report, max_hops=max_hops
+                )
+                citation_reachable, direct_citations = self._citation_provenance(seed_ids, max_hops)
                 candidates = self._filter_candidates(candidates, filters)
-                candidates = self._gate_graph_only(query, candidates, semantic_scores, policy)
+                candidates = self._gate_graph_only(
+                    query,
+                    candidates,
+                    semantic_scores,
+                    policy,
+                    query_vector=query_vector,
+                )
                 graph_scores = self._graph_scores(
                     query,
                     candidates,
                     seed_ids,
                     semantic_scores,
                     citation_reachable=citation_reachable,
+                    query_vector=query_vector,
                 )
             report.candidate_counts["graph"] = len(candidates)
+            explanations = self._graph_explanations(candidates, seed_ids, bridges, direct_citations)
+            metadata = self._lookup_metadata(candidates)
             graph_items = [
                 self._paper_item(
                     paper_id,
                     graph_scores.get(paper_id, 0.0),
                     {"graph": graph_scores.get(paper_id, 0.0)},
-                    self._graph_explanation(paper_id, seed_ids),
+                    explanations[paper_id],
+                    metadata=metadata.get(paper_id),
                 )
                 for paper_id in candidates
             ]
@@ -417,14 +477,13 @@ class Retriever(BaseRetriever):
                 _record_stage(report, name, elapsed)
             return results
 
-        with ThreadPoolExecutor(max_workers=len(channels)) as pool:
-            futures = {name: pool.submit(_timed_call, fn) for name, fn in channels.items()}
-            for name in channels:
-                items, elapsed, failed = futures[name].result()
-                results[name] = items
-                if failed:
-                    report.degrade(f"{name}_channel_failed")
-                _record_stage(report, name, elapsed)
+        futures = {name: _CHANNEL_EXECUTOR.submit(_timed_call, fn) for name, fn in channels.items()}
+        for name in channels:
+            items, elapsed, failed = futures[name].result()
+            results[name] = items
+            if failed:
+                report.degrade(f"{name}_channel_failed")
+            _record_stage(report, name, elapsed)
         return results
 
     def _paper_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
@@ -475,6 +534,8 @@ class Retriever(BaseRetriever):
         candidates: list[str],
         semantic_scores: Mapping[str, float],
         policy: ModePolicy,
+        *,
+        query_vector: np.ndarray | None = None,
     ) -> list[str]:
         """Drop graph-only candidates lacking minimum textual relevance.
 
@@ -485,7 +546,7 @@ class Retriever(BaseRetriever):
         graph_only = [paper_id for paper_id in candidates if paper_id not in semantic_scores]
         if policy.min_textual_relevance <= 0.0 or not graph_only:
             return candidates
-        relevance = self._textual_relevance(query, graph_only)
+        relevance = self._textual_relevance(query, graph_only, query_vector=query_vector)
         kept = {
             paper_id
             for paper_id in graph_only
@@ -495,12 +556,19 @@ class Retriever(BaseRetriever):
             paper_id for paper_id in candidates if paper_id in semantic_scores or paper_id in kept
         ]
 
-    def _textual_relevance(self, query: str, paper_ids: list[str]) -> dict[str, float]:
+    def _textual_relevance(
+        self,
+        query: str,
+        paper_ids: list[str],
+        *,
+        query_vector: np.ndarray | None = None,
+    ) -> dict[str, float]:
         if not paper_ids:
             return {}
         try:
+            vector = query_vector if query_vector is not None else self.embedder.embed_query(query)
             results = self.index_manager.search_papers(
-                self.embedder.embed_query(query),
+                vector,
                 max(len(paper_ids) * 4, 10),
             )
         except ValueError:
@@ -587,8 +655,17 @@ class Retriever(BaseRetriever):
             deduped.append(item)
         return deduped
 
-    def _chunk_item(self, chunk_id: str, score: float, component: str) -> RetrievedItem:
-        chunk = self._lookup_chunk(chunk_id)
+    def _chunk_item(
+        self,
+        chunk_id: str,
+        score: float,
+        component: str,
+        *,
+        chunk: Mapping[str, Any] | None | object = _MISSING,
+    ) -> RetrievedItem:
+        if chunk is _MISSING:
+            chunk = self._lookup_chunk(chunk_id)
+        chunk = dict(chunk) if isinstance(chunk, Mapping) else {}
         paper_id = str(chunk.get("paper_id") or chunk_id)
         section = str(chunk.get("section_name") or chunk.get("section") or "unknown section")
         return RetrievedItem(
@@ -603,8 +680,18 @@ class Retriever(BaseRetriever):
             page_end=chunk.get("page_end"),
         )
 
-    def _keyword_item(self, doc_id: str, score: float, component: str) -> RetrievedItem:
-        chunk = self._lookup_chunk(doc_id)
+    def _keyword_item(
+        self,
+        doc_id: str,
+        score: float,
+        component: str,
+        *,
+        chunk: Mapping[str, Any] | None | object = _MISSING,
+        metadata: Mapping[str, Any] | None | object = _MISSING,
+    ) -> RetrievedItem:
+        if chunk is _MISSING:
+            chunk = self._lookup_chunk(doc_id)
+        chunk = dict(chunk) if isinstance(chunk, Mapping) else {}
         if chunk:
             paper_id = str(chunk.get("paper_id") or doc_id)
             section = str(chunk.get("section_name") or chunk.get("section") or "unknown section")
@@ -619,7 +706,13 @@ class Retriever(BaseRetriever):
                 page_start=chunk.get("page_start"),
                 page_end=chunk.get("page_end"),
             )
-        return self._paper_item(doc_id, score, {component: score}, "keyword match on metadata")
+        return self._paper_item(
+            doc_id,
+            score,
+            {component: score},
+            "keyword match on metadata",
+            metadata=metadata,
+        )
 
     def _paper_item(
         self,
@@ -627,17 +720,26 @@ class Retriever(BaseRetriever):
         score: float,
         breakdown: dict[str, float],
         explanation: str,
+        *,
+        metadata: Mapping[str, Any] | None | object = _MISSING,
     ) -> RetrievedItem:
         return RetrievedItem(
             paper_id=paper_id,
-            text=self._paper_text(paper_id),
+            text=self._paper_text(paper_id, metadata=metadata),
             score=float(score),
             score_breakdown={key: float(value) for key, value in breakdown.items()},
             explanation=explanation,
         )
 
-    def _paper_text(self, paper_id: str) -> str:
-        metadata = self.metadata_lookup(paper_id) or {}
+    def _paper_text(
+        self,
+        paper_id: str,
+        *,
+        metadata: Mapping[str, Any] | None | object = _MISSING,
+    ) -> str:
+        if metadata is _MISSING:
+            metadata = self.metadata_lookup(paper_id)
+        metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
         title = str(metadata.get("title") or paper_id)
         abstract = metadata.get("abstract")
         return f"{title}. {abstract}" if abstract else title
@@ -645,6 +747,44 @@ class Retriever(BaseRetriever):
     def _lookup_chunk(self, chunk_id: str) -> dict[str, Any]:
         chunk = self.chunk_lookup(chunk_id)
         return dict(chunk or {})
+
+    def _lookup_metadata(self, paper_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(paper_ids))
+        if self.metadata_batch_lookup is not None:
+            return {
+                paper_id: dict(metadata)
+                for paper_id, metadata in self.metadata_batch_lookup(ids).items()
+            }
+        return {
+            paper_id: metadata
+            for paper_id in ids
+            if (metadata := self.metadata_lookup(paper_id)) is not None
+        }
+
+    def _lookup_chunks(self, chunk_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(chunk_ids))
+        if self.chunk_batch_lookup is not None:
+            return {
+                chunk_id: dict(chunk) for chunk_id, chunk in self.chunk_batch_lookup(ids).items()
+            }
+        return {
+            chunk_id: chunk
+            for chunk_id in ids
+            if (chunk := self.chunk_lookup(chunk_id)) is not None
+        }
+
+    def _lookup_citation_contexts(self, context_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        ids = list(dict.fromkeys(context_ids))
+        if self.citation_context_batch_lookup is not None:
+            return {
+                context_id: dict(context)
+                for context_id, context in self.citation_context_batch_lookup(ids).items()
+            }
+        return {
+            context_id: context
+            for context_id in ids
+            if (context := self.citation_context_lookup(context_id)) is not None
+        }
 
     def _matches_filters(self, paper_id: str, filters: dict | None) -> bool:
         if not filters:
@@ -733,8 +873,21 @@ class Retriever(BaseRetriever):
         *,
         max_hops: int,
     ) -> list[str]:
+        expanded, _bridges = self._graph_expansion_details(
+            seed_ids, policy, report, max_hops=max_hops
+        )
+        return expanded
+
+    def _graph_expansion_details(
+        self,
+        seed_ids: list[str],
+        policy: ModePolicy,
+        report: RetrievalReport,
+        *,
+        max_hops: int,
+    ) -> tuple[list[str], frozenset[str]]:
         if self.graph is None or not seed_ids:
-            return []
+            return [], frozenset()
         deadline = (
             time.monotonic() + policy.graph_time_budget_s
             if policy.graph_time_budget_s is not None
@@ -748,17 +901,28 @@ class Retriever(BaseRetriever):
             deadline=deadline,
             edge_types=(CITES, SEMANTICALLY_SIMILAR_TO),
         )
+        bridges: list[str] = []
         if max_hops >= 2:
             if deadline is not None and time.monotonic() >= deadline:
                 report.degrade("graph_bridge_skipped_deadline")
             else:
-                candidates.extend(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
-        return [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
+                bridges = find_bridges(self.graph, seed_ids)  # type: ignore[arg-type]
+                candidates.extend(bridges)
+        expanded = [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
+        return expanded, frozenset(bridges)
 
-    def _citation_reachable(self, seed_ids: list[str], max_hops: int) -> frozenset[str]:
+    def _citation_provenance(
+        self, seed_ids: Sequence[str], max_hops: int
+    ) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
         if self.graph is None:
-            return frozenset()
-        return frozenset(
+            return frozenset(), {}
+        direct = {
+            seed_id: frozenset([*self.graph.cites(seed_id), *self.graph.cited_by(seed_id)])
+            for seed_id in seed_ids
+        }
+        if max_hops <= 1:
+            return frozenset().union(*direct.values()), direct
+        reachable = frozenset(
             paper_id
             for seed_id in seed_ids
             for paper_id in self.graph.neighbors(
@@ -767,6 +931,7 @@ class Retriever(BaseRetriever):
                 depth=max_hops,
             )
         )
+        return reachable, direct
 
     def _graph_scores(
         self,
@@ -776,10 +941,11 @@ class Retriever(BaseRetriever):
         semantic_scores: Mapping[str, float],
         *,
         citation_reachable: frozenset[str] | None = None,
+        query_vector: np.ndarray | None = None,
     ) -> dict[str, float]:
         if self.graph is None or not candidates:
             return {}
-        context_scores = self._citation_context_scores(query, candidates)
+        context_scores = self._citation_context_scores(query, candidates, query_vector=query_vector)
         signals = GraphRankingSignals(
             candidate_paper_ids=candidates,
             seed_paper_ids=seed_ids,
@@ -796,37 +962,74 @@ class Retriever(BaseRetriever):
             for paper_id, score in scores.items()
         }
 
-    def _citation_context_scores(self, query: str, candidates: list[str]) -> dict[str, float]:
+    def _citation_context_scores(
+        self,
+        query: str,
+        candidates: list[str],
+        *,
+        query_vector: np.ndarray | None = None,
+    ) -> dict[str, float]:
         candidate_set = set(candidates)
         if not candidate_set:
             return {}
         try:
+            vector = query_vector if query_vector is not None else self.embedder.embed_query(query)
             results = self.index_manager.search_contexts(
-                self.embedder.embed_query(query),
+                vector,
                 max(len(candidates) * 4, 10),
             )
         except ValueError:
             return {}
 
+        contexts = self._lookup_citation_contexts([context_id for context_id, _score in results])
         scores: dict[str, float] = {}
         for context_id, score in results:
-            context = self.citation_context_lookup(context_id) or {}
+            context = contexts.get(context_id, {})
             paper_id = _context_candidate_id(context, candidate_set)
             if paper_id is None:
                 continue
             scores[paper_id] = max(scores.get(paper_id, 0.0), float(score))
         return scores
 
+    def _graph_explanations(
+        self,
+        paper_ids: Sequence[str],
+        seed_ids: Sequence[str],
+        bridges: frozenset[str],
+        direct_citations: Mapping[str, frozenset[str]],
+    ) -> dict[str, str]:
+        if not paper_ids:
+            return {}
+        if not bridges and self.graph is not None and len(seed_ids) >= 2:
+            bridges = frozenset(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
+        first_seed_by_paper: dict[str, str] = {}
+        wanted = set(paper_ids)
+        for seed_id in seed_ids:
+            for paper_id in direct_citations.get(seed_id, frozenset()) & wanted:
+                first_seed_by_paper.setdefault(paper_id, seed_id)
+
+        fallback_seed = seed_ids[0] if seed_ids else None
+        used_seeds = list(dict.fromkeys([*first_seed_by_paper.values(), *seed_ids[:1]]))
+        metadata = self._lookup_metadata(used_seeds)
+        explanations: dict[str, str] = {}
+        for paper_id in paper_ids:
+            if paper_id in bridges:
+                explanations[paper_id] = "bridge paper"
+                continue
+            seed_id = first_seed_by_paper.get(paper_id, fallback_seed)
+            if seed_id is None:
+                explanations[paper_id] = "citation expansion"
+                continue
+            seed = metadata.get(seed_id, {})
+            title = str(seed.get("title") or seed_id)
+            explanations[paper_id] = f"expanded via citation from {title}"
+        return explanations
+
     def _citation_explanation(self, paper_id: str, seed_ids: list[str]) -> str:
         seed = self._first_connected_seed(paper_id, seed_ids)
         if seed is None:
             return "citation expansion"
         return f"expanded via citation from {self._paper_title(seed)}"
-
-    def _graph_explanation(self, paper_id: str, seed_ids: list[str]) -> str:
-        if self.graph is not None and paper_id in find_bridges(self.graph, seed_ids):  # type: ignore[arg-type]
-            return "bridge paper"
-        return self._citation_explanation(paper_id, seed_ids)
 
     def _first_connected_seed(self, paper_id: str, seed_ids: list[str]) -> str | None:
         if self.graph is None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -1176,6 +1177,63 @@ def test_concurrent_channels_record_timings_for_both(world: RetrievalWorld) -> N
     )
     assert "semantic" in report.stage_timings_ms
     assert "sparse" in report.stage_timings_ms
+
+
+def test_hybrid_reuses_query_embedding_for_graph_scoring(
+    world: RetrievalWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    original = world.embedder.embed_query
+
+    def counting_embed(query: str) -> np.ndarray:
+        nonlocal calls
+        calls += 1
+        return original(query)
+
+    monkeypatch.setattr(world.embedder, "embed_query", counting_embed)
+
+    results = world.retriever.retrieve(
+        "modern neural retrieval",
+        RetrievalMode.ablation_no_reranker,
+        top_k=3,
+        max_hops=1,
+    )
+
+    assert results
+    assert calls == 1
+
+
+def test_hybrid_uses_batch_candidate_lookups(world: RetrievalWorld) -> None:
+    batch_calls: list[tuple[str, ...]] = []
+
+    def fail_single(_item_id: str) -> dict[str, object] | None:
+        raise AssertionError("hybrid retrieval should use the batch lookup")
+
+    def chunks_batch(item_ids: Sequence[str]) -> dict[str, dict[str, object]]:
+        batch_calls.append(tuple(item_ids))
+        return {item_id: world.chunks[item_id] for item_id in item_ids if item_id in world.chunks}
+
+    retriever = Retriever(
+        embedder=world.embedder,
+        index_manager=world.retriever.index_manager,
+        bm25=world.retriever.bm25,
+        graph=None,
+        metadata_lookup=fail_single,
+        chunk_lookup=fail_single,
+        metadata_batch_lookup=lambda ids: {
+            item_id: world.papers[item_id] for item_id in ids if item_id in world.papers
+        },
+        chunk_batch_lookup=chunks_batch,
+        overfetch_factor=1,
+        current_year=2026,
+    )
+
+    results = retriever.retrieve(
+        "modern neural retrieval", RetrievalMode.ablation_no_reranker, top_k=3
+    )
+
+    assert results
+    assert len(batch_calls) == 2  # one bulk hydration per retrieval channel
 
 
 def test_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> None:
