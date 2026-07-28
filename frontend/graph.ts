@@ -123,6 +123,7 @@ interface GraphState {
   selected: string | null;
   focusId: string | null;
   neighbors: Set<string>;
+  pathChain: string[];
   pathIds: Set<string>;
   pathEdges: Set<string>;
   isolateCluster: number | null;
@@ -167,8 +168,9 @@ const G: GraphState = {
   selected: null, // paper shown in the detail panel
   focusId: null, // node whose 1-hop neighbourhood is emphasised
   neighbors: new Set(),
-  pathIds: new Set(), // nodes on the traced claim chain, when it is all on-slice
-  pathEdges: new Set(), // its consecutive pairs, keyed order-independently
+  pathChain: [], // the traced claim chain in full, corpus-wide
+  pathIds: new Set(), // the part of it on the current slice
+  pathEdges: new Set(), // its consecutive on-slice pairs, keyed order-independently
   isolateCluster: null,
   hoverCluster: null,
   maxDeg: 1,
@@ -584,9 +586,14 @@ function partition() {
       G.neighbors = neighborIds(G.focusId);
     }
   }
-  // A chain is highlighted all-or-nothing: once any of its papers leaves the
-  // slice, a partial highlight would read as a shorter path than the one traced.
-  if (G.pathIds.size && ![...G.pathIds].every((id) => G.activeIds.has(id))) clearPath();
+  // The chain is corpus-wide and the slice moves under it (filters, depth, a
+  // reseed), so re-derive the visible part here and tell the rail when it
+  // changed — silently dropping the highlight would leave the rail claiming one.
+  if (G.pathChain.length) {
+    const was = G.pathIds.size;
+    const shown = derivePath();
+    if (shown !== was) trace.chainVisibilityChanged(shown);
+  }
   // A cluster isolate/hover whose members all dropped to the tray would dim the
   // whole graph with no on-screen chip to undo it — clear it automatically.
   if (G.isolateCluster != null && !G.activeClusters.has(G.isolateCluster)) G.isolateCluster = null;
@@ -981,7 +988,10 @@ function refreshEmphasis(skipAltitude = false) {
     iso = G.isolateCluster,
     hov = G.hoverCluster;
   const modeOn = onPath || foc != null || iso != null || hov != null;
-  const pathEdge = (l: GraphLink) => G.pathEdges.has(edgeKey(srcId(l), tgtId(l)));
+  // A chain is provenance: only the citation edge between two chain papers is
+  // part of it. A semantic edge over the same pair is a resemblance the trace
+  // never claimed, so it dims with everything else.
+  const pathEdge = (l: GraphLink) => l.type === "citation" && G.pathEdges.has(edgeKey(srcId(l), tgtId(l)));
   const nodeEmp = (n: GraphNode) =>
     onPath
       ? G.pathIds.has(n.paper_id)
@@ -1039,20 +1049,28 @@ function clearFocus() {
 // Edges are undirected as far as the render is concerned — a chain hop may run
 // against its citation — so the key ignores order.
 const edgeKey = (a: string, b: string) => (a < b ? a + "|" + b : b + "|" + a);
-function clearPath() {
-  G.pathIds = new Set();
+// Reduce the traced chain to the part the current slice can actually show: its
+// on-slice papers, and the hops whose two ends are both there. Returns how many
+// of the chain's papers that is, which is what the rail states.
+function derivePath() {
+  G.pathIds = new Set(G.pathChain.filter((id) => G.activeIds.has(id)));
   G.pathEdges = new Set();
-}
-// Light up a traced chain, but only when the whole of it is in the current
-// slice: a partial highlight would misrepresent the path, and re-fetching the
-// graph to fit the chain would move the view out from under the reader.
-function highlightPath(ids: string[] | null) {
-  clearPath();
-  if (ids && ids.length > 1 && ids.every((id) => G.activeIds.has(id))) {
-    G.pathIds = new Set(ids);
-    for (let i = 0; i < ids.length - 1; i++) G.pathEdges.add(edgeKey(ids[i], ids[i + 1]));
+  for (let i = 0; i < G.pathChain.length - 1; i++) {
+    const a = G.pathChain[i],
+      b = G.pathChain[i + 1];
+    if (G.pathIds.has(a) && G.pathIds.has(b)) G.pathEdges.add(edgeKey(a, b));
   }
+  return G.pathIds.size;
+}
+// Light up a traced chain. Trace endpoints are corpus-wide while the slice is an
+// ego graph, so the chain rarely lands whole — highlight the part that is here
+// and let the rail say how much that was, rather than re-fetching the graph to
+// fit the chain and moving the view out from under the reader.
+function highlightPath(ids: string[] | null) {
+  G.pathChain = ids && ids.length > 1 ? ids.slice() : [];
+  const shown = derivePath();
   refreshEmphasis();
+  return shown;
 }
 // =====================================================================
 // Selection + detail panel
@@ -1552,9 +1570,13 @@ export function suggestOpen() {
   }
   return false;
 }
-// Esc handler (app.js): clear focus and/or close the panel.
+// Esc handler (app.js), one layer per press, innermost first: the chain rail,
+// then the trace bar that produced it (the bar owns the rail — its toggle closes
+// both — so the rail unwinds first and the endpoints survive one press), then
+// the detail panel and any emphasis left behind.
 export function panelOpen() {
   if (trace.closePanel()) return true;
+  if (trace.closeBar()) return true;
   // Esc teardown: also unwinds a cluster isolate even with no panel/focus open.
   if (!$("graph-panel").hidden || G.focusId != null || G.isolateCluster != null) {
     closePanel();
