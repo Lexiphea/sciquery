@@ -859,6 +859,78 @@ def test_paper_can_be_deleted_with_related_data(api_world: ApiWorld) -> None:
     assert api_world.client.delete("/papers/p1").status_code == 204
 
 
+def test_deleting_a_paper_deletes_the_comparisons_that_named_it(api_world: ApiWorld) -> None:
+    """A comparison was validated against every paper it names.
+
+    Leaving the deleted id in its roster would answer a narrower comparison than
+    the one the reader opened -- and a roster emptied down to nothing reads
+    downstream as corpus scope. Comparisons go the way paper-scoped conversations
+    already do; ones that never named the paper stay.
+    """
+    doomed = api_world.client.post("/conversations", json={"paper_ids": ["p1", "p2"]}).json()["id"]
+    kept = api_world.client.post("/conversations", json={"paper_ids": ["p2", "p3"]}).json()["id"]
+    corpus = api_world.client.post("/conversations", json={}).json()["id"]
+    with api_world.session_factory() as session:
+        session.add(
+            ConversationMessage(conversation_id=doomed, role="user", text="How do they differ?")
+        )
+        session.commit()
+
+    assert api_world.client.delete("/papers/p1").status_code == 204
+
+    with api_world.session_factory() as session:
+        assert session.get(Conversation, doomed) is None
+        assert (
+            session.scalars(
+                select(ConversationMessage).where(ConversationMessage.conversation_id == doomed)
+            ).all()
+            == []
+        )
+        assert session.get(Conversation, kept) is not None
+        assert session.get(Conversation, corpus) is not None
+
+
+def test_a_comparison_missing_a_paper_errors_rather_than_narrowing_itself(
+    api_world: ApiWorld,
+) -> None:
+    """Belt and braces for rows written before the delete sweep above existed.
+
+    Such a roster cannot be honoured: answering the papers that remain is a
+    different comparison, and an empty roster falls through to corpus scope. The
+    turn ends in the error event the panel already renders with a retry -- not a
+    404, which the panel reads as "open a fresh conversation" and would satisfy by
+    silently replacing the closed scope.
+    """
+
+    class UnreachablePiChat:
+        async def stream(self, *args: object, **kwargs: object) -> AsyncGenerator[dict[str, str]]:
+            del args, kwargs
+            pytest.fail("an unsatisfiable comparison must never reach the model")
+            yield {}
+
+        async def close(self) -> None:
+            return None
+
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+    with api_world.session_factory() as session:
+        _required(session.get(Conversation, conversation_id)).paper_ids = ["p1", "swept-away"]
+        session.commit()
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = UnreachablePiChat()  # noqa: SLF001
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "How do their methods differ?"},
+    )
+    events = _read_sse(response.iter_lines())
+
+    assert response.status_code == 200
+    assert [name for name, _payload in events] == ["error", "done"]
+    assert "no longer in the library" in str(events[0][1]["message"])
+
+
 def test_deleting_paper_keeps_shared_pdf_blob(api_world: ApiWorld) -> None:
     content = b"%PDF-1.4\nshared\n%%EOF"
     pdf_hash = api_world.state.blob_store.put(content)
@@ -1180,6 +1252,52 @@ def test_internal_chat_tools_register_sources(
     assert {paper["relation"] for paper in related} >= {"cites", "semantic"}
     assert len(api_world.state.chat_source_registry.entries[token]) <= 64
     assert metadata_batch_lookup.call_count == 2
+
+
+def test_comparison_scope_is_enforced_at_the_tool_and_not_only_in_the_prompt(
+    api_world: ApiWorld,
+) -> None:
+    """A closed comparison has to be closed even when the model ignores the prompt.
+
+    The tools take an arbitrary ``paper_id`` and no conversation id, so the roster
+    is recovered from the registry's active token -- which for a persistent
+    conversation is the conversation's own id. Out-of-scope calls come back empty
+    with a reason rather than 4xx: the pi extension throws on a non-2xx and the
+    reader would lose the turn over a recoverable mistake.
+    """
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+    registry = api_world.state.chat_source_registry
+    registry.create(conversation_id)
+    registry.activate(conversation_id)
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    in_scope = api_world.client.post(
+        "/internal/chat-tools/search-paper",
+        json={"paper_id": "p1", "query": "neural retrieval"},
+        headers=headers,
+    )
+    out_of_scope = api_world.client.post(
+        "/internal/chat-tools/search-paper",
+        json={"paper_id": "p3", "query": "neural retrieval"},
+        headers=headers,
+    )
+    corpus_wide = api_world.client.post(
+        "/internal/chat-tools/search-corpus",
+        json={"query": "citation graph"},
+        headers=headers,
+    )
+
+    assert in_scope.json()["passages"]
+    assert out_of_scope.status_code == 200
+    assert out_of_scope.json()["passages"] == []
+    assert "outside this comparison's scope" in out_of_scope.json()["note"]
+    assert corpus_wide.status_code == 200
+    assert corpus_wide.json()["papers"] == []
+    assert "out of scope in a comparison" in corpus_wide.json()["note"]
+    # The point of the gate: nothing outside the roster became a citable [S#].
+    assert {source["paper_id"] for source in registry.entries[conversation_id]} == {"p1"}
 
 
 def test_internal_chat_tools_require_shared_secret(api_world: ApiWorld) -> None:

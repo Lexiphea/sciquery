@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -93,6 +94,22 @@ def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
     return StreamingResponse(content, media_type="text/event-stream", headers=SSE_HEADERS)
 
 
+def _error_stream(message: str) -> StreamingResponse:
+    """The SSE error idiom for a turn that cannot start.
+
+    Deliberately not an HTTP status: the panel reads a 404 as "this conversation
+    is gone, open a fresh one and retry", which for a broken comparison would
+    swap the closed scope for a new corpus one -- the silent widening this exists
+    to prevent. An error event leaves the question on screen with a retry.
+    """
+
+    async def content() -> AsyncGenerator[str, None]:
+        yield sse_event("error", {"message": message})
+        yield sse_event("done", {})
+
+    return StreamingResponse(content(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
 def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResponse:
     assert request.conversation_id is not None
     assert request.message is not None
@@ -102,13 +119,24 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
             raise HTTPException(status_code=404, detail="Conversation not found")
         paper = session.get(Paper, conversation.paper_id) if conversation.paper_id else None
         focused_paper = _paper_dict(paper) if paper is not None else None
-        # A comparison conversation names its papers up front. One since deleted
-        # simply drops out of the roster; the rest still compare.
+        # A comparison conversation names its papers up front and was validated
+        # against all of them.
+        scoped_paper_ids = list(conversation.paper_ids or ())
         compared_papers = [
             _paper_dict(compared)
-            for paper_id in conversation.paper_ids or []
+            for paper_id in scoped_paper_ids
             if (compared := session.get(Paper, paper_id)) is not None
         ]
+    if len(compared_papers) != len(scoped_paper_ids):
+        # Deleting a paper takes its comparisons with it, so this is only
+        # reachable for rows that predate that sweep. Dropping the missing paper
+        # would answer a narrower comparison than the one on screen, and an
+        # emptied roster would fall through to corpus scope -- the opposite of a
+        # closed comparison. Say so instead.
+        return _error_stream(
+            "This comparison names a paper that is no longer in the library, so its "
+            "scope can no longer be honoured. Start a new comparison."
+        )
     if not _pi_chat_enabled(state.settings):
         raise HTTPException(status_code=400, detail="Persistent conversations require pi chat")
 
