@@ -45,8 +45,12 @@ export interface Endpoint {
   title: string;
 }
 export interface TraceHost {
-  /** Light up the chain on the canvas; null clears it. */
-  highlightPath(ids: string[] | null): void;
+  /**
+   * Light up the chain on the canvas; null clears it. The canvas holds a slice
+   * of the corpus, so it answers with how many of the chain's papers it could
+   * actually show — see chainVisibilityChanged for the same news later on.
+   */
+  highlightPath(ids: string[] | null): number;
   /** The chain rail opened or closed — the stage changed width. */
   railChanged(open: boolean): void;
   /** The rail shows one thing at a time. */
@@ -56,7 +60,7 @@ export interface TraceHost {
 }
 
 const NO_HOST: TraceHost = {
-  highlightPath: () => {},
+  highlightPath: () => 0,
   railChanged: () => {},
   closeDetail: () => {},
   reveal: () => {},
@@ -75,6 +79,7 @@ const T = {
   to: null as Endpoint | null,
   maxHops: DEFAULT_HOPS,
   token: 0, // monotonic; stale /graph/path responses are discarded
+  chain: 0, // papers in the chain the rail is showing — the denominator below
 };
 
 // =====================================================================
@@ -98,10 +103,13 @@ export function openBar(focus?: "from" | "to"): void {
   $("graph-trace-toggle").setAttribute("aria-expanded", "true");
   if (focus) inputFor(focus).focus();
 }
-function closeBar(): void {
+/** Esc / the toggle: put the bar away, keeping the endpoints it holds. */
+export function closeBar(): boolean {
+  if (bar().hidden) return false;
   bar().hidden = true;
   $("graph-trace-toggle").setAttribute("aria-expanded", "false");
   for (const which of ["from", "to"] as const) suggestFor(which).hidden = true;
+  return true;
 }
 
 export function setEndpoint(which: "from" | "to", endpoint: Endpoint | null): void {
@@ -143,6 +151,7 @@ export function closePanel(): boolean {
   const node = panel();
   if (node.hidden) return false;
   T.token++; // abandon an in-flight trace rather than fill a closed rail
+  T.chain = 0;
   node.hidden = true;
   node.innerHTML = "";
   $("view-graph").classList.remove("trace-open");
@@ -185,6 +194,29 @@ function endpointLine(): string {
   return esc(from) + ' <span class="ts-arrow" aria-hidden="true">→</span> ' + esc(to);
 }
 
+/**
+ * How much of the chain the canvas is actually showing. The chain is
+ * corpus-wide while the graph holds a slice, so the highlight is usually
+ * partial — state which part, in the rail's own quiet register, and state
+ * nothing at all when the whole chain is on screen. The graph calls this again
+ * whenever the slice moves under the chain.
+ */
+export function chainVisibilityChanged(shown: number): void {
+  const sub = panel().querySelector<HTMLElement>(".trace-sub");
+  if (!sub) return; // no chain rendered (closed, busy, unreachable, failed)
+  sub.querySelector(".trace-visible")?.remove();
+  if (!T.chain || shown >= T.chain) return;
+  sub.appendChild(
+    el(
+      '<div class="ts-count trace-visible">' +
+        (shown === 0
+          ? "None of the chain's " + T.chain + " papers are in the current graph view."
+          : shown + " of " + T.chain + " chain papers are in the current graph view.") +
+        "</div>",
+    ),
+  );
+}
+
 // =====================================================================
 // Running
 // =====================================================================
@@ -193,6 +225,7 @@ export async function run(): Promise<void> {
   const to = T.to;
   if (!from || !to || from.id === to.id) return;
   const mine = ++T.token;
+  T.chain = 0;
   openPanel();
   host.highlightPath(null);
   const body = panelBody(endpointLine());
@@ -215,8 +248,9 @@ export async function run(): Promise<void> {
     renderUnreachable(data);
     return;
   }
+  T.chain = data.path.length;
   renderChain(data);
-  host.highlightPath(data.path);
+  chainVisibilityChanged(host.highlightPath(data.path));
 }
 
 function renderError(error: unknown): void {
