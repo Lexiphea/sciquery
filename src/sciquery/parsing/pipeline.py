@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import time
 from pathlib import Path
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
 # reproduced and re-run after a revision. PyMuPDF is the fallback (non-scholarly)
 # parser; the run is marked distinctly when only its degraded path produced text.
 PARSER_NAME = "pymupdf"
-PARSER_REVISION = "pymupdf-2026-07-15"
+PARSER_REVISION = "pymupdf-2026-07-29"
 # Below this parse confidence, or with no structured body sections, the output
 # is treated as fallback-only (empty/image-only or unstructured PDF).
 _FALLBACK_CONFIDENCE = 0.2
@@ -45,6 +46,10 @@ def parse_and_extract(
         references = [_resolve_reference(reference, resolver) for reference in references]
 
     result = ParsedPaper(
+        title=parsed.title,
+        authors=parsed.authors,
+        doi=parsed.doi,
+        arxiv_id=parsed.arxiv_id,
         sections=parsed.sections,
         references=references,
         citation_contexts=contexts,
@@ -139,8 +144,19 @@ def _file_sha256(pdf_path: Path) -> str | None:
 
 
 def _output_hash(result: ParsedPaper) -> str:
-    payload = "\n".join(section.text for section in result.sections)
-    payload += "\n" + "\n".join(reference.raw_text for reference in result.references)
+    payload = json.dumps(
+        {
+            "title": result.title,
+            "authors": result.authors,
+            "doi": result.doi,
+            "arxiv_id": result.arxiv_id,
+            "sections": [section.text for section in result.sections],
+            "references": [reference.raw_text for reference in result.references],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
