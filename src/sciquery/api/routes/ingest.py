@@ -28,7 +28,7 @@ from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.dedup import normalize_title
-from sciquery.ingestion.enrich import enrich_metadata, has_enrichment_identifier
+from sciquery.ingestion.enrich import can_enrich, enrich_metadata
 from sciquery.ingestion.expand import (
     EXPANSION_SOURCE,
     ExpansionAdapter,
@@ -241,7 +241,7 @@ def upload_pdf_stream(
                 arxiv_id=arxiv_id,
                 source=source,
             )
-            if state.settings.enrich_metadata_on_upload and has_enrichment_identifier(metadata):
+            if state.settings.enrich_metadata_on_upload and can_enrich(metadata):
                 yield sse_event("stage", {"stage": "enriching"})
                 metadata = _enrich_upload_metadata(
                     state,
@@ -745,7 +745,7 @@ def _enrich_upload_metadata(
     doi: str | None,
     arxiv_id: str | None,
 ) -> PaperMetadata:
-    if not state.settings.enrich_metadata_on_upload or not has_enrichment_identifier(metadata):
+    if not state.settings.enrich_metadata_on_upload or not can_enrich(metadata):
         return metadata
     protected_fields = {
         field

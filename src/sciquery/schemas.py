@@ -144,6 +144,7 @@ class PaperUpdate(BaseModel):
     year: int | None = Field(default=None, ge=1000, le=3000)
     venue: str | None = Field(default=None, max_length=500)
     doi: str | None = Field(default=None, max_length=500)
+    arxiv_id: str | None = Field(default=None, max_length=500)
 
 
 class ChunkOut(BaseModel):
