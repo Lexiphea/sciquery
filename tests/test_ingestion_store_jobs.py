@@ -693,10 +693,14 @@ class _HeartbeatPagingAdapter(BaseSourceAdapter):
     supports_pagination = True
     page_size = 1
 
+    def __init__(self) -> None:
+        self.fetched_starts: list[int] = []
+
     def search(self, query: str, max_results: int) -> list[PaperMetadata]:  # pragma: no cover
         raise AssertionError("paginated path should use fetch_page")
 
     def fetch_page(self, query: str, start: int, page_size: int) -> list[PaperMetadata]:
+        self.fetched_starts.append(start)
         if start >= 2:
             return []
         return [PaperMetadata(title=f"HB {start}", doi=f"10.1/hb{start}", source=self.source_name)]
@@ -741,7 +745,7 @@ def test_paginated_resume_counters_exact_after_mid_page_crash(tmp_path: Path) ->
         job = IngestionJob(
             source="heartbeat_paging",
             status="pending",
-            params={"query": "rag", "max_results": 2},
+            params={"query": "rag", "max_results": 3},
             error_log=[],
             cursor=0,
         )
@@ -768,9 +772,11 @@ def test_paginated_resume_counters_exact_after_mid_page_crash(tmp_path: Path) ->
         assert job.papers_discovered == 1
         assert job.papers_processed == 1
 
+    adapter.fetched_starts.clear()
     adapter.fetch_page = original_fetch  # type: ignore[assignment]
     resumed = runner.reprocess_failed(job_id, adapter, factory, tmp_path)
     assert resumed.status == "completed"
+    assert adapter.fetched_starts == [1, 2]
     # No double count: page 0 is not re-processed on resume.
     assert resumed.papers_discovered == 2
     assert resumed.papers_processed == 2

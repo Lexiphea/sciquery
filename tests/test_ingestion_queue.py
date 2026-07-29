@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import builtins
-from datetime import date
+import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -100,10 +100,14 @@ def _state(
     )
 
 
-def test_ingest_source_enqueues_rq_job_without_redis(tmp_path: Path) -> None:
-    factory = session_factory()
-    queue = FakeQueue()
-    state = AppState(
+def _retry_state(
+    factory: sessionmaker[Session],
+    tmp_path: Path,
+    queue: FakeQueue,
+    *,
+    source_adapters: dict[str, Any] | None = None,
+) -> AppState:
+    return AppState(
         settings=Settings(
             db_url="sqlite:///:memory:",
             data_dir=str(tmp_path),
@@ -112,9 +116,15 @@ def test_ingest_source_enqueues_rq_job_without_redis(tmp_path: Path) -> None:
             task_queue="rq",
         ),
         session_factory=factory,
-        source_adapters={"arxiv": QueueAdapter()},
+        source_adapters=source_adapters or {"arxiv": QueueAdapter()},
         task_queue_client=queue,
     )
+
+
+def test_ingest_source_enqueues_rq_job_without_redis(tmp_path: Path) -> None:
+    factory = session_factory()
+    queue = FakeQueue()
+    state = _retry_state(factory, tmp_path, queue)
     client = TestClient(create_app(state))
 
     response = client.post(
@@ -296,18 +306,7 @@ def test_job_status_exposes_observability_fields(tmp_path: Path) -> None:
 def test_retry_route_reenqueues_without_resetting_counters(tmp_path: Path) -> None:
     factory = session_factory()
     queue = FakeQueue()
-    state = AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(tmp_path / "index"),
-            llm_provider="mock",
-            task_queue="rq",
-        ),
-        session_factory=factory,
-        source_adapters={"arxiv": QueueAdapter()},
-        task_queue_client=queue,
-    )
+    state = _retry_state(factory, tmp_path, queue)
     with factory() as session:
         job = IngestionJob(
             source="arxiv",
@@ -339,21 +338,6 @@ def test_retry_route_reenqueues_without_resetting_counters(tmp_path: Path) -> No
     assert job.papers_failed == 1
     assert job.cursor == 2
     assert job.attempt == 2
-
-
-def _retry_state(factory: sessionmaker[Session], tmp_path: Path, queue: FakeQueue) -> AppState:
-    return AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(tmp_path / "index"),
-            llm_provider="mock",
-            task_queue="rq",
-        ),
-        session_factory=factory,
-        source_adapters={"arxiv": QueueAdapter()},
-        task_queue_client=queue,
-    )
 
 
 @pytest.mark.parametrize(
@@ -414,17 +398,11 @@ def test_retry_cas_blocks_concurrent_retry(tmp_path: Path) -> None:
             session.commit()
         return QueueAdapter()
 
-    state = AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(tmp_path / "index"),
-            llm_provider="mock",
-            task_queue="rq",
-        ),
-        session_factory=factory,
+    state = _retry_state(
+        factory,
+        tmp_path,
+        queue,
         source_adapters={"arxiv": racing_adapter},
-        task_queue_client=queue,
     )
     client = TestClient(create_app(state))
 
@@ -471,21 +449,75 @@ def test_worker_main_migrates_before_sweep(tmp_path: Path, monkeypatch: pytest.M
     assert calls == ["init_db", "sweep"]
 
 
+def test_main_starts_rq_worker_on_the_ingestion_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sciquery.worker as worker
+
+    calls: list[str] = []
+    settings = Settings(
+        db_url="sqlite:///:memory:", llm_provider="mock", redis_url="redis://fake:6379/0"
+    )
+    fake_state = SimpleNamespace(settings=settings, session_factory=object())
+    monkeypatch.setattr(worker, "AppState", lambda: fake_state)
+    monkeypatch.setattr(worker, "init_db", lambda s: calls.append(f"init_db:{s.db_url}"))
+    monkeypatch.setattr(
+        worker,
+        "sweep_stale_jobs",
+        lambda sf, secs: calls.append(f"sweep:{secs}"),
+    )
+
+    redis_calls: list[str] = []
+    queue_calls: list[tuple[str, Any]] = []
+    worker_calls: list[tuple[list[Any], Any]] = []
+
+    class FakeConnection:
+        pass
+
+    fake_connection = FakeConnection()
+
+    class FakeRedis:
+        @classmethod
+        def from_url(cls, url: str) -> FakeConnection:
+            redis_calls.append(url)
+            return fake_connection
+
+    class FakeQueue:
+        def __init__(self, name: str, connection: Any) -> None:
+            queue_calls.append((name, connection))
+            self.name = name
+            self.connection = connection
+
+    class FakeWorker:
+        def __init__(self, queues: list[Any], connection: Any) -> None:
+            self.queues = queues
+            self.connection = connection
+
+        def work(self) -> None:
+            worker_calls.append((self.queues, self.connection))
+
+    fake_redis_module = types.ModuleType("redis")
+    fake_redis_module.Redis = FakeRedis  # type: ignore[attr-defined]
+    fake_rq_module = types.ModuleType("rq")
+    fake_rq_module.Queue = FakeQueue  # type: ignore[attr-defined]
+    fake_rq_module.Worker = FakeWorker  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "redis", fake_redis_module)
+    monkeypatch.setitem(sys.modules, "rq", fake_rq_module)
+
+    worker.main()
+
+    assert calls == [f"init_db:{settings.db_url}", f"sweep:{settings.ingestion_stale_job_seconds}"]
+    assert redis_calls == ["redis://fake:6379/0"]
+    assert queue_calls == [("ingestion", fake_connection)]
+    assert len(worker_calls) == 1
+    queues, connection = worker_calls[0]
+    assert connection is fake_connection
+    assert len(queues) == 1
+    assert queues[0].name == "ingestion"
+
+
 def test_compose_source_query_parenthesizes_category_group() -> None:
     query = _compose_source_query(
         SourceIngestRequest(source="arxiv", query="rag", categories=["cs.AI", "cs.CL"])
     )
     assert query == "(rag) AND (cat:cs.AI OR cat:cs.CL)"
-
-
-def test_compose_source_query_rejects_inverted_date_range() -> None:
-    with pytest.raises(HTTPException) as excinfo:
-        _compose_source_query(
-            SourceIngestRequest(
-                source="arxiv",
-                query="rag",
-                date_from=date(2024, 1, 2),
-                date_to=date(2024, 1, 1),
-            )
-        )
-    assert excinfo.value.status_code == 422

@@ -28,23 +28,19 @@ def test_beir_eval_uses_isolated_workdir(tmp_path: Path) -> None:
     assert (workdir / "db").is_dir()
 
 
-def test_beir_eval_rejects_non_empty_index_without_reuse(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("subdir", "label"),
+    [("index", "index"), ("db", "database")],
+)
+def test_beir_eval_rejects_non_empty_workdir_without_reuse(
+    tmp_path: Path, subdir: str, label: str
+) -> None:
     dataset_dir = tmp_path / "scifact"
-    index_dir = dataset_dir / "workdir" / "index"
-    index_dir.mkdir(parents=True)
-    (index_dir / "existing.bin").write_bytes(b"index")
+    target_dir = dataset_dir / "workdir" / subdir
+    target_dir.mkdir(parents=True)
+    (target_dir / "existing.bin").write_bytes(b"content")
 
-    with pytest.raises(RuntimeError, match="non-empty index directory"):
-        build_isolated_settings("scifact", dataset_dir=dataset_dir)
-
-
-def test_beir_eval_rejects_non_empty_database_without_reuse(tmp_path: Path) -> None:
-    dataset_dir = tmp_path / "scifact"
-    db_dir = dataset_dir / "workdir" / "db"
-    db_dir.mkdir(parents=True)
-    (db_dir / "sciquery.db").write_bytes(b"sqlite")
-
-    with pytest.raises(RuntimeError, match="non-empty database directory"):
+    with pytest.raises(RuntimeError, match=f"non-empty {label} directory"):
         build_isolated_settings("scifact", dataset_dir=dataset_dir)
 
 

@@ -42,7 +42,6 @@ class FakeArxivAdapter(BaseSourceAdapter):
     def __init__(self, metadata: list[PaperMetadata]) -> None:
         self.by_id = {_normalize_arxiv(m.arxiv_id): m for m in metadata if m.arxiv_id}
         self.queries: list[str] = []
-        self.pdf_calls = 0
 
     def search(self, query: str, max_results: int) -> list[PaperMetadata]:
         self.queries.append(query)
@@ -51,7 +50,6 @@ class FakeArxivAdapter(BaseSourceAdapter):
         return found[:max_results]
 
     def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
-        self.pdf_calls += 1
         return None
 
 
@@ -265,7 +263,7 @@ def test_expansion_ingests_and_resolves_dangling_citations(tmp_path: Path) -> No
     job = runner.run_job(adapter, "", 1, factory, tmp_path)
     assert job.status == "completed"
     assert job.papers_processed == 1
-    assert limiter.calls >= 1
+    assert limiter.calls == 2
 
     with factory() as session:
         target = session.scalar(select(Paper).where(Paper.arxiv_id == "2301.00001"))

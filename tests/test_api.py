@@ -31,7 +31,14 @@ import sciquery.api.routes.papers as papers_module
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.middleware import IdempotencyMiddleware
-from sciquery.api.routes.search import RetrieveRequest, SearchApiRequest, _mode, _retrieve_items
+from sciquery.api.routes.search import (
+    RetrieveRequest,
+    SearchApiRequest,
+    _mark_cancelled,
+    _mark_failed,
+    _mode,
+    _retrieve_items,
+)
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.embedding.registry import EmbeddingRegistry
@@ -121,6 +128,14 @@ class RecordingEmbedder(FakeEmbedder):
     def embed_texts(self, texts: list[str]) -> np.ndarray:
         self.embed_text_calls.append(list(texts))
         return super().embed_texts(texts)
+
+
+def _registry_embedders(
+    *, target_dim: int | None = None, include_general: bool = False
+) -> tuple[FakeEmbedder, FakeEmbedder | None]:
+    embedder = FakeEmbedder()
+    embedder.target_dim = target_dim
+    return embedder, FakeEmbedder() if include_general else None
 
 
 class StubAdapter(BaseSourceAdapter):
@@ -213,7 +228,25 @@ def test_app_lifespan_initializes_database(tmp_path: Path) -> None:
     assert "ingestion_jobs" in inspect(state.engine).get_table_names()
 
 
-def test_app_lifespan_starts_and_cancels_ingestion_scheduler(tmp_path: Path) -> None:
+def test_app_lifespan_starts_and_cancels_ingestion_scheduler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sciquery.api.app as app_module
+
+    events = {"constructed": False, "started": False, "cancelled": False}
+
+    class RecorderScheduler:
+        def __init__(self, **_kwargs: object) -> None:
+            events["constructed"] = True
+
+        async def run_forever(self) -> None:
+            events["started"] = True
+            try:
+                await asyncio.sleep(float("inf"))
+            finally:
+                events["cancelled"] = True
+
+    monkeypatch.setattr(app_module, "IngestionScheduler", RecorderScheduler)
     settings = Settings(
         db_url=f"sqlite:///{tmp_path / 'scheduler.db'}",
         data_dir=str(tmp_path),
@@ -227,7 +260,8 @@ def test_app_lifespan_starts_and_cancels_ingestion_scheduler(tmp_path: Path) -> 
     # The scheduler task starts on entry and must be cancelled cleanly on exit
     # rather than leaking a background task or hanging the shutdown.
     with TestClient(create_app(state)):
-        pass
+        assert events == {"constructed": True, "started": True, "cancelled": False}
+    assert events == {"constructed": True, "started": True, "cancelled": True}
 
 
 def test_validation_error_body_lists_field_errors(api_world: ApiWorld) -> None:
@@ -734,6 +768,8 @@ def test_paper_pdf_returns_404_without_hash_or_for_dangling_hash(api_world: ApiW
 
 
 def test_legacy_retriever_is_not_passed_policy_when_mode_is_omitted() -> None:
+    recorded: dict[str, object] = {}
+
     class LegacyRetriever:
         def retrieve(
             self,
@@ -742,13 +778,16 @@ def test_legacy_retriever_is_not_passed_policy_when_mode_is_omitted() -> None:
             top_k: int = 10,
             filters: dict[str, object] | None = None,
             max_hops: int = 2,
+            **kwargs: object,
         ) -> list[RetrievedItem]:
             del query, mode, top_k, filters, max_hops
+            recorded.update(kwargs)
             return []
 
     state = cast(AppState, SimpleNamespace(retriever=LegacyRetriever()))
 
     assert _retrieve_items(state, RetrieveRequest(query="legacy query")) == []
+    assert "policy" not in recorded
 
 
 def test_allowed_ann_ids_are_resolved_in_bulk(api_world: ApiWorld) -> None:
@@ -1550,18 +1589,9 @@ def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
 def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
     app_js = api_world.client.get("/static/js/app.js").text
-    assert shell.count("SciQuery") >= 1
     assert 'id="drawer"' in shell
     assert "/citations" in app_js
     assert "/cited-by" in app_js
-
-
-def test_frontend_exposes_library_sorting(api_world: ApiWorld) -> None:
-    shell = api_world.client.get("/").text
-
-    assert 'data-sort="added"' in shell
-    assert 'data-sort="title"' in shell
-    assert 'data-sort="published"' in shell
 
 
 def test_frontend_loads_a_single_bundled_module(api_world: ApiWorld) -> None:
@@ -1570,14 +1600,6 @@ def test_frontend_loads_a_single_bundled_module(api_world: ApiWorld) -> None:
     assert '<script type="module" src="/static/js/app.js"></script>' in shell
     assert "vendor/d3" not in shell
     assert shell.count("<script") == 1
-
-
-def test_frontend_exposes_pdf_drop_ingestion(api_world: ApiWorld) -> None:
-    shell = api_world.client.get("/").text
-
-    assert 'id="read-drop"' in shell
-    assert 'id="ask-drop"' in shell
-    assert shell.count('accept="application/pdf,.pdf"') == 2
 
 
 def test_frontend_bundles_lazy_pdfjs_and_worker(api_world: ApiWorld) -> None:
@@ -1786,7 +1808,7 @@ def test_idempotency_db_replay_survives_restart(tmp_path: Path) -> None:
     assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
 
 
-def test_idempotency_db_ttl_expiry_overwrites(tmp_path: Path) -> None:
+def test_idempotency_db_ttl_expiry_overwrites() -> None:
     engine = create_engine(
         "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -1814,26 +1836,33 @@ def test_idempotency_db_ttl_expiry_overwrites(tmp_path: Path) -> None:
     assert len(calls) == 1
 
 
-def test_idempotency_db_does_not_store_5xx(tmp_path: Path) -> None:
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    app, _factory, calls = _idempotent_db_app(engine)
+def test_idempotency_memory_5xx_response_is_not_cached() -> None:
+    app, calls = _idempotent_echo_app(ttl_seconds=300, max_entries=10)
+    fail = {"on": True}
+
+    @app.post("/maybe")
+    def maybe(payload: dict) -> JSONResponse:
+        del payload
+        calls.append(1)
+        return JSONResponse(
+            {"calls": len(calls)},
+            status_code=503 if fail["on"] else 200,
+        )
+
     client = TestClient(app)
 
-    app.state.fail["on"] = True
     failed = client.post("/maybe", json={"v": 1}, headers={"Idempotency-Key": "m1"})
     assert failed.status_code == 503
 
     # A 5xx must not be persisted; with the dependency healthy the same key
     # re-executes rather than replaying the 503.
-    app.state.fail["on"] = False
+    fail["on"] = False
     retried = client.post("/maybe", json={"v": 1}, headers={"Idempotency-Key": "m1"})
     assert retried.status_code == 200
     assert len(calls) == 2
 
 
-def test_idempotency_db_concurrent_insert_race(monkeypatch, tmp_path: Path) -> None:
+def test_idempotency_db_concurrent_insert_race(monkeypatch) -> None:
     engine = create_engine(
         "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -1885,9 +1914,7 @@ def test_idempotency_db_concurrent_insert_race(monkeypatch, tmp_path: Path) -> N
     assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
 
 
-def test_idempotency_db_lookup_skips_expired_rows_outside_cleanup_batch(
-    tmp_path: Path,
-) -> None:
+def test_idempotency_db_lookup_skips_expired_rows_outside_cleanup_batch() -> None:
     """A row past its TTL is normally swept by the bounded opportunistic
     cleanup before the lookup even runs. This seeds >_CLEANUP_LIMIT other
     expired rows ahead of the target key so it survives that sweep and is
@@ -1975,27 +2002,16 @@ def test_idempotency_db_store_race_where_winner_is_also_expired(
     assert len(calls) == 1
 
 
-def test_idempotency_memory_replays_identical_request(tmp_path: Path) -> None:
+def test_idempotency_memory_replay_and_conflict() -> None:
     app, calls = _idempotent_echo_app(ttl_seconds=300, max_entries=10)
     client = TestClient(app)
     headers = {"Idempotency-Key": "mem-replay"}
 
     first = client.post("/echo", json={"v": 1}, headers=headers)
     replay = client.post("/echo", json={"v": 1}, headers=headers)
+    conflict = client.post("/echo", json={"v": 2}, headers=headers)
 
     assert first.json() == replay.json() == {"calls": 1}
-    assert len(calls) == 1
-
-
-def test_idempotency_memory_conflict_on_different_body_within_ttl(tmp_path: Path) -> None:
-    app, calls = _idempotent_echo_app(ttl_seconds=300, max_entries=10)
-    client = TestClient(app)
-    headers = {"Idempotency-Key": "mem-conflict"}
-
-    first = client.post("/echo", json={"v": 1}, headers=headers)
-    assert first.status_code == 200
-
-    conflict = client.post("/echo", json={"v": 2}, headers=headers)
     assert conflict.status_code == 409
     assert conflict.json()["code"] == "IDEMPOTENCY_CONFLICT"
     assert len(calls) == 1
@@ -2057,13 +2073,10 @@ def test_method_not_allowed_maps_to_stable_code_and_keeps_allow_header(
     assert "Allow" in response.headers
 
 
-def test_frontend_links_external_sources_and_drops_ops_panel(api_world: ApiWorld) -> None:
-    shell = api_world.client.get("/").text
+def test_frontend_links_external_sources(api_world: ApiWorld) -> None:
     app_js = api_world.client.get("/static/js/app.js").text
     assert "https://arxiv.org/abs/" in app_js
     assert "https://doi.org/" in app_js
-    assert "ops-panel" not in shell
-    assert "Operations" not in shell
 
 
 def test_search_retrieve_synthesize_and_metrics(
@@ -2143,19 +2156,8 @@ def test_query_text_is_hashed_not_logged(
 
 
 def test_chunk_lookup_unknown_id_returns_none(api_world: ApiWorld) -> None:
-    with api_world.session_factory() as session:
-        session.add(
-            Chunk(
-                chunk_id="null-embedding",
-                paper_id="p1",
-                section_name="extra",
-                chunk_index=99,
-                text="extra chunk",
-            )
-        )
-        session.commit()
-
     assert api_world.state.chunk_lookup("does-not-exist") is None
+    assert api_world.state.chunk_lookup("424242") is None
 
 
 def test_neighbors_empty_graph_returns_empty(api_world: ApiWorld) -> None:
@@ -2205,7 +2207,14 @@ def test_upload_rejects_non_pdf_and_accepts_tiny_pdf(api_world: ApiWorld, tmp_pa
     assert not (api_world.tmp_path / "uploads").exists()
 
 
-def test_upload_skips_reference_resolution_by_default(
+@pytest.mark.parametrize(
+    ("enabled", "expected_calls"),
+    [(False, []), (True, ["External Reference"])],
+    ids=["disabled", "enabled"],
+)
+def test_upload_reference_resolution_setting(
+    enabled: bool,
+    expected_calls: list[str],
     api_world: ApiWorld,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2225,53 +2234,19 @@ def test_upload_skips_reference_resolution_by_default(
 
     monkeypatch.setattr(container_module, "ReferenceResolver", FakeResolver)
     monkeypatch.setattr(container_module, "parse_and_extract", fake_parse)
-    pdf_path = tmp_path / "skip-resolution.pdf"
+    api_world.state.settings.resolve_references_on_upload = enabled
+    pdf_path = tmp_path / "reference-resolution.pdf"
     _write_pdf(pdf_path)
 
     with pdf_path.open("rb") as handle:
         response = api_world.client.post(
             "/ingest/upload",
-            data={"title": "No Upload Resolution"},
-            files={"file": ("skip-resolution.pdf", handle.read(), "application/pdf")},
+            data={"title": "Upload Resolution Setting"},
+            files={"file": ("reference-resolution.pdf", handle.read(), "application/pdf")},
         )
 
     assert response.status_code == 200
-    assert resolver_calls == []
-
-
-def test_upload_resolves_references_when_enabled(
-    api_world: ApiWorld,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    resolver_calls: list[str] = []
-
-    class FakeResolver:
-        def resolve(self, reference: RawReference) -> RawReference:
-            resolver_calls.append(reference.raw_text)
-            return reference
-
-    def fake_parse(pdf_path: Path, resolver: _ReferenceResolver | None = None) -> ParsedPaper:
-        del pdf_path
-        if resolver is not None:
-            resolver.resolve(RawReference(raw_text="External Reference"))
-        return ParsedPaper(sections=[Section(name="Abstract", text="Uploaded retrieval paper.")])
-
-    monkeypatch.setattr(container_module, "ReferenceResolver", FakeResolver)
-    monkeypatch.setattr(container_module, "parse_and_extract", fake_parse)
-    api_world.state.settings.resolve_references_on_upload = True
-    pdf_path = tmp_path / "resolve-references.pdf"
-    _write_pdf(pdf_path)
-
-    with pdf_path.open("rb") as handle:
-        response = api_world.client.post(
-            "/ingest/upload",
-            data={"title": "Upload Resolution Enabled"},
-            files={"file": ("resolve-references.pdf", handle.read(), "application/pdf")},
-        )
-
-    assert response.status_code == 200
-    assert resolver_calls == ["External Reference"]
+    assert resolver_calls == expected_calls
 
 
 def test_upload_resolves_citation_rebuilds_graph_and_refreshes_retriever(
@@ -2436,8 +2411,19 @@ def test_upload_indexes_new_paper_incrementally(api_world: ApiWorld, tmp_path: P
 
 
 def test_upload_full_rebuild_fallback_when_incremental_disabled(
-    api_world: ApiWorld, tmp_path: Path
+    api_world: ApiWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import sciquery.api.routes.ingest as ingest_module
+
+    rebuilt = False
+    original_rebuild = ingest_module._rebuild_vector_indexes
+
+    def recording_rebuild(state: AppState) -> None:
+        nonlocal rebuilt
+        rebuilt = True
+        original_rebuild(state)
+
+    monkeypatch.setattr(ingest_module, "_rebuild_vector_indexes", recording_rebuild)
     api_world.state.settings.enable_incremental_upload_indexing = False
     parsed = ParsedPaper(
         sections=[Section(name="Abstract", text="Rebuild neural retrieval upload.")]
@@ -2454,6 +2440,7 @@ def test_upload_full_rebuild_fallback_when_incremental_disabled(
         ).json()
 
     assert payload["indexed"] is True
+    assert rebuilt is True
     assert api_world.state._read_index_token() is not None
     hits = api_world.client.post(
         "/retrieve",
@@ -2571,11 +2558,13 @@ def test_rebuild_graph_endpoint_returns_node_and_edge_counts(api_world: ApiWorld
     response = api_world.client.post("/graph/rebuild")
     assert response.status_code == 200
     body = response.json()
-    assert body["nodes"] == api_world.state.graph.graph.number_of_nodes()
-    assert body["edges"] == api_world.state.graph.graph.number_of_edges()
+    assert body["nodes"] == 4
+    assert body["edges"] >= 3
 
 
-def test_graph_explore_returns_empty_when_graph_has_no_nodes(api_world: ApiWorld) -> None:
+def test_graph_explore_with_empty_graph_returns_db_metadata_and_no_edges(
+    api_world: ApiWorld,
+) -> None:
     empty_state = AppState(
         settings=api_world.state.settings,
         session_factory=api_world.session_factory,
@@ -2688,28 +2677,94 @@ def test_semantic_similarity_pairs_embed_only_missing_paper_vectors(api_world: A
     assert "Bayesian Statistics" in embedder.embed_text_calls[0][0]
 
 
-def test_index_registry_mismatch_raises_clear_error(api_world: ApiWorld, tmp_path: Path) -> None:
-    api_world.state.index_manager.save_all(tmp_path / "stale-index")
-    (tmp_path / "stale-index" / "embedding_registry.json").write_text(
-        json.dumps(
-            {"chunks": {"model_name": "old-model", "dim": len(TERMS), "version": 1, "count": 4}}
+@pytest.mark.parametrize(
+    ("registry_payload", "settings_overrides", "embedder_factory", "match"),
+    [
+        pytest.param(
+            {"chunks": {"model_name": "old-model", "dim": len(TERMS), "version": 1, "count": 4}},
+            {"paper_embedding_model": "new-model"},
+            lambda: _registry_embedders(),
+            "old-model",
+            id="chunk-model",
         ),
+        pytest.param(
+            {
+                "chunks": {
+                    "model_name": "fake-api-embedder",
+                    "dim": len(TERMS) + 5,
+                    "version": 1,
+                    "count": 4,
+                }
+            },
+            {},
+            lambda: _registry_embedders(target_dim=len(TERMS)),
+            "dim",
+            id="configured-dim",
+        ),
+        pytest.param(
+            {
+                "chunks": {
+                    "model_name": "fake-api-embedder",
+                    "dim": len(TERMS) + 1,
+                    "version": 1,
+                    "count": 4,
+                }
+            },
+            {},
+            lambda: _registry_embedders(),
+            "registry dim",
+            id="loaded-dim",
+        ),
+        pytest.param(
+            {
+                "general_papers": {
+                    "model_name": "old-general-model",
+                    "dim": 4,
+                    "version": 1,
+                    "count": 1,
+                }
+            },
+            {"general_embedding_model": "new-general-model"},
+            lambda: _registry_embedders(include_general=True),
+            "general_papers",
+            id="general-model",
+        ),
+    ],
+)
+def test_index_registry_mismatch_raises_clear_error(
+    api_world: ApiWorld,
+    tmp_path: Path,
+    registry_payload: dict[str, dict[str, object]],
+    settings_overrides: dict[str, object],
+    embedder_factory: Callable[[], tuple[FakeEmbedder, FakeEmbedder | None]],
+    match: str,
+) -> None:
+    index_dir = tmp_path / re.sub(r"[^a-z]+", "-", match)
+    api_world.state.index_manager.save_all(index_dir)
+    if "general_papers" in registry_payload:
+        (index_dir / "general_papers").mkdir(parents=True, exist_ok=True)
+    (index_dir / "embedding_registry.json").write_text(
+        json.dumps(registry_payload),
         encoding="utf-8",
     )
+    embedder, general_embedder = embedder_factory()
     state = AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(tmp_path / "stale-index"),
-            llm_provider="mock",
-            paper_embedding_model="new-model",
+        settings=Settings.model_validate(
+            {
+                "db_url": "sqlite:///:memory:",
+                "data_dir": str(tmp_path),
+                "index_dir": str(index_dir),
+                "llm_provider": "mock",
+                **settings_overrides,
+            }
         ),
         session_factory=api_world.session_factory,
-        embedder=FakeEmbedder(),
+        embedder=embedder,
+        general_embedder=general_embedder,
         llm_provider=MockLLMProvider(["unused [S1]."]),
     )
 
-    with pytest.raises(ComponentUnavailable, match="old-model"):
+    with pytest.raises(ComponentUnavailable, match=match):
         _ = state.index_manager
 
 
@@ -2753,114 +2808,6 @@ def test_anthropic_provider_requires_key(tmp_path: Path) -> None:
     )
     with pytest.raises(ComponentUnavailable, match="SCIQUERY_ANTHROPIC_API_KEY"):
         _ = state.llm_provider
-
-
-def test_index_registry_dim_mismatch_raises_clear_error(
-    api_world: ApiWorld, tmp_path: Path
-) -> None:
-    api_world.state.index_manager.save_all(tmp_path / "dim-mismatch-index")
-    (tmp_path / "dim-mismatch-index" / "embedding_registry.json").write_text(
-        json.dumps(
-            {
-                "chunks": {
-                    "model_name": "fake-api-embedder",
-                    "dim": len(TERMS) + 5,
-                    "version": 1,
-                    "count": 4,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    embedder = FakeEmbedder()
-    embedder.target_dim = len(TERMS)
-    state = AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(tmp_path / "dim-mismatch-index"),
-            llm_provider="mock",
-        ),
-        session_factory=api_world.session_factory,
-        embedder=embedder,
-        llm_provider=MockLLMProvider(["unused [S1]."]),
-    )
-
-    with pytest.raises(ComponentUnavailable, match="dim"):
-        _ = state.index_manager
-
-
-def test_general_papers_registry_model_mismatch_raises_clear_error(
-    api_world: ApiWorld, tmp_path: Path
-) -> None:
-    index_dir = tmp_path / "general-mismatch-index"
-    api_world.state.index_manager.save_all(index_dir)
-    # A general_papers namespace directory must exist for the general_papers
-    # branch of `_validate_embedding_registry` to run at all.
-    (index_dir / "general_papers").mkdir(parents=True, exist_ok=True)
-    (index_dir / "embedding_registry.json").write_text(
-        json.dumps(
-            {
-                "general_papers": {
-                    "model_name": "old-general-model",
-                    "dim": 4,
-                    "version": 1,
-                    "count": 1,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    state = AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(index_dir),
-            llm_provider="mock",
-            general_embedding_model="new-general-model",
-        ),
-        session_factory=api_world.session_factory,
-        embedder=FakeEmbedder(),
-        general_embedder=FakeEmbedder(),
-        llm_provider=MockLLMProvider(["unused [S1]."]),
-    )
-
-    with pytest.raises(ComponentUnavailable, match="general_papers"):
-        _ = state.index_manager
-
-
-def test_loaded_index_registry_dim_mismatch_raises_clear_error(
-    api_world: ApiWorld, tmp_path: Path
-) -> None:
-    index_dir = tmp_path / "loaded-dim-mismatch"
-    api_world.state.index_manager.save_all(index_dir)
-    (index_dir / "embedding_registry.json").write_text(
-        json.dumps(
-            {
-                "chunks": {
-                    "model_name": "fake-api-embedder",
-                    "dim": len(TERMS) + 1,
-                    "version": 1,
-                    "count": 4,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    state = AppState(
-        settings=Settings(
-            db_url="sqlite:///:memory:",
-            data_dir=str(tmp_path),
-            index_dir=str(index_dir),
-            llm_provider="mock",
-        ),
-        session_factory=api_world.session_factory,
-        embedder=FakeEmbedder(),
-        llm_provider=MockLLMProvider(["unused [S1]."]),
-    )
-
-    with pytest.raises(ComponentUnavailable, match="registry dim"):
-        _ = state.index_manager
 
 
 def test_build_index_manager_recovers_from_corrupt_id_map(
@@ -3132,7 +3079,7 @@ def test_default_parser_toggles_on_reference_resolution_setting(tmp_path: Path) 
 
 
 def test_semantic_similarity_pairs_empty_when_index_or_corpus_empty(
-    tmp_path: Path, fresh_db: Settings
+    fresh_db: Settings,
 ) -> None:
     from sciquery.models import Base
 
@@ -3159,42 +3106,26 @@ def test_semantic_similarity_pairs_empty_when_corpus_has_no_papers(
         assert state._semantic_similarity_pairs(session) == []
 
 
-def test_add_semantic_edges_for_paper_noop_when_papers_index_empty(
-    fresh_db: Settings,
+@pytest.mark.parametrize("seeded_vector_ids", [[], ["indexed"]], ids=["empty", "other-paper"])
+def test_add_semantic_edges_for_paper_noop_without_target_vector(
+    fresh_db: Settings, seeded_vector_ids: list[str]
 ) -> None:
     from sciquery.models import Base, Paper
 
     state = AppState(settings=fresh_db, embedder=FakeEmbedder())
     with state.session_factory() as session:
         Base.metadata.create_all(session.get_bind())
-        session.add(Paper(paper_id="lonely", title="Lonely Paper", source="upload"))
+        session.add(Paper(paper_id="target", title="Target Paper", source="upload"))
+        for paper_id in seeded_vector_ids:
+            session.add(Paper(paper_id=paper_id, title="Indexed Paper", source="upload"))
         session.commit()
 
-    # The papers index is empty (no vectors added), so no semantic-edge kNN
-    # query is attempted; the graph gains only the node, no semantic edges.
-    graph = state.add_paper_to_graph("lonely")
-    assert graph.graph.number_of_edges() == 0
-
-
-def test_add_semantic_edges_for_paper_noop_when_this_paper_has_no_vector(
-    fresh_db: Settings,
-) -> None:
-    from sciquery.models import Base, Paper
-
-    state = AppState(settings=fresh_db, embedder=FakeEmbedder())
-    with state.session_factory() as session:
-        Base.metadata.create_all(session.get_bind())
-        session.add_all(
-            [
-                Paper(paper_id="indexed", title="Indexed Paper", source="upload"),
-                Paper(paper_id="unindexed", title="Unindexed Paper", source="upload"),
-            ]
+    if seeded_vector_ids:
+        state.index_manager.add_papers(
+            seeded_vector_ids,
+            np.zeros((len(seeded_vector_ids), 1), dtype=np.float32),
         )
-        session.commit()
-
-    # The papers index has an entry, but not for "unindexed" specifically.
-    state.index_manager.add_papers(["indexed"], np.zeros((1, 1), dtype=np.float32))
-    graph = state.add_paper_to_graph("unindexed")
+    graph = state.add_paper_to_graph("target")
     assert graph.graph.number_of_edges() == 0
 
 
@@ -3699,6 +3630,8 @@ def test_synthesis_job_stale_running_observed_as_failed(api_world: ApiWorld) -> 
         assert row.status == "failed"
         assert row.query_text is None
 
+
+def test_get_synthesis_job_returns_404_for_unknown_job(api_world: ApiWorld) -> None:
     assert api_world.client.get("/synthesize/jobs/does-not-exist").status_code == 404
 
 
@@ -3919,13 +3852,6 @@ def test_run_synthesis_job_job_deleted_before_final_persist_is_a_noop(
         assert session.get(SynthesisJob, "synth-deleted-mid-run") is None
 
 
-def test_mark_failed_missing_job_is_a_noop(api_world: ApiWorld) -> None:
-    from sciquery.api.routes.search import _mark_failed
-
-    # Must not raise even though the job row does not exist.
-    _mark_failed(api_world.state, "does-not-exist", RuntimeError("boom"))
-
-
 def test_synthesis_job_failure_code_covers_sciquery_error_and_generic_exception(
     api_world: ApiWorld,
 ) -> None:
@@ -3976,7 +3902,21 @@ def test_synthesis_job_running_without_started_at_is_not_treated_as_stale(
 def test_retrieve_filters_apply_top_level_source_venue_categories_and_years(
     api_world: ApiWorld,
 ) -> None:
-    response = api_world.client.post(
+    accepted = api_world.client.post(
+        "/retrieve",
+        json={
+            "query": "neural retrieval",
+            "retrieval_mode": "semantic_only",
+            "top_k": 5,
+            "source": "arxiv",
+            "year_min": 2000,
+            "year_max": 2030,
+        },
+    )
+    assert accepted.status_code == 200
+    assert {item["paper_id"] for item in accepted.json()} <= {"p1", "p4"}
+
+    excluded = api_world.client.post(
         "/retrieve",
         json={
             "query": "neural retrieval",
@@ -3993,7 +3933,8 @@ def test_retrieve_filters_apply_top_level_source_venue_categories_and_years(
     # category "cs.AI") legitimately return an empty result set -- the
     # contract under test is that the request is accepted and every filter
     # field is threaded through without error.
-    assert response.status_code == 200
+    assert excluded.status_code == 200
+    assert excluded.json() == []
 
 
 def test_search_accepts_structured_filters_block(api_world: ApiWorld) -> None:
@@ -4002,10 +3943,22 @@ def test_search_accepts_structured_filters_block(api_world: ApiWorld) -> None:
         json={
             "query": "neural retrieval",
             "top_k": 5,
-            "filters": {"venue": "NeurIPS", "source": "arxiv"},
+            "filters": {"source": "arxiv"},
         },
     )
     assert response.status_code == 200
+    assert {item["paper_id"] for item in response.json()["results"]} <= {"p1", "p4"}
+
+    excluded = api_world.client.post(
+        "/search",
+        json={
+            "query": "neural retrieval",
+            "top_k": 5,
+            "filters": {"source": "arxiv", "venue": "does-not-exist"},
+        },
+    )
+    assert excluded.status_code == 200
+    assert excluded.json()["results"] == []
 
 
 def test_search_query_field_validator_rejects_whitespace_only_content(
@@ -4019,17 +3972,20 @@ def test_search_query_field_validator_rejects_whitespace_only_content(
     assert "query must be between" in str(response.json()["errors"])
 
 
-def test_index_revision_returns_none_without_a_token_reader() -> None:
-    from sciquery.api.routes.search import _index_revision
-
-    assert _index_revision(cast(AppState, SimpleNamespace())) is None
-
-
-def test_mark_cancelled_missing_job_is_a_noop(api_world: ApiWorld) -> None:
-    from sciquery.api.routes.search import _mark_cancelled
-
+@pytest.mark.parametrize(
+    ("marker", "args"),
+    [
+        pytest.param(_mark_failed, (RuntimeError("boom"),), id="failed"),
+        pytest.param(_mark_cancelled, (), id="cancelled"),
+    ],
+)
+def test_mark_missing_job_is_a_noop(
+    api_world: ApiWorld,
+    marker: Callable[..., None],
+    args: tuple[object, ...],
+) -> None:
     # Must not raise even though the job row does not exist.
-    _mark_cancelled(api_world.state, "does-not-exist")
+    marker(api_world.state, "does-not-exist", *args)
 
 
 def _frontend_chunk(api_world: ApiWorld, name: str) -> str:

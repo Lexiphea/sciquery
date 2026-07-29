@@ -176,32 +176,20 @@ def test_second_run_is_idempotent() -> None:
     assert second["unresolved"] == 1
 
     citations_after_first = {c.citation_id: c.cited_paper_id for c in _fetch_citations(engine)}
-    reprocess_citations(engine, resolve_all=True)
+    all_result = reprocess_citations(engine, resolve_all=True)
     citations_after_rerun = {c.citation_id: c.cited_paper_id for c in _fetch_citations(engine)}
     assert citations_after_first == citations_after_rerun
+    assert all_result["examined"] == 4
+    assert all_result["resolved_by_method"] == {
+        RESOLVER_DOI: 1,
+        RESOLVER_ARXIV: 1,
+        RESOLVER_HEURISTIC: 1,
+    }
     assert first["resolved_by_method"] == {
         RESOLVER_DOI: 1,
         RESOLVER_ARXIV: 1,
         RESOLVER_HEURISTIC: 1,
     }
-
-
-def test_all_flag_recomputes_already_resolved_rows_without_change() -> None:
-    engine = _engine()
-    ids = _seed(engine)
-    reprocess_citations(engine)
-
-    result = reprocess_citations(engine, resolve_all=True)
-
-    assert result["examined"] == 4
-    assert result["resolved_by_method"] == {
-        RESOLVER_DOI: 1,
-        RESOLVER_ARXIV: 1,
-        RESOLVER_HEURISTIC: 1,
-    }
-    citations = _fetch_citations(engine)
-    by_title = {citation.normalized_title: citation for citation in citations}
-    assert by_title["Attention Is All You Need"].cited_paper_id == ids["doi_paper"]
 
 
 def test_main_dry_run_exits_zero_and_writes_nothing(tmp_path, capsys) -> None:
@@ -250,11 +238,6 @@ def test_main_writes_and_reminds_about_graph_rebuild(tmp_path, capsys) -> None:
 def test_build_settings_uses_explicit_db_url_override() -> None:
     settings = build_settings("sqlite:///explicit.db")
     assert settings.db_url == "sqlite:///explicit.db"
-
-
-def test_build_settings_falls_back_to_configured_defaults_when_no_override() -> None:
-    settings = build_settings(None)
-    assert isinstance(settings, Settings)
 
 
 def test_main_exits_nonzero_when_database_connection_fails(

@@ -13,7 +13,11 @@ from sciquery.embedding.chunker import build_paper_text, chunk_sections
 from sciquery.embedding.registry import EmbeddingRegistry
 from sciquery.embedding.sentence_transformer import SentenceTransformerEmbedder
 from sciquery.parsing.base import Section
-from test_embedding_helpers import FakeEmbedder
+
+
+class _TwoDimensionalModel:
+    def encode(self, texts: list[str], **_: object) -> np.ndarray:
+        return np.asarray([[1.0, 2.0] for _text in texts], dtype=np.float32)
 
 
 def test_chunk_sections_respects_section_boundaries_and_counts() -> None:
@@ -52,19 +56,30 @@ def test_chunk_sections_splits_long_sections_with_overlap() -> None:
     assert all(chunk["token_count"] <= 7 for chunk in chunks)
 
 
-def test_chunk_sections_splits_long_sentence() -> None:
-    text = " ".join(f"token{i}" for i in range(17))
+@pytest.mark.parametrize(
+    ("n_tokens", "chunk_size", "overlap"),
+    [
+        pytest.param(17, 6, 2, id="long-sentence"),
+        pytest.param(20, 5, 3, id="overlap-room"),
+    ],
+)
+def test_chunk_sections_splits_long_sentence_without_losing_words(
+    n_tokens: int, chunk_size: int, overlap: int
+) -> None:
+    text = " ".join(f"token{i}" for i in range(n_tokens))
 
     chunks = chunk_sections(
         [Section(name="Long", text=text)],
         "paper-1",
-        chunk_size_tokens=6,
-        overlap_tokens=2,
+        chunk_size_tokens=chunk_size,
+        overlap_tokens=overlap,
     )
 
     assert len(chunks) >= 3
-    assert all(chunk["token_count"] <= 6 for chunk in chunks)
-    assert chunks[0]["text"].split()[-2:] == chunks[1]["text"].split()[:2]
+    assert all(chunk["token_count"] <= chunk_size for chunk in chunks)
+    assert chunks[0]["text"].split()[-overlap:] == chunks[1]["text"].split()[:overlap]
+    seen_words = {word for chunk in chunks for word in chunk["text"].split()}
+    assert seen_words == set(text.split())
 
 
 def test_chunk_sections_does_not_emit_overlap_only_tail() -> None:
@@ -91,19 +106,6 @@ def test_build_paper_text_weights_title() -> None:
     assert text.count("A Useful Paper") == 2
     assert "This is the abstract." in text
     assert "Conclusion\nStrong results." in text
-
-
-def test_fake_embedder_is_deterministic_and_normalized() -> None:
-    embedder = FakeEmbedder(dim=6)
-
-    first = embedder.embed_query("same text")
-    second = embedder.embed_query("same text")
-    other = embedder.embed_query("other text")
-
-    assert first.shape == (6,)
-    assert first.tolist() == second.tolist()
-    assert first.tolist() != other.tolist()
-    assert round(float((first**2).sum()), 6) == 1.0
 
 
 def test_embedding_registry_version_bump_logic(tmp_path: Path) -> None:
@@ -172,27 +174,15 @@ def test_sentence_transformer_embed_texts_empty_input_returns_empty_array() -> N
     assert result.shape == (0, 4)
 
 
-def test_sentence_transformer_target_dim_must_be_positive() -> None:
-    class Model:
-        def encode(self, texts: list[str], **_: object) -> np.ndarray:
-            return np.asarray([[1.0, 2.0] for _text in texts], dtype=np.float32)
+@pytest.mark.parametrize(
+    ("target_dim", "message"),
+    [(0, "must be positive"), (5, "exceeds embedding dim")],
+)
+def test_sentence_transformer_target_dim_validation(target_dim: int, message: str) -> None:
+    embedder = SentenceTransformerEmbedder("fake-model", target_dim=target_dim)
+    embedder._model = _TwoDimensionalModel()
 
-    embedder = SentenceTransformerEmbedder("fake-model", target_dim=0)
-    embedder._model = Model()
-
-    with pytest.raises(ValueError, match="must be positive"):
-        embedder.embed_texts(["x"])
-
-
-def test_sentence_transformer_target_dim_cannot_exceed_model_dim() -> None:
-    class Model:
-        def encode(self, texts: list[str], **_: object) -> np.ndarray:
-            return np.asarray([[1.0, 2.0] for _text in texts], dtype=np.float32)
-
-    embedder = SentenceTransformerEmbedder("fake-model", target_dim=5)
-    embedder._model = Model()
-
-    with pytest.raises(ValueError, match="exceeds embedding dim"):
+    with pytest.raises(ValueError, match=message):
         embedder.embed_texts(["x"])
 
 
@@ -206,6 +196,7 @@ def test_sentence_transformer_embed_query_delegates_to_embed_texts() -> None:
 
     vector = embedder.embed_query("hello")
 
+    assert vector.shape == (3,)
     assert vector.tolist() == pytest.approx([0.0, 0.6, 0.8])
 
 
@@ -252,49 +243,6 @@ def test_chunk_sections_zero_overlap_produces_disjoint_chunks() -> None:
 
     all_words = [word for chunk in chunks for word in chunk["text"].split()]
     assert all_words == text.split()  # no word repeated across a chunk boundary
-
-
-def test_chunk_sections_long_single_sentence_fills_overlap_room_without_losing_words() -> None:
-    # No sentence punctuation mid-text forces the whole section into one
-    # segment, exercising the room-filling branch that tops up a short
-    # overlap-only carryover with the next words instead of flushing early.
-    text = " ".join(
-        [
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-            "eleven",
-            "twelve",
-            "thirteen",
-            "fourteen",
-            "fifteen",
-            "sixteen",
-            "seventeen",
-            "eighteen",
-            "nineteen",
-            "twenty.",
-        ]
-    )
-
-    chunks = chunk_sections(
-        [Section(name="Body", text=text)],
-        "paper-1",
-        chunk_size_tokens=5,
-        overlap_tokens=3,
-    )
-
-    assert all(chunk["token_count"] <= 5 for chunk in chunks)
-    seen_words: list[str] = []
-    for chunk in chunks:
-        seen_words.extend(chunk["text"].split())
-    assert set(seen_words) == set(text.split())  # every word survives the split
 
 
 def test_build_paper_text_accepts_plain_string_sections() -> None:

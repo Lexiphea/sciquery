@@ -172,8 +172,19 @@ def test_run_self_consistency_main_rejects_invalid_mode(monkeypatch: pytest.Monk
 # --- profile_index_memory.py -------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        pytest.param(["--dim", "16", "--seed", "5"], (16, 5), id="explicit"),
+        pytest.param([], (768, 13), id="defaults"),
+    ],
+)
 def test_profile_index_memory_main_threads_args_and_writes_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    argv: list[str],
+    expected: tuple[int, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
 ) -> None:
     captured: dict[str, object] = {}
 
@@ -196,45 +207,30 @@ def test_profile_index_memory_main_threads_args_and_writes_report(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["profile_index_memory.py", "--dim", "16", "--seed", "5", "--reports-dir", str(tmp_path)],
+        ["profile_index_memory.py", *argv, "--reports-dir", str(tmp_path)],
     )
 
     profile_index_memory_module.main()
 
-    assert captured == {"dim": 16, "seed": 5}
+    assert captured == {"dim": expected[0], "seed": expected[1]}
     out_path = tmp_path / "index_memory_profile.md"
     assert out_path.exists()
     assert "| docs | dim |" in out_path.read_text(encoding="utf-8")
     assert str(out_path) in capsys.readouterr().out
 
 
-def test_profile_index_memory_main_defaults_dim_to_768(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    captured: dict[str, object] = {}
-
-    def _fake_profile(*, dim: int, seed: int) -> list[dict[str, float | int]]:
-        captured["dim"] = dim
-        return []
-
-    monkeypatch.setattr(profile_index_memory_module, "profile_index_memory", _fake_profile)
-    monkeypatch.setattr(sys, "argv", ["profile_index_memory.py", "--reports-dir", str(tmp_path)])
-
-    profile_index_memory_module.main()
-
-    assert captured["dim"] == 768
-
-
 def test_rss_mb_non_darwin_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(profile_index_memory_module, "platform", "darwin")
+    darwin = profile_index_memory_module.rss_mb()
     monkeypatch.setattr(profile_index_memory_module, "platform", "linux")
-    value = profile_index_memory_module.rss_mb()
-    assert value >= 0.0
+    linux = profile_index_memory_module.rss_mb()
+    assert linux == pytest.approx(darwin * 1024, rel=1e-3)
 
 
 # --- download_beir.py --------------------------------------------------------
 
 
-def test_validate_name_rejects_unknown_dataset() -> None:
+def test_dataset_url_rejects_unknown_dataset() -> None:
     with pytest.raises(ValueError, match="dataset must be one of"):
         download_beir_module.dataset_url("not-a-real-dataset")
 

@@ -359,8 +359,9 @@ def test_parser_raises_parse_timeout_on_slow_parse(monkeypatch, sample_pdf: Path
         return None
 
     monkeypatch.setattr(PyMuPdfParser, "_parse", slow_parse)
-    with pytest.raises(ParseTimeoutError):
+    with pytest.raises(ParseTimeoutError) as excinfo:
         PyMuPdfParser(timeout_seconds=0.02).parse(sample_pdf)
+    assert excinfo.value.failure_code == "parse_timeout"
 
 
 def test_parser_propagates_worker_thread_exception(monkeypatch, sample_pdf: Path) -> None:
@@ -372,15 +373,25 @@ def test_parser_propagates_worker_thread_exception(monkeypatch, sample_pdf: Path
         PyMuPdfParser(timeout_seconds=5).parse(sample_pdf)
 
 
-def test_heading_name_numbered_non_common_heading() -> None:
-    assert _heading_name("4 Ablation Study") == "Ablation Study"
-    # Too many words to plausibly be a heading.
-    assert (
-        _heading_name("4.2 Very Long Heading With Nine Different Words Overflowing Words Here")
-        is None
-    )
-    # A trailing period marks it as prose, not a heading.
-    assert _heading_name("4. Trailing period.") is None
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("4 Ablation Study", "Ablation Study"),
+        (
+            "4.2 Very Long Heading With Nine Different Words Overflowing Words Here",
+            None,
+        ),
+        ("4. Trailing period.", None),
+        ("Appendix", "Appendix"),
+        ("Appendix A: Proofs", "Appendix A"),
+        ("A Proof of Theorem 1", "Proof of Theorem 1"),
+        ("B. Additional Results", "Additional Results"),
+        ("A.1 Extra Lemma", "Extra Lemma"),
+        ("A short ordinary sentence.", None),
+    ],
+)
+def test_heading_name_numbered_non_common_heading(text: str, expected: str | None) -> None:
+    assert _heading_name(text) == expected
 
 
 def test_appendix_headings_end_references_section() -> None:
@@ -397,12 +408,6 @@ def test_appendix_headings_end_references_section() -> None:
         ]
     )
 
-    assert _heading_name("Appendix") == "Appendix"
-    assert _heading_name("Appendix A: Proofs") == "Appendix A"
-    assert _heading_name("A Proof of Theorem 1") == "Proof of Theorem 1"
-    assert _heading_name("B. Additional Results") == "Additional Results"
-    assert _heading_name("A.1 Extra Lemma") == "Extra Lemma"
-    assert _heading_name("A short ordinary sentence.") is None
     assert sections[0].name == "References"
     assert sections[0].text == "[1] Smith, J. 2020. A Real Paper. Journal."
 
@@ -703,7 +708,7 @@ def test_expand_numeric_marker_handles_reversed_and_mixed_ranges() -> None:
     assert _expand_numeric_marker("1,3-5,9") == [1, 3, 4, 5, 9]
 
 
-def test_marker_number_and_surname_helpers_on_empty_input() -> None:
+def test_marker_number_and_surname_helpers() -> None:
     assert _marker_number(None) is None
     assert _marker_number("") is None
     assert _first_author_surname([]) == ""
@@ -840,10 +845,19 @@ def test_first_and_crossref_year_helpers() -> None:
     assert _crossref_year({"issued": {"date-parts": [[2020]]}}) == 2020
 
 
-def test_resolver_crossref_error_falls_back_to_openalex_success() -> None:
+@pytest.mark.parametrize(
+    ("crossref_status", "crossref_payload"),
+    [
+        pytest.param(500, None, id="crossref-error"),
+        pytest.param(200, {"message": {"items": []}}, id="crossref-empty"),
+    ],
+)
+def test_resolver_crossref_miss_falls_back_to_openalex_success(
+    crossref_status: int, crossref_payload: dict | None
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.crossref.org":
-            return httpx.Response(500)
+            return httpx.Response(crossref_status, json=crossref_payload)
         return httpx.Response(
             200,
             json={
@@ -863,34 +877,29 @@ def test_resolver_crossref_error_falls_back_to_openalex_success() -> None:
     assert result["doi"] == "10.1234/deep.query"
 
 
-def test_resolver_crossref_empty_items_falls_back_to_openalex_success() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "api.crossref.org":
-            return httpx.Response(200, json={"message": {"items": []}})
-        return httpx.Response(
+@pytest.mark.parametrize(
+    ("crossref_status", "crossref_payload", "openalex_status", "openalex_payload"),
+    [
+        pytest.param(
             200,
-            json={
-                "results": [
-                    {
-                        "title": "Deep Query Systems",
-                        "doi": "10.1234/deep.query",
-                        "publication_year": 2020,
-                    }
-                ]
-            },
-        )
-
-    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
-    result = resolver.resolve(RawReference(raw_text="x", title="Deep Query Systems", year=2020))
-
-    assert result["doi"] == "10.1234/deep.query"
-
-
-def test_resolver_openalex_error_after_crossref_miss_returns_original() -> None:
+            {"message": {"items": []}},
+            500,
+            None,
+            id="openalex-error",
+        ),
+        pytest.param(500, None, 200, {"results": []}, id="openalex-empty"),
+    ],
+)
+def test_resolver_upstream_misses_return_original(
+    crossref_status: int,
+    crossref_payload: dict | None,
+    openalex_status: int,
+    openalex_payload: dict | None,
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.crossref.org":
-            return httpx.Response(200, json={"message": {"items": []}})
-        return httpx.Response(500)
+            return httpx.Response(crossref_status, json=crossref_payload)
+        return httpx.Response(openalex_status, json=openalex_payload)
 
     resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
     result = resolver.resolve(
@@ -904,19 +913,6 @@ def test_resolver_openalex_error_after_crossref_miss_returns_original() -> None:
         "year": 2021,
         "resolution_confidence": 0.0,
     }
-
-
-def test_resolver_crossref_error_and_openalex_empty_returns_original() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "api.crossref.org":
-            return httpx.Response(500)
-        return httpx.Response(200, json={"results": []})
-
-    resolver = ReferenceResolver(httpx.Client(transport=httpx.MockTransport(handler)))
-    result = resolver.resolve(RawReference(raw_text="x", title="Nothing Found", year=2015))
-
-    assert result["resolution_confidence"] == 0.0
-    assert result["title"] == "Nothing Found"
 
 
 def test_resolver_accepts_crossref_high_similarity() -> None:
@@ -1063,6 +1059,7 @@ def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
     from sqlalchemy import select
 
     from sciquery.models import ParserRun
+    from sciquery.parsing.pipeline import PARSER_REVISION
 
     factory = _parser_run_session()
     with factory() as session:
@@ -1075,7 +1072,7 @@ def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
     assert run.paper_id == "paper-1"
     assert run.parser_name == "pymupdf"
     assert run.fallback is False
-    assert run.parser_revision == "pymupdf-2026-07-29.3"
+    assert run.parser_revision == PARSER_REVISION
     assert run.input_sha256 and len(run.input_sha256) == 64
     assert run.output_hash and len(run.output_hash) == 64
     assert run.duration_ms is not None and run.duration_ms >= 0

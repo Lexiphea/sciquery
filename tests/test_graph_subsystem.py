@@ -434,7 +434,7 @@ def test_store_citations_persists_resolution_method(corpus_session: Session) -> 
     assert methods[None] is None  # unresolved reference stores no method
 
 
-def test_query_helpers(graph: NetworkXKnowledgeGraph) -> None:
+def test_influential_papers_and_similar_but_uncited(graph: NetworkXKnowledgeGraph) -> None:
     assert influential_papers(graph, ["p1", "p2"], top_n=1) == ["p3"]
     assert similar_but_uncited(graph, "p1") == ["p6"]
 
@@ -717,8 +717,7 @@ def test_influential_papers_falls_back_to_degree_centrality_on_pagerank_failure(
     monkeypatch.setattr(queries_module.nx, "pagerank", failing_pagerank)
 
     result = influential_papers(graph, ["p1", "p2"], top_n=2)
-    assert set(result) <= {"p1", "p2", "p3", "p4", "p5", "p6"}
-    assert result
+    assert result == ["p2", "p3"]
 
 
 # ---------------------------------------------------------------------------

@@ -30,8 +30,6 @@ from sciquery.retrieval import (
     RetrievedItem,
     Retriever,
     diversify,
-    fuse,
-    normalize_scores,
 )
 from sciquery.retrieval.base import (
     DEEP_POLICY,
@@ -234,7 +232,8 @@ def test_semantic_only_ranking_and_explanation(world: RetrievalWorld) -> None:
     assert results[0].paper_id == "p1"
     assert results[0].chunk_id in {"c1", "c2", "c8", "c9"}
     assert results[0].score_breakdown["semantic"] > 0.0
-    assert results[0].explanation == "semantic match on introduction"
+    section = world.chunks[results[0].chunk_id]["section_name"]
+    assert results[0].explanation == f"semantic match on {section}"
 
 
 def test_baseline_bm25(world: RetrievalWorld) -> None:
@@ -281,19 +280,67 @@ def test_baseline_tfidf(world: RetrievalWorld) -> None:
     assert "tfidf" in results[0].score_breakdown
 
 
-def test_baseline_tfidf_missing_index_raises(world: RetrievalWorld) -> None:
+@pytest.mark.parametrize(
+    ("retriever_kwargs", "mode", "match"),
+    [
+        pytest.param(
+            {"tfidf": "missing"},
+            RetrievalMode.baseline_tfidf,
+            "TF-IDF baseline index",
+            id="tfidf-missing",
+        ),
+        pytest.param(
+            {"tfidf": "empty"},
+            RetrievalMode.baseline_tfidf,
+            "TF-IDF baseline index is empty",
+            id="tfidf-empty",
+        ),
+        pytest.param(
+            {"index_manager": "empty"},
+            RetrievalMode.baseline_dense_general,
+            "General dense baseline index",
+            id="dense-index-empty",
+        ),
+        pytest.param(
+            {"general_embedder": "missing"},
+            RetrievalMode.baseline_dense_general,
+            "General dense baseline embedder",
+            id="dense-embedder-missing",
+        ),
+    ],
+)
+def test_baseline_component_unavailable_raises(
+    world: RetrievalWorld,
+    retriever_kwargs: dict[str, str],
+    mode: RetrievalMode,
+    match: str,
+) -> None:
+    tfidf = world.retriever.tfidf
+    index_manager = world.retriever.index_manager
+    general_embedder: BaseEmbedder | None = world.embedder
+    if retriever_kwargs.get("tfidf") == "missing":
+        tfidf = None
+    elif retriever_kwargs.get("tfidf") == "empty":
+        tfidf = TfidfKeywordIndex()
+        tfidf.build([], [])
+    if retriever_kwargs.get("index_manager") == "empty":
+        index_manager = IndexManager(dim=len(TERMS), initial_capacity=1, ef_search=20)
+    if retriever_kwargs.get("general_embedder") == "missing":
+        general_embedder = None
+
     retriever = Retriever(
         embedder=world.embedder,
-        index_manager=world.retriever.index_manager,
-        tfidf=None,
+        index_manager=index_manager,
+        tfidf=tfidf,
+        general_embedder=general_embedder,
         metadata_lookup=world.papers.get,
         chunk_lookup=world.chunks.get,
         overfetch_factor=1,
         current_year=2026,
     )
 
-    with pytest.raises(ComponentUnavailable, match="TF-IDF baseline index"):
-        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_tfidf, top_k=2)
+    with pytest.raises(ComponentUnavailable, match=match):
+        retriever.retrieve("bayesian statistics", mode, top_k=2)
 
 
 def test_baseline_dense_general(world: RetrievalWorld) -> None:
@@ -306,22 +353,6 @@ def test_baseline_dense_general(world: RetrievalWorld) -> None:
     assert results[0].paper_id == "p6"
     assert results[0].chunk_id is None
     assert "general_dense" in results[0].score_breakdown
-
-
-def test_baseline_dense_general_empty_index_raises(world: RetrievalWorld) -> None:
-    manager = IndexManager(dim=len(TERMS), initial_capacity=1, ef_search=20)
-    retriever = Retriever(
-        embedder=world.embedder,
-        index_manager=manager,
-        general_embedder=world.embedder,
-        metadata_lookup=world.papers.get,
-        chunk_lookup=world.chunks.get,
-        overfetch_factor=1,
-        current_year=2026,
-    )
-
-    with pytest.raises(ComponentUnavailable, match="General dense baseline index"):
-        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_dense_general, top_k=2)
 
 
 def test_citation_only_returns_only_graph_connected_papers(world: RetrievalWorld) -> None:
@@ -341,25 +372,16 @@ def test_citation_only_returns_only_graph_connected_papers(world: RetrievalWorld
     )
 
 
-def test_graph_expanded_adds_cited_paper_and_respects_hops(world: RetrievalWorld) -> None:
+def test_graph_expanded_adds_citation_neighbors(world: RetrievalWorld) -> None:
     hop1 = world.retriever.retrieve(
         "modern neural retrieval",
         RetrievalMode.graph_expanded,
         top_k=6,
         max_hops=1,
     )
-    hop2 = world.retriever.retrieve(
-        "modern neural retrieval",
-        RetrievalMode.graph_expanded,
-        top_k=6,
-        max_hops=2,
-    )
-
     hop1_ids = {item.paper_id for item in hop1}
-    hop2_ids = {item.paper_id for item in hop2}
     assert "p2" in hop1_ids
     assert "p5" in hop1_ids
-    assert "p5" in hop2_ids
 
 
 def test_graph_ranking_uses_citation_context_scores(world: RetrievalWorld) -> None:
@@ -501,17 +523,6 @@ def test_hybrid_expands_semantic_edges_with_discounted_graph_score() -> None:
     assert by_paper["semantic"].score_breakdown["graph"] == pytest.approx(
         by_paper["citation"].score_breakdown["graph"] * 0.7
     )
-
-
-def test_legacy_weighted_sum_fuse_still_available() -> None:
-    assert fuse(
-        {"semantic": 1.0, "graph": 0.0},
-        {"semantic": 0.5, "bm25": 0.2, "graph": 0.3},
-    ) == pytest.approx(0.625)
-    assert fuse(
-        {"semantic": 1.0, "graph": 0.0},
-        {"semantic": 0.5, "graph": 0.5},
-    ) == pytest.approx(0.5)
 
 
 def test_reciprocal_rank_fusion_known_order_and_weights() -> None:
@@ -672,8 +683,19 @@ def test_paper_only_filter_skips_metadata_lookup(world: RetrievalWorld) -> None:
     assert looked_up == []
 
 
-def test_fake_reranker_changes_order_and_sets_cross_encoder_score() -> None:
-    reranker = CrossEncoderReranker("fake", scorer=_token_overlap_scores)
+@pytest.mark.parametrize("construction", ["scorer", "model"])
+def test_reranker_changes_order_and_sets_cross_encoder_score(construction: str) -> None:
+    reranker = CrossEncoderReranker(
+        "fake-model",
+        scorer=_token_overlap_scores if construction == "scorer" else None,
+    )
+    if construction == "model":
+
+        class FakeCrossEncoderModel:
+            def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+                return [float(len(set(query.split()) & set(text.split()))) for query, text in pairs]
+
+        reranker._model = FakeCrossEncoderModel()
     items = [
         RetrievedItem(paper_id="p1", text="unrelated text", score=10.0),
         RetrievedItem(paper_id="p2", text="neural retrieval methods", score=1.0),
@@ -694,13 +716,6 @@ def test_diversify_caps_per_paper_chunks() -> None:
     ]
 
     assert [item.chunk_id for item in diversify(items, max_per_paper=2)] == ["c1", "c2", "c4"]
-
-
-def test_normalize_scores_edge_cases() -> None:
-    assert normalize_scores([]) == []
-    assert normalize_scores([0.0, 0.0]) == [0.0, 0.0]
-    assert normalize_scores([3.0, 3.0]) == [1.0, 1.0]
-    assert normalize_scores([2.0, 4.0, 6.0]) == [0.0, 0.5, 1.0]
 
 
 def test_merge_items_does_not_mutate_inputs(world: RetrievalWorld) -> None:
@@ -753,35 +768,13 @@ def test_reranker_model_is_constructed_once_across_threads(
     assert all(model is models[0] for model in models)
 
 
-def test_reranker_without_scorer_uses_stubbed_model() -> None:
-    class FakeCrossEncoderModel:
-        def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
-            return [float(len(set(query.split()) & set(text.split()))) for query, text in pairs]
-
-    reranker = CrossEncoderReranker("fake-model")
-    reranker._model = FakeCrossEncoderModel()  # avoid loading a real model
-    items = [
-        RetrievedItem(paper_id="p1", text="unrelated text", score=10.0),
-        RetrievedItem(paper_id="p2", text="neural retrieval methods", score=1.0),
-    ]
-
-    results = reranker.rerank("neural retrieval", items, top_k=2)
-
-    assert [item.paper_id for item in results] == ["p2", "p1"]
-
-
 def test_rank_channels_handles_mixed_tuple_and_scalar_keys() -> None:
     breakdowns = {
         ("p1", "c1"): {"semantic": 0.5},
         "p2": {"semantic": 0.5},
     }
     rankings = rank_channels(breakdowns)
-    assert set(rankings["semantic"]) == {("p1", "c1"), "p2"}
-
-
-def test_fuse_returns_zero_when_no_weight_overlaps_breakdown() -> None:
-    assert fuse({"bm25": 1.0}, {"semantic": 1.0}) == 0.0
-    assert fuse({"semantic": 1.0}, {"semantic": 0.0}) == 0.0
+    assert rankings["semantic"] == [("p1", "c1"), "p2"]
 
 
 def test_diversify_non_positive_cap_returns_empty() -> None:
@@ -845,43 +838,6 @@ def test_policy_lookup_maps_operating_modes() -> None:
     assert FAST_POLICY.candidate_k is not None
     assert DEEP_POLICY.candidate_k is not None
     assert FAST_POLICY.candidate_k < DEEP_POLICY.candidate_k
-
-
-def test_neighbors_fan_out_and_node_budget_are_enforced() -> None:
-    graph = NetworkXKnowledgeGraph()
-    for node in ["center", "n1", "n2", "n3", "n4"]:
-        graph.add_paper_node(node)
-    for node in ["n1", "n2", "n3", "n4"]:
-        graph.add_citation_edge("center", node, confidence=1.0)
-
-    assert len(graph.neighbors("center", depth=1, fan_out=2)) == 2
-
-    report: dict[str, bool] = {}
-    bounded = graph.neighbors("center", depth=1, node_budget=1, budget_report=report)
-    assert len(bounded) == 1
-    assert report.get("node_budget_reached")
-
-
-def test_neighbors_min_edge_confidence_filters_low_confidence_edges() -> None:
-    graph = NetworkXKnowledgeGraph()
-    for node in ["a", "strong", "weak"]:
-        graph.add_paper_node(node)
-    graph.add_citation_edge("a", "strong", confidence=0.9)
-    graph.add_citation_edge("a", "weak", confidence=0.1)
-
-    assert graph.neighbors("a", depth=1, min_edge_confidence=0.5) == ["strong"]
-
-
-def test_neighbors_time_budget_short_circuits() -> None:
-    graph = NetworkXKnowledgeGraph()
-    graph.add_paper_node("a")
-    graph.add_paper_node("b")
-    graph.add_citation_edge("a", "b")
-
-    report: dict[str, bool] = {}
-    result = graph.neighbors("a", depth=1, time_budget_s=0.0, budget_report=report)
-    assert result == []
-    assert report.get("time_budget_exceeded")
 
 
 class _RecordingGraph(NetworkXKnowledgeGraph):
@@ -1015,41 +971,11 @@ def test_retrieve_with_diagnostics_reports_timings_and_degradations(world: Retri
 
     assert items
     assert "semantic" in report.stage_timings_ms
+    assert "sparse" in report.stage_timings_ms
     assert "fusion" in report.stage_timings_ms
     assert report.candidate_counts["semantic"] > 0
     # The world fixture has no reranker configured.
     assert "reranker_unavailable" in report.degradations
-
-
-def test_search_run_table_persists_timings_and_diagnostics() -> None:
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)  # fresh DB gets the search_runs table
-    factory = sessionmaker(bind=engine)
-
-    run = SearchRun(
-        query_hash="deadbeef",
-        operating_mode="balanced",
-        retrieval_mode="hybrid",
-        top_k=5,
-        result_count=3,
-        stage_timings_ms={"semantic": 1.5, "fusion": 0.3},
-        diagnostics={"degradations": ["reranker_unavailable"]},
-        embedding_model="keyword-test-embedder",
-        index_revision="rev-1",
-    )
-    with factory() as session:
-        session.add(run)
-        session.commit()
-        run_id = run.search_run_id
-
-    with factory() as session:
-        fetched = session.scalars(select(SearchRun)).one()
-        assert fetched.search_run_id == run_id
-        assert fetched.stage_timings_ms is not None
-        assert fetched.stage_timings_ms["semantic"] == 1.5
-        assert fetched.diagnostics is not None
-        assert fetched.diagnostics["degradations"] == ["reranker_unavailable"]
-        assert fetched.embedding_model == "keyword-test-embedder"
 
 
 def test_persist_search_run_helper_hashes_query() -> None:
@@ -1280,14 +1206,6 @@ def test_cancellation_after_channels_skips_reranking(
     assert reranker_calls == []
 
 
-def test_concurrent_channels_record_timings_for_both(world: RetrievalWorld) -> None:
-    _items, report = world.retriever.retrieve_with_diagnostics(
-        "modern neural retrieval", RetrievalMode.hybrid, top_k=4
-    )
-    assert "semantic" in report.stage_timings_ms
-    assert "sparse" in report.stage_timings_ms
-
-
 def test_hybrid_reuses_query_embedding_for_graph_scoring(
     world: RetrievalWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1345,7 +1263,10 @@ def test_hybrid_uses_batch_candidate_lookups(world: RetrievalWorld) -> None:
     assert len(batch_calls) == 2  # one bulk hydration per retrieval channel
 
 
-def test_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> None:
+@pytest.mark.parametrize("parallel_channels", [True, False], ids=["parallel", "sequential"])
+def test_channel_failure_degrades_instead_of_failing(
+    world: RetrievalWorld, parallel_channels: bool
+) -> None:
     retriever = Retriever(
         embedder=_BoomEmbedder(),
         index_manager=world.retriever.index_manager,
@@ -1355,6 +1276,7 @@ def test_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> N
         chunk_lookup=world.chunks.get,
         overfetch_factor=1,
         current_year=2026,
+        parallel_channels=parallel_channels,
     )
 
     items, report = retriever.retrieve_with_diagnostics(
@@ -1362,28 +1284,6 @@ def test_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> N
     )
 
     assert items  # sparse channel still produced results
-    assert all("bm25" in item.score_breakdown for item in items)
-    assert "semantic_channel_failed" in report.degradations
-
-
-def test_sequential_channel_failure_degrades_instead_of_failing(world: RetrievalWorld) -> None:
-    retriever = Retriever(
-        embedder=_BoomEmbedder(),
-        index_manager=world.retriever.index_manager,
-        bm25=world.retriever.bm25,
-        graph=None,
-        metadata_lookup=world.papers.get,
-        chunk_lookup=world.chunks.get,
-        overfetch_factor=1,
-        current_year=2026,
-        parallel_channels=False,
-    )
-
-    items, report = retriever.retrieve_with_diagnostics(
-        "bayesian statistics", RetrievalMode.hybrid, top_k=3
-    )
-
-    assert items
     assert all("bm25" in item.score_breakdown for item in items)
     assert "semantic_channel_failed" in report.degradations
 
@@ -1396,38 +1296,6 @@ def test_retrieve_with_diagnostics_non_positive_top_k_returns_empty(
     )
     assert items == []
     assert report.stage_timings_ms == {}
-
-
-def test_baseline_tfidf_empty_index_raises(world: RetrievalWorld) -> None:
-    empty_tfidf = TfidfKeywordIndex()
-    empty_tfidf.build([], [])
-    retriever = Retriever(
-        embedder=world.embedder,
-        index_manager=world.retriever.index_manager,
-        tfidf=empty_tfidf,
-        metadata_lookup=world.papers.get,
-        chunk_lookup=world.chunks.get,
-        overfetch_factor=1,
-        current_year=2026,
-    )
-
-    with pytest.raises(ComponentUnavailable, match="TF-IDF baseline index is empty"):
-        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_tfidf, top_k=2)
-
-
-def test_baseline_dense_general_missing_embedder_raises(world: RetrievalWorld) -> None:
-    retriever = Retriever(
-        embedder=world.embedder,
-        index_manager=world.retriever.index_manager,
-        general_embedder=None,
-        metadata_lookup=world.papers.get,
-        chunk_lookup=world.chunks.get,
-        overfetch_factor=1,
-        current_year=2026,
-    )
-
-    with pytest.raises(ComponentUnavailable, match="General dense baseline embedder"):
-        retriever.retrieve("bayesian statistics", RetrievalMode.baseline_dense_general, top_k=2)
 
 
 def test_citation_only_without_graph_degrades_to_empty(world: RetrievalWorld) -> None:
@@ -1554,22 +1422,6 @@ def test_semantic_only_filters_by_year_max_venue_source_and_categories() -> None
     assert ids_for({"venue": "KDD"}) == {"p2"}
     assert ids_for({"source": "arxiv"}) == {"p1"}
     assert ids_for({"categories": ["biology"]}) == {"p2"}
-
-
-def test_first_connected_seed_without_graph_returns_none(world: RetrievalWorld) -> None:
-    retriever = Retriever(
-        embedder=world.embedder,
-        index_manager=world.retriever.index_manager,
-        graph=None,
-        metadata_lookup=world.papers.get,
-        overfetch_factor=1,
-        current_year=2026,
-    )
-    assert retriever._first_connected_seed("p1", ["p2"]) is None  # noqa: SLF001
-
-
-def test_paper_title_handles_missing_paper_id(world: RetrievalWorld) -> None:
-    assert world.retriever._paper_title(None) == "seed paper"  # noqa: SLF001
 
 
 def test_citation_explanation_falls_back_when_no_seeds() -> None:

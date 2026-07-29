@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { UploadResult } from "../frontend/types.js";
 import { wireDropzone } from "../frontend/upload.js";
 
@@ -35,8 +35,6 @@ const STAGE_EVENTS = ["parsing", "metadata", "enriching", "storing", "indexing"]
 );
 
 describe("PDF upload", () => {
-  beforeEach(() => vi.restoreAllMocks());
-
   it("rejects a non-PDF before contacting the server", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

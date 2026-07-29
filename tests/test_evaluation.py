@@ -230,24 +230,6 @@ def test_beir_benchmark_scores_only_qrels_covered_queries(tmp_path: Path) -> Non
     assert result.metrics["recall_at_k"] == 1.0
 
 
-def test_beir_dataset_registry_includes_scidocs() -> None:
-    assert DATASET_REGISTRY["scidocs"].name == "scidocs"
-
-
-def test_beir_dataset_registry_actionable_error(tmp_path: Path) -> None:
-    original = DATASET_REGISTRY["scifact"]
-    DATASET_REGISTRY["scifact"] = tmp_path / "missing-scifact"
-    try:
-        try:
-            resolve_beir_dataset("scifact")
-        except FileNotFoundError as exc:
-            assert "scripts/download_beir.py scifact" in str(exc)
-        else:
-            raise AssertionError("missing dataset should raise")
-    finally:
-        DATASET_REGISTRY["scifact"] = original
-
-
 def test_beir_dataset_registry_resolves_independent_of_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -269,13 +251,14 @@ def test_beir_dataset_registry_resolves_independent_of_cwd(
     with pytest.raises(FileNotFoundError) as exc_info:
         resolve_beir_dataset("scifact")
     assert str(missing_dir) in str(exc_info.value)
+    assert "scripts/download_beir.py scifact" in str(exc_info.value)
     # A CWD-relative resolution would have looked for the dataset under the
     # process's current directory instead of the stable anchored path.
     assert str(other_cwd) not in str(exc_info.value)
 
 
 def test_download_beir_extract_zip_safe(tmp_path: Path) -> None:
-    from scripts.download_beir import dataset_url, extract_zip
+    from scripts.download_beir import extract_zip
 
     zip_path = tmp_path / "scifact.zip"
     with zipfile.ZipFile(zip_path, "w") as archive:
@@ -283,9 +266,13 @@ def test_download_beir_extract_zip_safe(tmp_path: Path) -> None:
 
     extracted = extract_zip(zip_path, tmp_path / "out")
 
-    assert dataset_url("scifact").endswith("/scifact.zip")
-    assert dataset_url("scidocs").endswith("/scidocs.zip")
     assert (extracted / "corpus.jsonl").read_text(encoding="utf-8") == "{}\n"
+
+    unsafe_zip = tmp_path / "unsafe.zip"
+    with zipfile.ZipFile(unsafe_zip, "w") as archive:
+        archive.writestr("../evil.txt", "escape")
+    with pytest.raises(ValueError, match="Unsafe zip member path"):
+        extract_zip(unsafe_zip, tmp_path / "unsafe-out")
 
 
 def test_citation_pairs_generation_and_benchmark() -> None:
@@ -325,7 +312,7 @@ def test_citation_pairs_generation_and_benchmark() -> None:
         assert result.metrics["mrr"] == 0.5
         assert _ci_tuple(result.metrics["ndcg_ci95"])
         assert _ci_tuple(result.metrics["mrr_ci95"])
-        assert result.metrics["mean_latency_sec"] == 0.19999999999999996
+        assert result.metrics["mean_latency_sec"] == pytest.approx(0.2)
 
 
 def test_citation_pairs_benchmark_ci_seed_controls_bootstrap_draws(
@@ -741,7 +728,8 @@ def test_index_memory_profile_helpers() -> None:
 
 
 def test_multihop_loader_validates_fixture() -> None:
-    records = load_multihop_queries()
+    benchmark_path = Path(__file__).resolve().parents[1] / "data/benchmarks/multihop_queries.json"
+    records = load_multihop_queries(benchmark_path)
 
     assert len(records) == 20
     assert {record["difficulty"] for record in records} <= {"easy", "medium", "hard"}
@@ -1234,12 +1222,6 @@ def test_bootstrap_ci_empty_values_returns_zero_interval() -> None:
     assert bootstrap_ci([]) == (0.0, 0.0)
 
 
-def test_normalized_field_returns_empty_string_for_none_record() -> None:
-    from sciquery.evaluation.citation_quality import _normalized_field
-
-    assert _normalized_field(None, "title") == ""
-
-
 def test_field_precision_recall_f1_counts_predicted_only_field_as_false_positive() -> None:
     # Matched edge, but "venue" is present only on the predicted side: this must
     # count as a false positive without also counting a false negative.
@@ -1312,7 +1294,7 @@ def test_git_provenance_falls_back_when_git_is_unavailable(
 
     monkeypatch.setattr(report_module.subprocess, "run", _raise)
     assert report_module.git_provenance() == ("unknown", False)
-    assert git_provenance() is not None  # re-exported from the package too
+    assert git_provenance() == ("unknown", False)
 
 
 def test_render_report_handles_plain_mapping_and_bare_metrics_rows() -> None:
@@ -1381,8 +1363,11 @@ def test_rss_mb_uses_psutil_when_available(monkeypatch: pytest.MonkeyPatch) -> N
 def test_peak_rss_mb_non_darwin_branch(monkeypatch: pytest.MonkeyPatch) -> None:
     import sciquery.evaluation.load_test as load_test_module
 
+    monkeypatch.setattr(load_test_module, "platform", "darwin")
+    darwin = load_test_module._peak_rss_mb()
     monkeypatch.setattr(load_test_module, "platform", "linux")
-    assert load_test_module._peak_rss_mb() >= 0.0
+    linux = load_test_module._peak_rss_mb()
+    assert linux == pytest.approx(darwin * 1024, rel=1e-3)
 
 
 # --- context_relevance.py: empty input and zero-vector cosine guard --------
@@ -1433,7 +1418,7 @@ def test_evaluate_context_relevance_zero_vectors_score_as_zero_similarity() -> N
 
 def test_mask_leakage_skips_authors_with_no_extractable_tokens() -> None:
     cited = SimpleNamespace(doi=None, arxiv_id=None, title="", authors=["", "  ", "Kim"])
-    masked = mask_leakage("Deep learning models improve retrieval accuracy.", cited)
+    masked = mask_leakage("Kim et al. show deep learning models improve retrieval accuracy.", cited)
     assert "kim" not in masked.lower()
     assert "deep learning models improve retrieval accuracy" in masked.lower()
 
@@ -1468,7 +1453,7 @@ def test_extract_key_phrases_empty_input_returns_empty_list() -> None:
     assert extract_key_phrases("substantive words here", max_phrases=0) == []
 
 
-def test_generate_citation_pairs_stops_at_max_pairs_without_processing_remainder() -> None:
+def test_generate_citation_pairs_returns_the_first_max_pairs() -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as session:

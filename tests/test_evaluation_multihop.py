@@ -59,17 +59,10 @@ def test_load_multihop_queries_rejects_invalid_difficulty(tmp_path: Path) -> Non
         load_multihop_queries(path)
 
 
-def test_load_multihop_queries_rejects_non_list_capabilities(tmp_path: Path) -> None:
+@pytest.mark.parametrize("value", ["multi_hop", []], ids=["non-list", "empty"])
+def test_load_multihop_queries_rejects_invalid_capabilities(tmp_path: Path, value: object) -> None:
     record = _base_record()
-    record["expected_capabilities"] = "multi_hop"
-    path = _write(tmp_path, [record])
-    with pytest.raises(ValueError, match="non-empty list"):
-        load_multihop_queries(path)
-
-
-def test_load_multihop_queries_rejects_empty_capabilities(tmp_path: Path) -> None:
-    record = _base_record()
-    record["expected_capabilities"] = []
+    record["expected_capabilities"] = value
     path = _write(tmp_path, [record])
     with pytest.raises(ValueError, match="non-empty list"):
         load_multihop_queries(path)
@@ -83,19 +76,13 @@ def test_load_multihop_queries_rejects_invalid_capability_names(tmp_path: Path) 
         load_multihop_queries(path)
 
 
+@pytest.mark.parametrize("value", ["   ", 123], ids=["blank", "non-string"])
 @pytest.mark.parametrize("field", ["id", "query", "topic", "notes"])
-def test_load_multihop_queries_rejects_blank_string_fields(tmp_path: Path, field: str) -> None:
+def test_load_multihop_queries_rejects_invalid_string_fields(
+    tmp_path: Path, field: str, value: object
+) -> None:
     record = _base_record()
-    record[field] = "   "
-    path = _write(tmp_path, [record])
-    with pytest.raises(ValueError, match=f"{field} must be a non-empty string"):
-        load_multihop_queries(path)
-
-
-@pytest.mark.parametrize("field", ["id", "query", "topic", "notes"])
-def test_load_multihop_queries_rejects_non_string_fields(tmp_path: Path, field: str) -> None:
-    record = _base_record()
-    record[field] = 123
+    record[field] = value
     path = _write(tmp_path, [record])
     with pytest.raises(ValueError, match=f"{field} must be a non-empty string"):
         load_multihop_queries(path)
