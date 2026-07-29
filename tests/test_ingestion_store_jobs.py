@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import sciquery.ingestion.store as store
+from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.ingestion import IngestionJobRunner, find_duplicate, upsert_paper
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.jobs import (
@@ -95,6 +96,12 @@ def test_upsert_preserves_identifier_case_on_new_paper() -> None:
         assert paper.arxiv_id_key == "math.gt/0309136"
 
 
+def test_empty_normalized_identifiers_are_absent() -> None:
+    assert normalize_doi("doi:") is None
+    assert normalize_doi("https://doi.org/") is None
+    assert normalize_arxiv("arxiv:") is None
+
+
 def test_untrusted_arxiv_identifier_is_not_a_duplicate_key() -> None:
     factory = session_factory()
     with factory() as session:
@@ -113,6 +120,33 @@ def test_untrusted_arxiv_identifier_is_not_a_duplicate_key() -> None:
         assert untrusted.paper_id != trusted.paper_id
         assert untrusted.arxiv_id == "2501.12345"
         assert untrusted.arxiv_id_key is None
+
+
+def test_reupload_preserves_unkeyed_existing_identifiers() -> None:
+    factory = session_factory()
+    with factory() as session:
+        existing = Paper(
+            title="Existing identifiers",
+            doi="10.5555/existing",
+            arxiv_id="2501.12345",
+            doi_key=None,
+            arxiv_id_key=None,
+            pdf_hash="same-pdf",
+        )
+        session.add(existing)
+        session.commit()
+
+        reuploaded = upsert_paper(
+            session,
+            PaperMetadata(title="Re-uploaded"),
+            pdf_hash="same-pdf",
+            dedupe_identifiers=(None, None),
+        )
+        session.commit()
+
+        assert reuploaded.paper_id == existing.paper_id
+        assert reuploaded.doi == "10.5555/existing"
+        assert reuploaded.arxiv_id == "2501.12345"
 
 
 def test_explicit_identifier_promotes_same_pdf_untrusted_identifier() -> None:

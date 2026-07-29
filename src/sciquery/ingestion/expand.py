@@ -44,7 +44,7 @@ EXPANSION_SOURCE = "expand"
 MetadataFetcher = Callable[[list[str]], list[PaperMetadata]]
 
 
-def _normalize_arxiv(value: str) -> str:
+def _normalize_arxiv(value: str) -> str | None:
     return normalize_arxiv(value)
 
 
@@ -168,7 +168,9 @@ def _corpus_identifiers(session: Session) -> tuple[set[str], set[str]]:
     for paper in session.scalars(select(Paper)):
         for value in (paper.arxiv_id_key, *(paper.external_ids or {}).values()):
             if value and _looks_like_arxiv(str(value)):
-                arxiv_bases.add(_normalize_arxiv(str(value)))
+                key = _normalize_arxiv(str(value))
+                if key is not None:
+                    arxiv_bases.add(key)
         if paper.doi_key:
             dois.add(paper.doi_key)
     return arxiv_bases, dois
@@ -210,6 +212,8 @@ def discover_expansion_candidates(
         arxiv_id = extract_arxiv_id(raw)
         if arxiv_id is not None:
             key = _normalize_arxiv(arxiv_id)
+            if key is None:
+                continue
             if key in existing_arxiv:
                 continue
             arxiv_citers.setdefault(key, set()).add(citation.citing_paper_id)
@@ -218,6 +222,8 @@ def discover_expansion_candidates(
         doi = citation.doi or extract_doi(raw)
         if doi is not None:
             key = normalize_doi(doi)
+            if key is None:
+                continue
             if key in existing_doi:
                 continue
             doi_citers.setdefault(key, set()).add(citation.citing_paper_id)
@@ -250,10 +256,17 @@ def fetch_arxiv_metadata_by_ids(
         return []
     query = " OR ".join(f"id:{arxiv_id}" for arxiv_id in arxiv_ids)
     fetched = arxiv_adapter.search(query, len(arxiv_ids))
-    by_id = {_normalize_arxiv(meta.arxiv_id): meta for meta in fetched if meta.arxiv_id}
+    by_id = {
+        key: meta
+        for meta in fetched
+        if meta.arxiv_id and (key := _normalize_arxiv(meta.arxiv_id)) is not None
+    }
     ordered: list[PaperMetadata] = []
     for arxiv_id in arxiv_ids:
-        meta = by_id.get(_normalize_arxiv(arxiv_id))
+        key = _normalize_arxiv(arxiv_id)
+        if key is None:
+            continue
+        meta = by_id.get(key)
         if meta is not None:
             ordered.append(meta)
     return ordered
