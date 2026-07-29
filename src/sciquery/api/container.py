@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import httpx
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -491,18 +492,23 @@ class AppState:
             if (chunk := by_chunk_id.get(chunk_id) or by_embedding_id.get(chunk_id)) is not None
         }
 
-    def adapter_for(self, source: str) -> BaseSourceAdapter:
+    def adapter_for(self, source: str, *, client: httpx.Client | None = None) -> BaseSourceAdapter:
+        """Build the adapter for ``source``.
+
+        ``client`` lets a caller own the HTTP client lifetime (and its timeout)
+        for the adapters it constructs here; configured adapters keep their own.
+        """
         configured = self.source_adapters.get(source)
         if configured is not None:
             return configured() if callable(configured) else configured
         if source == "arxiv":
-            return ArxivAdapter()
+            return ArxivAdapter(client=client)
         if source == "semantic_scholar":
-            return SemanticScholarAdapter(settings=self.settings)
+            return SemanticScholarAdapter(client=client, settings=self.settings)
         if source == "crossref":
-            return CrossrefAdapter()
+            return CrossrefAdapter(client=client)
         if source == "openalex":
-            return OpenAlexAdapter()
+            return OpenAlexAdapter(client=client)
         if source in {"local", "local_pdf"}:
             return LocalPdfAdapter(Path(self.settings.data_dir))
         msg = f"Unsupported ingestion source: {source}"

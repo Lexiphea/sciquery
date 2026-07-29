@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
 from fastapi import HTTPException
@@ -33,10 +34,11 @@ from sciquery.api.routes.ingest import (
 )
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
+from sciquery.ingestion import ArxivAdapter, CrossrefAdapter, OpenAlexAdapter
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.expand import EXPANSION_SOURCE, ExpansionAdapter
 from sciquery.ingestion.pipeline import group_chunks_by_paper, paper_index_text
-from sciquery.models import Base, Chunk, Citation, IngestionJob, Paper
+from sciquery.models import Base, Chunk, Citation, IngestionJob, Paper, SourceRecord
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.schemas import PaperMetadata
 
@@ -255,6 +257,149 @@ def test_upload_stream_reports_each_stage_and_the_upload_result(api_world: ApiWo
     # Re-uploading the same bytes dedupes onto the paper the stream created.
     assert streamed_result["paper_id"] == plain.json()["paper_id"]
     assert streamed_result["chunks"] == plain.json()["chunks"]
+
+
+def test_upload_enriches_arxiv_metadata_and_reports_sse_stage(api_world: ApiWorld) -> None:
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>https://arxiv.org/abs/2501.12345v2</id>
+        <title>Canonical API Title</title>
+        <summary>Canonical external abstract.</summary>
+        <published>2025-01-02T00:00:00Z</published>
+        <updated>2025-02-03T00:00:00Z</updated>
+        <author><name>API Author</name></author>
+        <category term="cs.IR" />
+        <link href="https://arxiv.org/pdf/2501.12345v2" title="pdf"
+              type="application/pdf" />
+      </entry>
+    </feed>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["search_query"] == "id:2501.12345"
+        return httpx.Response(200, text=xml)
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["arxiv"] = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Parsed PDF Title",
+        authors=["Parsed Author"],
+        arxiv_id="2501.12345",
+        sections=[Section(name="Abstract", text="Parsed abstract.")],
+    )
+    pdf_path = api_world.tmp_path / "arxiv-stamped.pdf"
+    _write_pdf(pdf_path, "Parsed PDF Title")
+
+    stream = api_world.client.post(
+        "/ingest/upload/stream",
+        data={"title": "User-Supplied Title"},
+        files={"file": ("arxiv-stamped.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+
+    assert stream.status_code == 200
+    events = _read_sse(stream.iter_lines())
+    assert [event["stage"] for name, event in events if name == "stage"] == [
+        "parsing",
+        "metadata",
+        "enriching",
+        "storing",
+        "indexing",
+    ]
+    paper_id = events[-1][1]["paper_id"]
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, paper_id)
+        assert paper is not None
+        assert paper.title == "User-Supplied Title"
+        assert paper.abstract == "Canonical external abstract."
+        assert paper.authors == ["API Author"]
+        assert paper.year == 2025
+        assert paper.keywords == ["cs.IR"]
+        # Enrichment describes the paper; it must not relabel how it arrived.
+        assert paper.source == "upload"
+        source_record = session.scalar(
+            select(SourceRecord).where(SourceRecord.paper_id == paper_id)
+        )
+        assert source_record is not None
+        assert (source_record.adapter_revision or "").startswith("arxiv")
+        assert source_record.raw_payload is not None
+
+
+def test_upload_doi_enrichment_falls_back_to_openalex(api_world: ApiWorld) -> None:
+    work = {
+        "id": "https://openalex.org/W1",
+        "doi": "https://doi.org/10.5555/fallback",
+        "title": "OpenAlex Canonical Title",
+        "abstract_inverted_index": {"Fallback": [0], "abstract.": [1]},
+        "authorships": [{"author": {"display_name": "OpenAlex Author"}}],
+        "publication_year": 2024,
+        "primary_location": {"source": {"display_name": "Fallback Journal"}},
+    }
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(404)))
+    )
+    api_world.state.source_adapters["openalex"] = OpenAlexAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=work)))
+    )
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Parsed DOI Title",
+        authors=["Parsed Author"],
+        doi="10.5555/fallback",
+        sections=[Section(name="Abstract", text="Parsed abstract.")],
+    )
+    pdf_path = api_world.tmp_path / "doi-stamped.pdf"
+    _write_pdf(pdf_path, "Parsed DOI Title")
+
+    response = api_world.client.post(
+        "/ingest/upload",
+        files={"file": ("doi-stamped.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, response.json()["paper_id"])
+        assert paper is not None
+        assert paper.title == "OpenAlex Canonical Title"
+        assert paper.abstract == "Fallback abstract."
+        assert paper.authors == ["OpenAlex Author"]
+        assert paper.venue == "Fallback Journal"
+        assert paper.year == 2024
+        assert paper.source == "upload"
+
+
+def test_upload_succeeds_when_metadata_enrichment_fails(api_world: ApiWorld) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("arXiv is unavailable", request=request)
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["arxiv"] = ArxivAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Parsed-Only Title",
+        authors=["Parsed Author"],
+        arxiv_id="2502.54321",
+        sections=[Section(name="Abstract", text="Parsed-only abstract.")],
+    )
+    pdf_path = api_world.tmp_path / "enrichment-failure.pdf"
+    _write_pdf(pdf_path, "Parsed-Only Title")
+
+    response = api_world.client.post(
+        "/ingest/upload",
+        files={"file": ("enrichment-failure.pdf", pdf_path.read_bytes(), "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    with api_world.session_factory() as session:
+        paper = session.get(Paper, response.json()["paper_id"])
+        assert paper is not None
+        assert paper.title == "Parsed-Only Title"
+        assert paper.abstract == "Parsed-only abstract."
+        assert paper.authors == ["Parsed Author"]
+        assert paper.source == "upload"
 
 
 def test_upload_stream_reports_pipeline_failure_as_an_error_event(api_world: ApiWorld) -> None:

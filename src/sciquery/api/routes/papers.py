@@ -6,12 +6,20 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
-from sciquery.identifiers import normalize_doi
+from sciquery.identifiers import normalize_arxiv, normalize_doi
+from sciquery.ingestion.enrich import enrich_metadata
 from sciquery.ingestion.pipeline import rebuild_ingestion_indexes
+from sciquery.ingestion.store import (
+    _apply_identifiers,
+    _apply_metadata,
+    _record_source,
+    _record_source_version,
+)
 from sciquery.models import (
     Chunk,
     Citation,
@@ -22,7 +30,7 @@ from sciquery.models import (
     ParserRun,
     SourceRecord,
 )
-from sciquery.schemas import ChunkOut, PaperOut, PaperUpdate
+from sciquery.schemas import ChunkOut, PaperMetadata, PaperOut, PaperUpdate
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -121,6 +129,56 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
         session.commit()
         session.refresh(paper)
         if state.active_graph is not None:
+            state.active_graph.add_paper_node(
+                paper_id,
+                title=paper.title,
+                year=paper.year,
+                venue=paper.venue,
+                doi=paper.doi,
+            )
+        return _paper_out(paper)
+
+
+@router.post("/{paper_id}/enrich", response_model=PaperOut)
+def enrich_paper(paper_id: str, state: StateDep) -> PaperOut:
+    # The lookup runs between two short sessions so no connection is held open
+    # across the network round-trip.
+    with state.session_factory() as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        if not paper.arxiv_id and not paper.doi:
+            raise HTTPException(
+                status_code=422,
+                detail="Paper needs an arXiv ID or DOI before it can be enriched",
+            )
+        current = _paper_metadata(paper)
+
+    metadata = enrich_metadata(current, state.adapter_for)
+    if metadata is None:
+        raise HTTPException(
+            status_code=502,
+            detail="No metadata could be fetched for this paper's identifier",
+        )
+
+    with state.session_factory() as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        _raise_identifier_conflict(session, paper_id, metadata)
+        title_before = paper.title
+        _apply_metadata(paper, metadata)
+        _apply_identifiers(paper, metadata, None)
+        _record_source_version(paper, metadata)
+        _record_source(session, paper, metadata)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            _raise_identifier_conflict(session, paper_id, metadata)
+            raise
+        session.refresh(paper)
+        if title_before != paper.title and state.active_graph is not None:
             state.active_graph.add_paper_node(
                 paper_id,
                 title=paper.title,
@@ -298,6 +356,52 @@ def _paper_out(paper: Paper) -> PaperOut:
         version=paper.version,
         content_hash=paper.content_hash,
     )
+
+
+def _paper_metadata(paper: Paper) -> PaperMetadata:
+    return PaperMetadata(
+        title=paper.title or paper.paper_id,
+        abstract=paper.abstract,
+        authors=paper.authors or [],
+        venue=paper.venue,
+        year=paper.year,
+        doi=paper.doi,
+        arxiv_id=paper.arxiv_id,
+        source=paper.source,
+        source_url=paper.source_url,
+        pdf_url=paper.pdf_url,
+        external_ids=paper.external_ids or {},
+        keywords=paper.keywords or [],
+        arxiv_version=paper.arxiv_version,
+        license=paper.license,
+        source_updated_at=paper.source_updated_at,
+    )
+
+
+def _raise_identifier_conflict(
+    session: Session,
+    paper_id: str,
+    metadata: PaperMetadata,
+) -> None:
+    identifiers = (
+        ("DOI", Paper.doi_key, normalize_doi(metadata.doi) if metadata.doi else None),
+        (
+            "arXiv ID",
+            Paper.arxiv_id_key,
+            normalize_arxiv(metadata.arxiv_id) if metadata.arxiv_id else None,
+        ),
+    )
+    for label, column, key in identifiers:
+        if key is None:
+            continue
+        conflict = session.scalar(
+            select(Paper.paper_id).where(column == key, Paper.paper_id != paper_id)
+        )
+        if conflict is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Fetched {label} is already assigned to another paper",
+            )
 
 
 def _chunk_out(chunk: Chunk) -> ChunkOut:
