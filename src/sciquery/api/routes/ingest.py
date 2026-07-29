@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Annotated
 
 import numpy as np
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import CursorResult
@@ -16,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState, ComponentUnavailable
 from sciquery.api.routes.deps import get_state
+from sciquery.api.sse import SSE_HEADERS, sse_event
 from sciquery.embedding import EmbeddingRegistry
 from sciquery.embedding.chunker import build_paper_text, chunk_sections
 from sciquery.errors import SciQueryError
@@ -60,6 +63,8 @@ from sciquery.parsing.resolve import (
     normalize_title as normalize_reference_title,
 )
 from sciquery.schemas import JobStatus, PaperMetadata
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["ingest"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -134,15 +139,7 @@ def upload_pdf(
     source: Annotated[str | None, Form()] = "upload",
     state: StateDep,
 ) -> dict[str, object]:
-    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
-    if content_type not in PDF_TYPES:
-        raise HTTPException(status_code=422, detail="Uploaded file must be a PDF")
-    content = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="PDF exceeds the 50MB size limit")
-    if not content.startswith(b"%PDF"):
-        raise HTTPException(status_code=422, detail="Uploaded file does not have a PDF header")
-
+    content = _validated_upload_bytes(file)
     filename = safe_filename(file.filename or "paper.pdf", default="paper.pdf")
     pdf_hash = state.blob_store.put(content)
     pdf_path = state.blob_store.path_for(pdf_hash)
@@ -182,6 +179,101 @@ def upload_pdf(
         "indexed": indexed,
         "indexing": indexing,
     }
+
+
+@router.post("/ingest/upload/stream")
+def upload_pdf_stream(
+    file: Annotated[UploadFile, File()],
+    *,
+    title: Annotated[str | None, Form()] = None,
+    abstract: Annotated[str | None, Form()] = None,
+    authors: Annotated[str | None, Form()] = None,
+    venue: Annotated[str | None, Form()] = None,
+    year: Annotated[int | None, Form()] = None,
+    doi: Annotated[str | None, Form()] = None,
+    arxiv_id: Annotated[str | None, Form()] = None,
+    source: Annotated[str | None, Form()] = "upload",
+    state: StateDep,
+) -> StreamingResponse:
+    """Same pipeline as ``/ingest/upload``, reporting each stage over SSE.
+
+    Validation and blob storage run before the response starts so bad uploads
+    still get a real HTTP error; failures inside the pipeline become ``error``
+    events because the headers are already committed by then.
+    """
+    content = _validated_upload_bytes(file)
+    filename = safe_filename(file.filename or "paper.pdf", default="paper.pdf")
+    pdf_hash = state.blob_store.put(content)
+    pdf_path = state.blob_store.path_for(pdf_hash)
+    upload_filename = file.filename or filename
+
+    def events() -> Iterator[str]:
+        try:
+            yield sse_event("stage", {"stage": "parsing"})
+            parsed = _parse_pdf(
+                state,
+                pdf_path,
+                resolve_references=state.settings.resolve_references_on_upload,
+            )
+            yield sse_event("stage", {"stage": "metadata"})
+            metadata = _metadata_from_upload(
+                parsed,
+                filename=upload_filename,
+                title=title,
+                abstract=abstract,
+                authors=authors,
+                venue=venue,
+                year=year,
+                doi=doi,
+                arxiv_id=arxiv_id,
+                source=source,
+            )
+            yield sse_event("stage", {"stage": "storing"})
+            result = process_ingested_paper(
+                state,
+                metadata,
+                pdf_hash=pdf_hash,
+                parsed=parsed,
+                refresh_indexes=False,
+                dedupe_identifiers=(_clean_upload_value(doi), _clean_upload_value(arxiv_id)),
+                untrusted_title=_clean_upload_value(title) is None,
+            )
+            paper_id = result["paper_id"]
+            assert isinstance(paper_id, str)
+            yield sse_event("stage", {"stage": "indexing"})
+            indexing = _index_uploaded_chunks(state, paper_id)
+            indexed = indexing.get("indexed")
+            assert isinstance(indexed, bool)
+            yield sse_event(
+                "result",
+                {
+                    "paper_id": paper_id,
+                    "chunks": result["chunks"],
+                    "citations": result["citations"],
+                    "indexed": indexed,
+                    "indexing": indexing,
+                },
+            )
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else "Upload failed"
+            yield sse_event("error", {"detail": detail})
+        except Exception:
+            logger.exception("Streaming upload of %s failed", upload_filename)
+            yield sse_event("error", {"detail": "Ingestion failed while processing the PDF"})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+def _validated_upload_bytes(file: UploadFile) -> bytes:
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    if content_type not in PDF_TYPES:
+        raise HTTPException(status_code=422, detail="Uploaded file must be a PDF")
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds the 50MB size limit")
+    if not content.startswith(b"%PDF"):
+        raise HTTPException(status_code=422, detail="Uploaded file does not have a PDF header")
+    return content
 
 
 def process_ingested_paper(

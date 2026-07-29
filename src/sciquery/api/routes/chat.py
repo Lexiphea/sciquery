@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
+from sciquery.api.sse import SSE_HEADERS, sse_event
 from sciquery.config import Settings
 from sciquery.models import Conversation, Paper
 from sciquery.synthesis.chat import chat_events, conversation_chat_events, pi_chat_events
@@ -79,7 +79,7 @@ def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
             pi_chat=state.pi_rpc_chat,
             source_registry=state.chat_source_registry,
         )
-        content = (_sse(event, payload) async for event, payload in events)
+        content = (sse_event(event, payload) async for event, payload in events)
     else:
         fallback_events = chat_events(
             paper=focused_paper,
@@ -89,12 +89,8 @@ def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
             provider=state.llm_provider,
             metadata_lookup=state.metadata_lookup,
         )
-        content = (_sse(event, payload) async for event, payload in fallback_events)
-    return StreamingResponse(
-        content,
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+        content = (sse_event(event, payload) async for event, payload in fallback_events)
+    return StreamingResponse(content, media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResponse:
@@ -119,12 +115,7 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
         session_factory=state.session_factory,
     )
     return StreamingResponse(
-        (_sse(event, payload) async for event, payload in events),
+        (sse_event(event, payload) async for event, payload in events),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=SSE_HEADERS,
     )
-
-
-def _sse(event: str, payload: dict[str, object]) -> str:
-    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return f"event: {event}\ndata: {data}\n\n"
