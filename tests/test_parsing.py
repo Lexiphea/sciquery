@@ -183,7 +183,9 @@ def test_metadata_helpers_are_precision_first() -> None:
     assert _doi_candidates("DOI: 10.5555/truncated-") == set()
     assert _doi_candidates("DOI: 10.5555/complete.\n2024 results follow") == {"10.5555/complete"}
     assert _doi_candidates("DOI: 10.5555/report/\n2024 results follow") == set()
+    assert _doi_candidates("DOI: 10.5555/report/\n2024-results follow") == set()
     assert _doi_candidates("DOI: 10.5555/draft-\nIntroduction starts here") == set()
+    assert _doi_candidates("DOI: 10.5555/draft-\nIntroduction.pdf follows") == set()
     assert _doi_candidates("DOI: 10.5555/alpha-\nbeta.1") == {"10.5555/alpha-beta.1"}
     assert _parse_xmp_metadata("<broken").title is None
     assert unrelated_xmp.title is None
@@ -254,17 +256,25 @@ def test_parser_rejects_junk_info_titles(tmp_path: Path, junk_title: str) -> Non
     assert parsed.title is None
 
 
-def test_info_author_preserves_organization_names(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "organization",
+    [
+        "Research Institute and Development Laboratory",
+        "Data Science and Artificial Intelligence",
+        "Advanced Computing and Intelligent Systems",
+    ],
+)
+def test_info_author_preserves_organization_names(tmp_path: Path, organization: str) -> None:
     path = tmp_path / "organization.pdf"
     doc = fitz.open()
-    doc.set_metadata({"author": "Research Institute and Development Laboratory"})
+    doc.set_metadata({"author": organization})
     doc.new_page().insert_text((72, 72), "Document text")
     doc.save(path)
     doc.close()
 
     parsed = PyMuPdfParser().parse(path)
 
-    assert parsed.authors == ["Research Institute and Development Laboratory"]
+    assert parsed.authors == [organization]
 
 
 def test_parser_timeout_disabled_runs_inline(sample_pdf: Path) -> None:
