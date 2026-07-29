@@ -6,10 +6,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
+from sciquery.identifiers import normalize_doi
 from sciquery.ingestion.pipeline import rebuild_ingestion_indexes
 from sciquery.models import (
     Chunk,
@@ -101,8 +103,14 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
         if "venue" in fields:
             paper.venue = update.venue.strip() if update.venue and update.venue.strip() else None
         if "doi" in fields:
-            paper.doi = update.doi.strip() if update.doi and update.doi.strip() else None
-        session.commit()
+            doi = update.doi.strip() if update.doi and update.doi.strip() else None
+            paper.doi = doi
+            paper.doi_key = normalize_doi(doi) if doi else None
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail="DOI is already assigned") from exc
         session.refresh(paper)
         if state.active_graph is not None:
             state.active_graph.add_paper_node(

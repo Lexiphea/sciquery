@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.ingestion.dedup import find_duplicate
 from sciquery.models import Paper, PaperVersion, SourceRecord
 from sciquery.schemas import PaperMetadata
@@ -23,58 +24,85 @@ def upsert_paper(
     session: Session,
     meta: PaperMetadata,
     pdf_hash: str | None = None,
+    *,
+    dedupe_identifiers: tuple[str | None, str | None] | None = None,
 ) -> Paper:
     resolved_hash = pdf_hash
-    paper = find_duplicate(
-        session,
-        {
-            "doi": meta.doi,
-            "arxiv_id": meta.arxiv_id,
-            "pdf_hash": resolved_hash,
-            "title": meta.title,
-            "year": meta.year,
-        },
+    duplicate_lookup = _duplicate_lookup(meta, resolved_hash, dedupe_identifiers)
+    paper = find_duplicate(session, duplicate_lookup)
+    effective_meta = _effective_metadata(meta, paper, dedupe_identifiers)
+    content_hash = (
+        resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(effective_meta)
     )
-    content_hash = resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(meta)
     if paper is None:
         paper = Paper()
         session.add(paper)
         _initialize_version(paper, content_hash)
     else:
-        _record_version_if_changed(session, paper, meta, content_hash)
+        _record_version_if_changed(session, paper, effective_meta, content_hash)
 
-    _apply_metadata(paper, meta)
-    _record_source_version(paper, meta)
+    _apply_metadata(paper, effective_meta)
+    _apply_identifiers(paper, effective_meta, dedupe_identifiers)
+    _record_source_version(paper, effective_meta)
     if resolved_hash:
         paper.pdf_hash = resolved_hash
-    paper.metadata_confidence = metadata_confidence(meta, bool(resolved_hash))
+    paper.metadata_confidence = metadata_confidence(effective_meta, bool(resolved_hash))
     try:
         session.flush()
     except IntegrityError:
         session.rollback()
-        paper = find_duplicate(
-            session,
-            {
-                "doi": meta.doi,
-                "arxiv_id": meta.arxiv_id,
-                "pdf_hash": resolved_hash,
-                "title": meta.title,
-                "year": meta.year,
-            },
+        paper = find_duplicate(session, duplicate_lookup)
+        effective_meta = _effective_metadata(meta, paper, dedupe_identifiers)
+        content_hash = (
+            resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(effective_meta)
         )
         if paper is None:
             raise
-        content_hash = resolved_hash or _existing_pdf_content_hash(paper) or _metadata_hash(meta)
-        _record_version_if_changed(session, paper, meta, content_hash)
-        _apply_metadata(paper, meta)
-        _record_source_version(paper, meta)
+        _record_version_if_changed(session, paper, effective_meta, content_hash)
+        _apply_metadata(paper, effective_meta)
+        _apply_identifiers(paper, effective_meta, dedupe_identifiers)
+        _record_source_version(paper, effective_meta)
         if resolved_hash:
             paper.pdf_hash = resolved_hash
-        paper.metadata_confidence = metadata_confidence(meta, bool(resolved_hash))
+        paper.metadata_confidence = metadata_confidence(effective_meta, bool(resolved_hash))
         session.flush()
-    _record_source(session, paper, meta)
+    _record_source(session, paper, effective_meta)
     session.flush()
     return paper
+
+
+def _duplicate_lookup(
+    meta: PaperMetadata,
+    pdf_hash: str | None,
+    identifiers: tuple[str | None, str | None] | None,
+) -> dict[str, object]:
+    doi, arxiv_id = identifiers if identifiers is not None else (meta.doi, meta.arxiv_id)
+    return {
+        "doi": doi,
+        "arxiv_id": arxiv_id,
+        "pdf_hash": pdf_hash,
+        "title": meta.title,
+        "year": meta.year,
+    }
+
+
+def _effective_metadata(
+    meta: PaperMetadata,
+    paper: Paper | None,
+    trusted_identifiers: tuple[str | None, str | None] | None,
+) -> PaperMetadata:
+    if trusted_identifiers is None or paper is None:
+        return meta
+    updates: dict[str, str | None] = {}
+    for field, key_field, trusted_value in zip(
+        ("doi", "arxiv_id"),
+        ("doi_key", "arxiv_id_key"),
+        trusted_identifiers,
+        strict=True,
+    ):
+        if trusted_value is None and getattr(paper, key_field) is not None:
+            updates[field] = getattr(paper, field)
+    return meta.model_copy(update=updates) if updates else meta
 
 
 def metadata_confidence(meta: PaperMetadata, has_pdf: bool = False) -> float:
@@ -96,8 +124,6 @@ def _apply_metadata(paper: Paper, meta: PaperMetadata) -> None:
         "abstract",
         "venue",
         "year",
-        "doi",
-        "arxiv_id",
         "source",
         "source_url",
         "pdf_url",
@@ -109,6 +135,25 @@ def _apply_metadata(paper: Paper, meta: PaperMetadata) -> None:
             setattr(paper, field, value)
     if meta.authors:
         paper.authors = meta.authors
+
+
+def _apply_identifiers(
+    paper: Paper,
+    meta: PaperMetadata,
+    trusted_identifiers: tuple[str | None, str | None] | None,
+) -> None:
+    trusted = trusted_identifiers or (meta.doi, meta.arxiv_id)
+    fields = (
+        ("doi", "doi_key", normalize_doi),
+        ("arxiv_id", "arxiv_id_key", normalize_arxiv),
+    )
+    for (field, key_field, normalize), trusted_value in zip(fields, trusted, strict=True):
+        value = getattr(meta, field)
+        if trusted_value is not None:
+            setattr(paper, field, value)
+            setattr(paper, key_field, normalize(trusted_value))
+        elif trusted_identifiers is not None and getattr(paper, key_field) is None:
+            setattr(paper, field, value)
     if meta.external_ids:
         paper.external_ids = {**(paper.external_ids or {}), **meta.external_ids}
     if meta.keywords:

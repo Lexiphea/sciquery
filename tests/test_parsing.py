@@ -140,6 +140,7 @@ def test_parser_extracts_embedded_metadata_and_document_identifiers(tmp_path: Pa
                  xmlns:dc="http://purl.org/dc/elements/1.1/">
           <rdf:Description>
             <dc:title><rdf:Alt>
+              <rdf:li xml:lang="fr">Métadonnées Fiables</rdf:li>
               <rdf:li xml:lang="x-default">Reliable Paper Metadata</rdf:li>
             </rdf:Alt></dc:title>
             <dc:creator><rdf:Seq>
@@ -173,14 +174,28 @@ def test_metadata_helpers_are_precision_first() -> None:
         </root>"""
     )
 
-    assert _doi_candidates("doi:10.5555/SICI(2026)") == {"10.5555/sici(2026)"}
+    assert _doi_candidates("doi:10.5555/SICI(2026)") == {"10.5555/SICI(2026)"}
+    assert _doi_candidates("https://doi.org/10.18653/v1/\n2020.acl-main.1") == {
+        "10.18653/v1/2020.acl-main.1"
+    }
+    assert _doi_candidates("DOI: 10.1145/3292500.\n3330701") == {"10.1145/3292500.3330701"}
+    assert _doi_candidates("DOI: 10.5555/truncated/") == set()
+    assert _doi_candidates("DOI: 10.5555/truncated-") == set()
+    assert _doi_candidates("DOI: 10.5555/complete.\n2024 results follow") == {"10.5555/complete"}
+    assert _doi_candidates("DOI: 10.5555/report/\n2024 results follow") == set()
+    assert _doi_candidates("DOI: 10.5555/draft-\nIntroduction starts here") == set()
+    assert _doi_candidates("DOI: 10.5555/alpha-\nbeta.1") == {"10.5555/alpha-beta.1"}
     assert _parse_xmp_metadata("<broken").title is None
     assert unrelated_xmp.title is None
     assert unrelated_xmp.identifier_text == ""
+    oversized_xmp = "<root>" + "x" * 1_000_001 + "</root>"
+    entity_xmp = '<!DOCTYPE root [<!ENTITY title "Expanded">]><root>&title;</root>'
+    assert _parse_xmp_metadata(oversized_xmp).title is None
+    assert _parse_xmp_metadata(entity_xmp).title is None
     invalid_arxiv = "arXiv:0701.1234 arXiv:9912.99999 arXiv:2501.123456 doi:10.1000/hep-th/9901001"
     assert _arxiv_candidates(invalid_arxiv) == set()
     assert _arxiv_candidates("arXiv:0704.1234") == {"0704.1234"}
-    assert _select_candidate({"10.1111/stale"}, {"10.2222/canonical"}) is None
+    assert _select_candidate({"10.1111/metadata"}, {"10.2222/page"}) == "10.1111/metadata"
 
 
 def test_parser_rejects_ambiguous_or_late_page_identifiers(tmp_path: Path) -> None:
@@ -200,17 +215,56 @@ def test_parser_rejects_ambiguous_or_late_page_identifiers(tmp_path: Path) -> No
     assert parsed.arxiv_id is None
 
 
+def test_parser_extracts_info_metadata_without_xmp(tmp_path: Path) -> None:
+    path = tmp_path / "info-only.pdf"
+    doc = fitz.open()
+    doc.set_metadata({"title": "An Informative Paper", "author": "John Doe and Jane Smith"})
+    doc.new_page().insert_text((72, 72), "Visible First-Line Title")
+    doc.save(path)
+    doc.close()
+
+    parsed = PyMuPdfParser().parse(path)
+
+    assert parsed.title == "An Informative Paper"
+    assert parsed.authors == ["John Doe", "Jane Smith"]
+
+
+@pytest.mark.parametrize(
+    "junk_title",
+    [
+        "Microsoft Word - camera_ready_final.docx",
+        "PowerPoint Presentation",
+        "Microsoft PowerPoint - camera_ready.pptx",
+        "Final Slides.ppt",
+        "paper.dvi",
+        "Untitled-3",
+        "camera_ready_final",
+    ],
+)
+def test_parser_rejects_junk_info_titles(tmp_path: Path, junk_title: str) -> None:
+    path = tmp_path / "junk.pdf"
+    doc = fitz.open()
+    doc.set_metadata({"title": junk_title})
+    doc.new_page().insert_text((72, 72), "Visible First-Line Title")
+    doc.save(path)
+    doc.close()
+
+    parsed = PyMuPdfParser().parse(path)
+
+    assert parsed.title is None
+
+
 def test_info_author_preserves_organization_names(tmp_path: Path) -> None:
     path = tmp_path / "organization.pdf"
     doc = fitz.open()
-    doc.set_metadata({"author": "Research and Development Lab"})
+    doc.set_metadata({"author": "Research Institute and Development Laboratory"})
     doc.new_page().insert_text((72, 72), "Document text")
     doc.save(path)
     doc.close()
 
     parsed = PyMuPdfParser().parse(path)
 
-    assert parsed.authors == ["Research and Development Lab"]
+    assert parsed.authors == ["Research Institute and Development Laboratory"]
 
 
 def test_parser_timeout_disabled_runs_inline(sample_pdf: Path) -> None:
@@ -940,7 +994,7 @@ def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
     assert run.paper_id == "paper-1"
     assert run.parser_name == "pymupdf"
     assert run.fallback is False
-    assert run.parser_revision == "pymupdf-2026-07-29"
+    assert run.parser_revision == "pymupdf-2026-07-29.1"
     assert run.input_sha256 and len(run.input_sha256) == 64
     assert run.output_hash and len(run.output_hash) == 64
     assert run.duration_ms is not None and run.duration_ms >= 0

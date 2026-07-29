@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.models import Paper
 from sciquery.schemas import PaperMetadata
 
@@ -24,15 +25,12 @@ def find_duplicate(
     year = _get(meta_or_hashes, "year")
 
     if doi:
-        paper = session.scalar(select(Paper).where(Paper.doi == normalize_doi(doi)))
-        if paper:
-            return paper
-        paper = session.scalar(select(Paper).where(Paper.doi == doi))
+        paper = session.scalar(select(Paper).where(Paper.doi_key == normalize_doi(doi)))
         if paper:
             return paper
 
     if arxiv_id:
-        paper = session.scalar(select(Paper).where(Paper.arxiv_id == arxiv_id))
+        paper = session.scalar(select(Paper).where(Paper.arxiv_id_key == normalize_arxiv(arxiv_id)))
         if paper:
             return paper
 
@@ -58,7 +56,3 @@ def _get(meta_or_hashes: PaperMetadata | Mapping[str, Any], key: str) -> Any:
     if isinstance(meta_or_hashes, PaperMetadata):
         return getattr(meta_or_hashes, key, None)
     return meta_or_hashes.get(key)
-
-
-def normalize_doi(doi: str) -> str:
-    return doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/").lower()

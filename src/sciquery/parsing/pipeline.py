@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 # reproduced and re-run after a revision. PyMuPDF is the fallback (non-scholarly)
 # parser; the run is marked distinctly when only its degraded path produced text.
 PARSER_NAME = "pymupdf"
-PARSER_REVISION = "pymupdf-2026-07-29"
+PARSER_REVISION = "pymupdf-2026-07-29.1"
 # Below this parse confidence, or with no structured body sections, the output
 # is treated as fallback-only (empty/image-only or unstructured PDF).
 _FALLBACK_CONFIDENCE = 0.2
@@ -47,6 +47,7 @@ def parse_and_extract(
 
     result = ParsedPaper(
         title=parsed.title,
+        title_source=parsed.title_source,
         authors=parsed.authors,
         doi=parsed.doi,
         arxiv_id=parsed.arxiv_id,
@@ -147,6 +148,7 @@ def _output_hash(result: ParsedPaper) -> str:
     payload = json.dumps(
         {
             "title": result.title,
+            "title_source": result.title_source,
             "authors": result.authors,
             "doi": result.doi,
             "arxiv_id": result.arxiv_id,

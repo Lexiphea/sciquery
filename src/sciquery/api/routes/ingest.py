@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -20,11 +19,12 @@ from sciquery.api.routes.deps import get_state
 from sciquery.embedding import EmbeddingRegistry
 from sciquery.embedding.chunker import build_paper_text, chunk_sections
 from sciquery.errors import SciQueryError
+from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.ingestion.dedup import normalize_doi, normalize_title
+from sciquery.ingestion.dedup import normalize_title
 from sciquery.ingestion.expand import (
     EXPANSION_SOURCE,
     ExpansionAdapter,
@@ -168,6 +168,7 @@ def upload_pdf(
         ),
         pdf_hash=pdf_hash,
         parsed=parsed,
+        dedupe_identifiers=(_clean_upload_value(doi), _clean_upload_value(arxiv_id)),
     )
     indexing = result["indexing"]
     assert isinstance(indexing, dict)
@@ -189,6 +190,7 @@ def process_ingested_paper(
     pdf_hash: str | None = None,
     parsed: ParsedPaper | None = None,
     refresh_indexes: bool = True,
+    dedupe_identifiers: tuple[str | None, str | None] | None = None,
 ) -> dict[str, object]:
     pdf_path = (
         state.blob_store.path_for(pdf_hash)
@@ -204,6 +206,7 @@ def process_ingested_paper(
             session,
             metadata,
             pdf_hash=pdf_hash,
+            dedupe_identifiers=dedupe_identifiers,
         )
         paper.language = parsed_paper.language
         paper.metadata_confidence = parsed_paper.parse_confidence or paper.metadata_confidence
@@ -590,14 +593,15 @@ def _metadata_from_upload(
     arxiv_id: str | None,
     source: str | None,
 ) -> PaperMetadata:
-    title = title.strip() if title and title.strip() else None
-    abstract = abstract.strip() if abstract and abstract.strip() else None
-    authors = authors.strip() if authors and authors.strip() else None
-    doi = doi.strip() if doi and doi.strip() else None
-    arxiv_id = arxiv_id.strip() if arxiv_id and arxiv_id.strip() else None
+    title = _clean_upload_value(title)
+    abstract = _clean_upload_value(abstract)
+    authors = _clean_upload_value(authors)
+    doi = _clean_upload_value(doi)
+    arxiv_id = _clean_upload_value(arxiv_id)
     abstract_text = abstract or _section_text(parsed, "abstract")
+    parsed_title = _upload_parsed_title(parsed, filename)
     return PaperMetadata(
-        title=title or parsed.title or _inferred_title(parsed) or Path(filename).stem,
+        title=title or parsed_title or _inferred_title(parsed) or _upload_filename_stem(filename),
         abstract=abstract_text,
         authors=_split_authors(authors) if authors else parsed.authors,
         venue=venue,
@@ -606,6 +610,27 @@ def _metadata_from_upload(
         arxiv_id=arxiv_id or parsed.arxiv_id,
         source=source,
     )
+
+
+def _clean_upload_value(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _upload_parsed_title(parsed: ParsedPaper, filename: str) -> str | None:
+    if parsed.title is None:
+        return None
+    filename_stem = _upload_filename_stem(filename)
+    if parsed.title_source == "info" and parsed.title.casefold() == filename_stem.casefold():
+        return None
+    return parsed.title
+
+
+def _upload_filename_stem(filename: str) -> str:
+    stem = Path(filename.replace("\\", "/")).stem.strip()
+    return stem if stem and stem.casefold() != ".pdf" else "paper"
 
 
 def _store_citations(session: Session, paper_id: str, parsed: ParsedPaper) -> None:
@@ -981,7 +1006,7 @@ class _ResolverCorpus:
             if paper_id is not None:
                 return paper_id, CONFIDENCE_DOI, RESOLVER_DOI
         if reference.arxiv_id:
-            paper_id = self.by_arxiv.get(_normalize_arxiv(reference.arxiv_id))
+            paper_id = self.by_arxiv.get(normalize_arxiv(reference.arxiv_id))
             if paper_id is not None:
                 return paper_id, CONFIDENCE_ARXIV, RESOLVER_ARXIV
         return self._resolve_heuristic(reference)
@@ -1049,7 +1074,7 @@ def _build_resolver_corpus(session: Session, citing_paper_id: str) -> _ResolverC
         )
         for token in _title_tokens(paper.title):
             corpus.token_index[token].append(index)
-        for doi in (paper.doi, *(paper.external_ids or {}).values()):
+        for doi in (paper.doi_key, *(paper.external_ids or {}).values()):
             if doi:
                 corpus.by_doi.setdefault(normalize_doi(str(doi)), paper.paper_id)
         for arxiv_id in _paper_arxiv_ids(paper):
@@ -1070,22 +1095,15 @@ def _resolve_reference(
     return _build_resolver_corpus(session, citing_paper_id).resolve(reference)
 
 
-_ARXIV_VERSION_RE = re.compile(r"v\d+$")
-
-
-def _normalize_arxiv(value: str) -> str:
-    return _ARXIV_VERSION_RE.sub("", value.strip().lower())
-
-
 def _paper_arxiv_ids(paper: Paper) -> set[str]:
     external_ids = paper.external_ids or {}
     candidates = [
-        paper.arxiv_id,
+        paper.arxiv_id_key,
         external_ids.get("arxiv_id"),
         external_ids.get("ArXiv"),
         external_ids.get("arxiv"),
     ]
-    return {_normalize_arxiv(str(candidate)) for candidate in candidates if candidate}
+    return {normalize_arxiv(str(candidate)) for candidate in candidates if candidate}
 
 
 def _job_status(job: IngestionJob) -> JobStatusOut:

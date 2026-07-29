@@ -282,6 +282,8 @@ def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
     assert response.json()["year"] == 2026
     assert response.json()["venue"] == "Journal of Useful Tests"
     assert response.json()["doi"] == "10.1000/example"
+    with api_world.session_factory() as session:
+        assert _required(session.get(Paper, "p1")).doi_key == "10.1000/example"
     assert api_world.client.get("/papers/p1").json()["title"] == "A Better Title"
     assert isinstance(api_world.state.active_graph, NetworkXKnowledgeGraph)
     assert api_world.state.active_graph.graph.nodes["p1"]["year"] == 2026

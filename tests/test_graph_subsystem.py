@@ -227,12 +227,19 @@ def corpus_session() -> Session:
     session.add_all(
         [
             Paper(paper_id="citing", title="Citing", year=2024),
-            Paper(paper_id="doi_target", title="DOI Target", year=2019, doi="10.1234/target"),
+            Paper(
+                paper_id="doi_target",
+                title="DOI Target",
+                year=2019,
+                doi="10.1234/target",
+                doi_key="10.1234/target",
+            ),
             Paper(
                 paper_id="arxiv_target",
                 title="ArXiv Target",
                 year=2017,
                 arxiv_id="1706.03762v5",
+                arxiv_id_key="1706.03762",
             ),
             Paper(
                 paper_id="heur_target",

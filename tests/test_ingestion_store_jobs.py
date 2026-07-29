@@ -53,8 +53,8 @@ def session_factory() -> sessionmaker[Session]:
 def test_find_duplicate_uses_priority_order() -> None:
     factory = session_factory()
     with factory() as session:
-        doi_paper = Paper(title="DOI", year=2020, doi="10.1/a")
-        arxiv_paper = Paper(title="Arxiv", year=2020, arxiv_id="1234.5")
+        doi_paper = Paper(title="DOI", year=2020, doi="10.1/a", doi_key="10.1/a")
+        arxiv_paper = Paper(title="Arxiv", year=2020, arxiv_id="1234.5", arxiv_id_key="1234.5")
         hash_paper = Paper(title="Hash", year=2020, pdf_hash="abc")
         title_paper = Paper(title="A Study: of RAG!", year=2024)
         session.add_all([doi_paper, arxiv_paper, hash_paper, title_paper])
@@ -68,10 +68,73 @@ def test_find_duplicate_uses_priority_order() -> None:
             == doi_paper
         )
         assert find_duplicate(session, {"arxiv_id": "1234.5"}) == arxiv_paper
+        assert find_duplicate(session, {"doi": "HTTPS://DOI.ORG/10.1/A"}) == doi_paper
+        assert find_duplicate(session, {"arxiv_id": "1234.5V2"}) == arxiv_paper
         assert find_duplicate(session, {"pdf_hash": "abc"}) == hash_paper
         assert (
             find_duplicate(session, PaperMetadata(title="a study of rag", year=2024)) == title_paper
         )
+
+
+def test_upsert_preserves_identifier_case_on_new_paper() -> None:
+    factory = session_factory()
+    with factory() as session:
+        paper = upsert_paper(
+            session,
+            PaperMetadata(
+                title="Case-preserving identifiers",
+                doi="10.5555/Mixed.Case",
+                arxiv_id="Math.GT/0309136V2",
+            ),
+        )
+        session.commit()
+
+        assert paper.doi == "10.5555/Mixed.Case"
+        assert paper.doi_key == "10.5555/mixed.case"
+        assert paper.arxiv_id == "Math.GT/0309136V2"
+        assert paper.arxiv_id_key == "math.gt/0309136"
+
+
+def test_untrusted_arxiv_identifier_is_not_a_duplicate_key() -> None:
+    factory = session_factory()
+    with factory() as session:
+        trusted = upsert_paper(
+            session,
+            PaperMetadata(title="Trusted", arxiv_id="2501.12345"),
+        )
+        untrusted = upsert_paper(
+            session,
+            PaperMetadata(title="Unrelated", arxiv_id="2501.12345"),
+            pdf_hash="different-pdf",
+            dedupe_identifiers=(None, None),
+        )
+        session.commit()
+
+        assert untrusted.paper_id != trusted.paper_id
+        assert untrusted.arxiv_id == "2501.12345"
+        assert untrusted.arxiv_id_key is None
+
+
+def test_explicit_identifier_promotes_same_pdf_untrusted_identifier() -> None:
+    factory = session_factory()
+    with factory() as session:
+        first = upsert_paper(
+            session,
+            PaperMetadata(title="Paper", doi="10.5555/Promote"),
+            pdf_hash="same-pdf",
+            dedupe_identifiers=(None, None),
+        )
+        promoted = upsert_paper(
+            session,
+            PaperMetadata(title="Paper", doi="10.5555/Promote"),
+            pdf_hash="same-pdf",
+            dedupe_identifiers=("10.5555/Promote", None),
+        )
+        session.commit()
+
+        assert promoted.paper_id == first.paper_id
+        assert promoted.doi == "10.5555/Promote"
+        assert promoted.doi_key == "10.5555/promote"
 
 
 def test_upsert_paper_inserts_then_updates_duplicate(tmp_path: Path) -> None:
@@ -127,7 +190,7 @@ def test_upsert_paper_recovers_from_unique_doi_insert_race(
         if duplicate is None and not race_inserted:
             race_inserted = True
             with factory() as other:
-                other.add(Paper(title="Race winner", doi="10.1/race"))
+                other.add(Paper(title="Race winner", doi="10.1/race", doi_key="10.1/race"))
                 other.commit()
         return duplicate
 

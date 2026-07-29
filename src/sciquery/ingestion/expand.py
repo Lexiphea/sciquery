@@ -29,8 +29,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sciquery.graph.knowledge_graph import CITES, SEMANTICALLY_SIMILAR_TO
+from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.ingestion.base import BaseSourceAdapter
-from sciquery.ingestion.dedup import normalize_doi
 from sciquery.models import Citation, GraphEdge, Paper
 from sciquery.parsing.base import RawReference
 from sciquery.parsing.references import extract_arxiv_id, extract_doi
@@ -41,13 +41,11 @@ if TYPE_CHECKING:
 
 EXPANSION_SOURCE = "expand"
 
-_ARXIV_VERSION_RE = re.compile(r"v\d+$")
-
 MetadataFetcher = Callable[[list[str]], list[PaperMetadata]]
 
 
 def _normalize_arxiv(value: str) -> str:
-    return _ARXIV_VERSION_RE.sub("", value.strip().lower())
+    return normalize_arxiv(value)
 
 
 def corpus_graph_stats(session: Session) -> dict[str, int | float | None]:
@@ -168,11 +166,11 @@ def _corpus_identifiers(session: Session) -> tuple[set[str], set[str]]:
     arxiv_bases: set[str] = set()
     dois: set[str] = set()
     for paper in session.scalars(select(Paper)):
-        for value in (paper.arxiv_id, *(paper.external_ids or {}).values()):
+        for value in (paper.arxiv_id_key, *(paper.external_ids or {}).values()):
             if value and _looks_like_arxiv(str(value)):
                 arxiv_bases.add(_normalize_arxiv(str(value)))
-        if paper.doi:
-            dois.add(normalize_doi(paper.doi))
+        if paper.doi_key:
+            dois.add(paper.doi_key)
     return arxiv_bases, dois
 
 

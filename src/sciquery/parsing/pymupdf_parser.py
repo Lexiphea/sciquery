@@ -118,6 +118,31 @@ _HANGING_INDENT_MIN = 5.0
 _HANGING_INDENT_MAX = 18.0
 _INDENT_CLUSTER_TOLERANCE = 1.5
 _AUTHOR_SPLIT_RE = re.compile(r"\s*(?:;|\n)\s*")
+_AUTHOR_AND_RE = re.compile(r"\s+and\s+", re.IGNORECASE)
+_INFO_TITLE_EXTENSIONS = {
+    ".doc",
+    ".docx",
+    ".dvi",
+    ".indd",
+    ".pdf",
+    ".ppt",
+    ".pptx",
+    ".qxd",
+    ".tex",
+}
+_INFO_TITLE_PREFIXES = ("microsoft powerpoint", "microsoft word -", "powerpoint")
+_ORGANIZATION_AUTHOR_WORDS = {
+    "center",
+    "centre",
+    "department",
+    "development",
+    "faculty",
+    "institute",
+    "laboratory",
+    "research",
+    "school",
+    "university",
+}
 _XMP_MAX_CHARS = 1_000_000
 _DC_NAMESPACE = "http://purl.org/dc/elements/1.1/"
 _PRISM_NAMESPACES = {
@@ -135,6 +160,7 @@ class _PageLine:
 @dataclass(frozen=True)
 class _DocumentMetadata:
     title: str | None
+    title_source: str | None
     authors: list[str]
     identifier_text: str
 
@@ -161,6 +187,7 @@ class PyMuPdfParser(BasePdfParser):
         metadata_arxiv_ids = _arxiv_candidates(document_metadata.identifier_text)
         return ParsedPaper(
             title=document_metadata.title,
+            title_source=document_metadata.title_source,
             authors=document_metadata.authors,
             doi=_select_candidate(metadata_dois, _doi_candidates(first_page_text)),
             arxiv_id=_select_candidate(
@@ -179,13 +206,14 @@ def _extract_document_metadata(pdf_path: Path) -> _DocumentMetadata:
         info = doc.metadata or {}
         xmp = _parse_xmp_metadata(doc.get_xml_metadata())
 
-    info_title = _metadata_title(_clean_metadata_value(info.get("title")))
+    info_title = _info_title(_clean_metadata_value(info.get("title")))
     info_authors = _metadata_authors(info.get("author"))
     identifier_values = [
         _clean_metadata_value(info.get(key)) for key in ("title", "subject", "keywords")
     ]
     return _DocumentMetadata(
         title=xmp.title or info_title,
+        title_source="xmp" if xmp.title else "info" if info_title else None,
         authors=xmp.authors or info_authors,
         identifier_text="\n".join(
             value for value in [*identifier_values, xmp.identifier_text] if value
@@ -194,21 +222,43 @@ def _extract_document_metadata(pdf_path: Path) -> _DocumentMetadata:
 
 
 def _parse_xmp_metadata(xml: str) -> _DocumentMetadata:
-    if not xml or len(xml) > _XMP_MAX_CHARS:
-        return _DocumentMetadata(None, [], "")
+    if (
+        not xml
+        or len(xml) > _XMP_MAX_CHARS
+        or re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml, re.IGNORECASE)
+    ):
+        return _DocumentMetadata(None, None, [], "")
     try:
         root = ElementTree.fromstring(xml)
     except ElementTree.ParseError:
-        return _DocumentMetadata(None, [], "")
+        return _DocumentMetadata(None, None, [], "")
 
-    titles = _xmp_values(root, _DC_NAMESPACE, "title")
+    titles = _xmp_titles(root)
     authors = _xmp_values(root, _DC_NAMESPACE, "creator")
     identifier_text = "\n".join(_xmp_identifier_values(root))
+    title = _metadata_title(titles[0] if titles else None)
     return _DocumentMetadata(
-        title=_metadata_title(titles[0] if titles else None),
+        title=title,
+        title_source="xmp" if title else None,
         authors=list(dict.fromkeys(authors)),
         identifier_text=identifier_text,
     )
+
+
+def _xmp_titles(root: ElementTree.Element) -> list[str]:
+    default_titles: list[str] = []
+    other_titles: list[str] = []
+    language_attribute = "{http://www.w3.org/XML/1998/namespace}lang"
+    for title_node in root.iter(f"{{{_DC_NAMESPACE}}}title"):
+        for node in title_node.iter():
+            value = _clean_metadata_value(node.text)
+            if value is None:
+                continue
+            if node.get(language_attribute, "").casefold() == "x-default":
+                default_titles.append(value)
+            else:
+                other_titles.append(value)
+    return list(dict.fromkeys([*default_titles, *other_titles]))
 
 
 def _xmp_values(root: ElementTree.Element, namespace: str, field: str) -> list[str]:
@@ -246,25 +296,60 @@ def _metadata_title(value: str | None) -> str | None:
     return value
 
 
+def _info_title(value: str | None) -> str | None:
+    title = _metadata_title(value)
+    if title is None:
+        return None
+    folded = title.casefold()
+    if folded.startswith(_INFO_TITLE_PREFIXES):
+        return None
+    if Path(title).suffix.casefold() in _INFO_TITLE_EXTENSIONS:
+        return None
+    if len(title.split()) == 1:
+        return None
+    return title
+
+
 def _metadata_authors(value: object) -> list[str]:
     if not isinstance(value, str):
         return []
-    authors = [
-        cleaned
-        for part in _AUTHOR_SPLIT_RE.split(value)
-        if (cleaned := _clean_metadata_value(part)) is not None
-    ]
+    authors: list[str] = []
+    for part in _AUTHOR_SPLIT_RE.split(value):
+        cleaned = _clean_metadata_value(part)
+        if cleaned is None:
+            continue
+        joined = [item.strip() for item in _AUTHOR_AND_RE.split(cleaned)]
+        if len(joined) > 1 and all(_looks_like_person_name(item) for item in joined):
+            authors.extend(joined)
+        else:
+            authors.append(cleaned)
     return list(dict.fromkeys(authors))
+
+
+def _looks_like_person_name(value: str) -> bool:
+    words = value.split()
+    if not 2 <= len(words) <= 5:
+        return False
+    folded_words = {word.strip(".,").casefold() for word in words}
+    if folded_words & _ORGANIZATION_AUTHOR_WORDS:
+        return False
+    return all(word[:1].isupper() for word in words)
+
+
+def _repair_identifier_wraps(text: str) -> str:
+    continuation = r"(?=(?:[A-Za-z0-9]*[._/-][A-Za-z0-9._/-]*|\d{5,})(?:\s|$))"
+    repaired = re.sub(rf"(?<=[/-])\r?\n[ \t]*{continuation}", "", text)
+    return re.sub(r"(?<=\d)\.\r?\n[ \t]*(?=\d{5,}(?:\s|$))", ".", repaired)
 
 
 def _doi_candidates(text: str) -> set[str]:
     candidates: set[str] = set()
-    for match in DOI_RE.finditer(text):
+    for match in DOI_RE.finditer(_repair_identifier_wraps(text)):
         candidate = match.group(0).rstrip(".,;]")
         while candidate.endswith(")") and candidate.count(")") > candidate.count("("):
             candidate = candidate[:-1]
-        if candidate:
-            candidates.add(candidate.casefold())
+        if candidate and not candidate.endswith(("/", "-")):
+            candidates.add(candidate)
     return candidates
 
 
@@ -279,7 +364,7 @@ def _arxiv_candidates(text: str) -> set[str]:
                 continue
             candidate = match.group("id")
             if _valid_arxiv_id(candidate):
-                candidates.add(candidate.casefold())
+                candidates.add(candidate)
     return candidates
 
 
@@ -295,8 +380,15 @@ def _valid_arxiv_id(candidate: str) -> bool:
 
 
 def _select_candidate(metadata: set[str], page_text: set[str]) -> str | None:
-    candidates = metadata | page_text
-    return next(iter(candidates)) if len(candidates) == 1 else None
+    metadata_candidate = _single_normalized_candidate(metadata)
+    if metadata_candidate is not None:
+        return metadata_candidate
+    return _single_normalized_candidate(metadata | page_text)
+
+
+def _single_normalized_candidate(candidates: set[str]) -> str | None:
+    by_normalized = {candidate.casefold(): candidate for candidate in sorted(candidates)}
+    return next(iter(by_normalized.values())) if len(by_normalized) == 1 else None
 
 
 def _extract_page_lines(pdf_path: Path) -> list[list[_PageLine]]:

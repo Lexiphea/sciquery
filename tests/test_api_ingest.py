@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 from tests.test_api import ApiWorld, _write_pdf, api_world  # noqa: F401, F811
 
 import sciquery.api.routes.ingest as ingest_routes
@@ -66,6 +67,80 @@ def test_upload_rejects_file_over_size_limit(
         files={"file": ("big.pdf", oversized, "application/pdf")},
     )
     assert response.status_code == 413
+
+
+def test_upload_derived_identifier_does_not_replace_existing_paper(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        existing = Paper(
+            title="Existing Paper",
+            doi="10.5555/existing",
+            doi_key="10.5555/existing",
+        )
+        session.add(existing)
+        session.flush()
+        session.add(
+            Chunk(
+                paper_id=existing.paper_id,
+                section_name="Body",
+                chunk_index=0,
+                text="Existing content must survive.",
+                token_count=4,
+            )
+        )
+        session.commit()
+        existing_id = existing.paper_id
+
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Different Uploaded Paper",
+        doi="10.5555/existing",
+        sections=[Section(name="Body", text="New upload content.")],
+    )
+    pdf_path = api_world.tmp_path / "different.pdf"
+    _write_pdf(pdf_path, "Different Uploaded Paper")
+    with pdf_path.open("rb") as handle:
+        response = api_world.client.post(
+            "/ingest/upload",
+            files={"file": ("different.pdf", handle.read(), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["paper_id"] != existing_id
+    with api_world.session_factory() as session:
+        existing_chunk = session.scalar(select(Chunk).where(Chunk.paper_id == existing_id))
+        uploaded = session.get(Paper, response.json()["paper_id"])
+        assert existing_chunk is not None
+        assert existing_chunk.text == "Existing content must survive."
+        assert uploaded is not None
+        assert uploaded.doi == "10.5555/existing"
+        assert uploaded.doi_key is None
+
+
+def test_upload_explicit_identifier_can_update_existing_paper(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        existing = Paper(
+            title="Existing Explicit Paper",
+            doi="10.5555/explicit",
+            doi_key="10.5555/explicit",
+        )
+        session.add(existing)
+        session.commit()
+        existing_id = existing.paper_id
+
+    api_world.state.parser = lambda _path: ParsedPaper(
+        title="Replacement",
+        sections=[Section(name="Body", text="Replacement content.")],
+    )
+    pdf_path = api_world.tmp_path / "explicit.pdf"
+    _write_pdf(pdf_path, "Replacement")
+    with pdf_path.open("rb") as handle:
+        response = api_world.client.post(
+            "/ingest/upload",
+            data={"doi": "10.5555/explicit"},
+            files={"file": ("explicit.pdf", handle.read(), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["paper_id"] == existing_id
 
 
 def test_upload_rejects_pdf_without_header(api_world: ApiWorld) -> None:
@@ -686,6 +761,51 @@ def test_upload_metadata_uses_pdf_values_and_explicit_overrides() -> None:
     assert overridden.arxiv_id == "2502.54321"
 
 
+def test_upload_rejects_info_title_matching_filename_but_keeps_xmp_title() -> None:
+    section = Section(name="Body", text="Visible First-Line Title\nBody text")
+    info_metadata = _metadata_from_upload(
+        ParsedPaper(title="Camera Ready", title_source="info", sections=[section]),
+        filename="Camera Ready.pdf",
+        title=None,
+        abstract=None,
+        authors=None,
+        venue=None,
+        year=None,
+        doi=None,
+        arxiv_id=None,
+        source="upload",
+    )
+    xmp_metadata = _metadata_from_upload(
+        ParsedPaper(title="Camera Ready", title_source="xmp", sections=[section]),
+        filename="Camera Ready.pdf",
+        title=None,
+        abstract=None,
+        authors=None,
+        venue=None,
+        year=None,
+        doi=None,
+        arxiv_id=None,
+        source="upload",
+    )
+
+    windows_fallback = _metadata_from_upload(
+        ParsedPaper(sections=[]),
+        filename=r"C:\fakepath\paper.pdf",
+        title=None,
+        abstract=None,
+        authors=None,
+        venue=None,
+        year=None,
+        doi=None,
+        arxiv_id=None,
+        source="upload",
+    )
+
+    assert info_metadata.title == "Visible First-Line Title"
+    assert xmp_metadata.title == "Camera Ready"
+    assert windows_fallback.title == "paper"
+
+
 def test_inferred_title_skips_blank_and_overlong_first_lines() -> None:
     parsed = ParsedPaper(
         sections=[
@@ -820,11 +940,30 @@ def test_build_resolver_corpus_excludes_citing_paper_itself(api_world: ApiWorld)
     assert all(candidate.paper_id != "p1" for candidate in corpus.candidates)
 
 
+def test_resolver_does_not_use_untrusted_parser_identifier(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        untrusted = Paper(title="Untrusted Identifier", doi="10.5555/untrusted")
+        session.add(untrusted)
+        session.commit()
+        untrusted_id = untrusted.paper_id
+
+        cited_paper_id, confidence, method = _resolve_reference(
+            session,
+            "p1",
+            RawReference(raw_text="ref", doi="10.5555/untrusted"),
+        )
+
+    assert cited_paper_id != untrusted_id
+    assert confidence is None
+    assert method is None
+
+
 def test_resolver_heuristic_resolves_exact_arxiv_id(api_world: ApiWorld) -> None:
     with api_world.session_factory() as session:
         paper = session.get(Paper, "p4")
         assert paper is not None
         paper.arxiv_id = "2101.00099"
+        paper.arxiv_id_key = "2101.00099"
         session.commit()
 
         cited_paper_id, confidence, method = _resolve_reference(
