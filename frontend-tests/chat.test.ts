@@ -47,11 +47,19 @@ interface ChatFixture {
   messages?: StoredMessage[];
   // Extra library rows, for the tests that switch papers mid-stream.
   papers?: Array<Record<string, unknown>>;
+  // Hold POST /conversations open, so a gesture can land while a scope's first
+  // question is still waiting on the conversation it will be posted to.
+  holdNewConversation?: boolean;
   // Feed the /chat/stream response body; `close` ends the stream.
   stream?: (send: (block: string) => void, close: () => void, signal: AbortSignal | null) => void;
 }
 
 const encoder = new TextEncoder();
+let releaseConversation: (() => void) | null = null;
+
+function streamCalls(): number {
+  return vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/chat/stream").length;
+}
 
 function mockApi(fixture: ChatFixture): void {
   vi.stubGlobal(
@@ -63,7 +71,13 @@ function mockApi(fixture: ChatFixture): void {
           Response.json(fixture.papers || [{ paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025 }]),
         );
       }
-      if (path === "/conversations" && init?.method === "POST") return Promise.resolve(Response.json({ id: "conv-1" }));
+      if (path === "/conversations" && init?.method === "POST") {
+        const created = Response.json({ id: "conv-1" });
+        if (!fixture.holdNewConversation) return Promise.resolve(created);
+        return new Promise((resolve) => {
+          releaseConversation = () => resolve(created);
+        });
+      }
       if (path.startsWith("/conversations?")) return Promise.resolve(Response.json(fixture.conversations || []));
       if (path.endsWith("/messages")) return Promise.resolve(Response.json(fixture.messages || []));
       if (path === "/chat/stream") {
@@ -85,6 +99,7 @@ function mockApi(fixture: ChatFixture): void {
 
 beforeEach(() => {
   vi.resetModules();
+  releaseConversation = null;
   document.documentElement.innerHTML = shell;
   vi.stubGlobal("localStorage", memoryStorage());
   window.matchMedia = vi.fn().mockReturnValue({
@@ -321,6 +336,56 @@ it("stops a live stream when its paper is deleted", async () => {
   await vi.waitFor(() => expect(aborted).toBe(true));
   // The send control speaks for whatever is on screen, and nothing is.
   await vi.waitFor(() => expect(send.textContent).toBe("Ask"));
+});
+
+// Opening a conversation is a round trip, and the reader can leave inside it.
+// The question stays where it was asked, retryable, rather than dangling with no
+// answer and no way to ask for one.
+it("leaves a question asked while the conversation was opening retryable", async () => {
+  mockApi({
+    papers: [
+      { paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025 },
+      { paper_id: "paper-2", title: "Another Paper", authors: [], year: 2024 },
+    ],
+    holdNewConversation: true,
+    stream: (send, close) => {
+      send('event: answer\ndata: {"text":"An answer at last.","citations":[],"sources":[]}\n\n');
+      close();
+    },
+  });
+  await openChat();
+  const rows = document.querySelectorAll<HTMLButtonElement>(".lib-item");
+  const send = document.querySelector<HTMLButtonElement>("#chat-send");
+  if (!send || rows.length !== 2) throw new Error("Chat fixture is incomplete");
+
+  ask("What is the contribution?");
+  await vi.waitFor(() => expect(releaseConversation).not.toBeNull());
+
+  // Away to another paper before paper-1 has a conversation to post into, and
+  // only then does the creation resolve.
+  rows[1].click();
+  await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Another Paper"));
+  releaseConversation?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Nothing was streamed, and nothing landed in the paper now on screen.
+  expect(streamCalls()).toBe(0);
+  expect(document.querySelector("#chat-log .turn")).toBeNull();
+  expect(send.textContent).toBe("Ask");
+
+  rows[0].click();
+  await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Typed PDF"));
+  await vi.waitFor(() => expect(document.querySelector(".turn-err")).not.toBeNull());
+  const err = document.querySelector<HTMLElement>(".turn-err");
+  expect(err?.textContent).toContain("never sent");
+  expect(document.querySelector(".turn-q")?.textContent).toBe("What is the contribution?");
+  expect(send.disabled).toBe(false);
+
+  err?.querySelector<HTMLButtonElement>(".retry")?.click();
+
+  await vi.waitFor(() => expect(document.querySelector(".turn-a")?.textContent).toContain("An answer at last."));
+  expect(document.querySelector(".turn-err")).toBeNull();
+  expect(streamCalls()).toBe(1);
 });
 
 it("reports a stop that lands before any text arrives", async () => {

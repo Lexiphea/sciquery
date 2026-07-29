@@ -408,7 +408,7 @@ export class ChatPanel {
     markTurnsSettled(st.dom);
     log.replaceChildren(st.dom);
     this.updateHeader(key);
-    this.setSendMode(key, st.streaming);
+    this.setSendMode(key, st, st.streaming);
     log.scrollTop = log.scrollHeight;
   }
 
@@ -418,9 +418,10 @@ export class ChatPanel {
   // into the transcript on its way out, and the send control is handed back while
   // this scope still owns it.
   forget(key: string): void {
+    const st = this.chats.get(key);
     this.abortStream(key);
     if (this.active === key) {
-      this.setSendMode(key, false);
+      if (st) this.setSendMode(key, st, false);
       this.active = null;
     }
     this.chats.delete(key);
@@ -519,12 +520,13 @@ export class ChatPanel {
   // -------------------------------------------------------------------
   // Transcript
   // -------------------------------------------------------------------
-  // A stored question whose assistant reply is missing or empty — the model
-  // returned nothing, and the turn was persisted anyway. Give it the same inline
-  // error affordance the live path uses rather than letting it dangle silently.
-  private unansweredTurn(key: string, turn: ChatTurn): void {
+  // A question with no answer under it: the model returned nothing and the turn
+  // was persisted anyway, or the reader left the scope before it could be sent.
+  // Either way it gets the same inline affordance the live path uses rather than
+  // dangling silently.
+  private unansweredTurn(key: string, turn: ChatTurn, message = "No answer was recorded for this question."): void {
     turn.__conv = this.state(key).conversationId;
-    chatError(turn, "No answer was recorded for this question.", () => {
+    chatError(turn, message, () => {
       // The server appends the retried question and its answer at the end of the
       // conversation, so the turn moves there too — otherwise a reload shows the
       // question twice, once in place and once where the answer landed.
@@ -843,9 +845,11 @@ export class ChatPanel {
   // The ask button doubles as the stop control while a stream is live. There is
   // one button and many scopes, so it only ever speaks for the active one: a turn
   // settling for a paper the reader has already left must not steal the Stop
-  // control from the stream they are watching now.
-  private setSendMode(key: string, streaming: boolean): void {
-    if (key !== this.active) return;
+  // control from the stream they are watching now. The key alone is not enough to
+  // say that — a second comparison reuses the first one's key — so the caller's
+  // state has to still be the one the key holds.
+  private setSendMode(key: string, st: ChatState, streaming: boolean): void {
+    if (key !== this.active || this.chats.get(key) !== st) return;
     const btn = this.id<HTMLButtonElement>("send");
     btn.disabled = false;
     btn.textContent = streaming ? "Stop" : "Ask";
@@ -888,7 +892,7 @@ export class ChatPanel {
     const wl = new Worklog(turn);
     st.streaming = true;
     st.controller = new AbortController();
-    this.setSendMode(key, true);
+    this.setSendMode(key, st, true);
     let answered = false;
     let streamError: unknown = null;
     let streamingAnswer: HTMLDivElement | null = null;
@@ -989,8 +993,17 @@ export class ChatPanel {
     // A stopped turn keeps whatever text arrived, but as settled prose: drop the
     // live class so its unresolved citation chips stop inviting a click.
     turn.querySelector(".turn-a.streaming")?.classList.remove("streaming");
+    // The scope can be dropped and re-created under the same key while a turn is
+    // in flight — every comparison is the "compare" key. This turn's transcript
+    // is off screen for good then, and everything below (the send control, the
+    // retries that reach for a conversation) would speak for whichever scope took
+    // the key over.
+    if (this.chats.get(key) !== st) {
+      wl.destroy();
+      return;
+    }
     const followEnd = atBottom();
-    this.setSendMode(key, false);
+    this.setSendMode(key, st, false);
     if (answered && !streamError) {
       wl.done();
     } else if (
@@ -1060,13 +1073,21 @@ export class ChatPanel {
     log.scrollTop = log.scrollHeight;
     try {
       turn.__conv = await this.ensureConversation(key);
-      if (this.active !== key) return;
+      // Opening a conversation is a round trip, and the reader can leave inside
+      // it. Streaming on would talk over whatever scope now holds the panel, so
+      // the question stays where it was asked, marked as never sent — coming back
+      // to the scope finds it with a Try again rather than dangling unanswered.
+      if (this.active !== key) {
+        if (this.chats.get(key) === st)
+          this.unansweredTurn(key, turn, "This question was never sent — you left while the conversation was opening.");
+        return;
+      }
       this.updateHeader(key);
       await this.runTurn(key, turn);
     } finally {
       if (!st.controller) {
         st.streaming = false;
-        this.setSendMode(key, false);
+        this.setSendMode(key, st, false);
       }
     }
   }
