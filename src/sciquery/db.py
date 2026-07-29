@@ -185,12 +185,12 @@ def _migrate_identifier_keys(engine: Engine) -> None:
         if not {"doi_key", "arxiv_id_key"}.issubset(columns):
             return
         indexes = {row[1] for row in conn.execute(text("PRAGMA index_list(papers)")).all()}
-        backfill_legacy_rows = "ix_papers_doi_key" not in indexes
-        pdf_hash_column = "pdf_hash" if "pdf_hash" in columns else "NULL AS pdf_hash"
+        if "ix_papers_doi_key" in indexes:
+            return
         rows = conn.execute(
             text(
-                f"SELECT paper_id, {pdf_hash_column}, doi, doi_key, arxiv_id, arxiv_id_key "
-                "FROM papers"
+                "SELECT paper_id, doi, doi_key, arxiv_id, arxiv_id_key "
+                "FROM papers ORDER BY paper_id"
             )
         ).mappings()
         updates: list[dict[str, str | None]] = []
@@ -200,13 +200,12 @@ def _migrate_identifier_keys(engine: Engine) -> None:
             paper_id = str(row["paper_id"])
             doi_key = str(row["doi_key"]) if row["doi_key"] else None
             arxiv_key = str(row["arxiv_id_key"]) if row["arxiv_id_key"] else None
-            backfill_row = backfill_legacy_rows and row["pdf_hash"] is None
-            if backfill_row and doi_key is None and row["doi"]:
+            if doi_key is None and row["doi"]:
                 doi_key = normalize_doi(str(row["doi"]))
-            if backfill_row and arxiv_key is None and row["arxiv_id"]:
+            if arxiv_key is None and row["arxiv_id"]:
                 arxiv_key = normalize_arxiv(str(row["arxiv_id"]))
-            _claim_identifier_key(seen_dois, doi_key, paper_id, "DOI")
-            _claim_identifier_key(seen_arxiv, arxiv_key, paper_id, "arXiv")
+            doi_key = _claim_identifier_key(seen_dois, doi_key, paper_id, "DOI")
+            arxiv_key = _claim_identifier_key(seen_arxiv, arxiv_key, paper_id, "arXiv")
             updates.append({"paper_id": paper_id, "doi_key": doi_key, "arxiv_id_key": arxiv_key})
 
         if updates:
@@ -231,14 +230,27 @@ def _migrate_identifier_keys(engine: Engine) -> None:
         )
 
 
-def _claim_identifier_key(seen: dict[str, str], key: str | None, paper_id: str, label: str) -> None:
+def _claim_identifier_key(
+    seen: dict[str, str],
+    key: str | None,
+    paper_id: str,
+    label: str,
+) -> str | None:
     if key is None:
-        return
+        return None
     owner = seen.setdefault(key, paper_id)
     if owner != paper_id:
-        raise RuntimeError(
-            f"Cannot migrate normalized {label} key {key!r}: papers {owner} and {paper_id} conflict"
+        _logger.warning(
+            "identifier_key_migration_collision",
+            extra={
+                "identifier_type": label,
+                "identifier_key": key,
+                "owner_paper_id": owner,
+                "conflicting_paper_id": paper_id,
+            },
         )
+        return None
+    return key
 
 
 def _migrate_pdf_paths(engine: Engine, data_dir: Path) -> None:
