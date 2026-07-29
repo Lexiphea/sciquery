@@ -1,11 +1,11 @@
-FROM node:22-bookworm-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS frontend-builder
+FROM oven/bun:1.3.14-slim@sha256:d56a2534ffd262e92c12fd3249d3924d296d97086da773f821d7d0477435ea04 AS frontend-builder
 
 WORKDIR /build
-COPY package.json package-lock.json tsconfig.json vite.config.ts ./
+COPY package.json bun.lock tsconfig.json vite.config.ts ./
 COPY frontend ./frontend
-RUN npm ci
+RUN bun install --frozen-lockfile
 RUN mkdir -p src/sciquery/api/static/js \
-    && npm run build:frontend
+    && bun run build:frontend
 
 
 FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93 AS python-builder
@@ -29,12 +29,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM node:22-bookworm-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS pi-runtime
 
+COPY --from=frontend-builder /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /opt/pi
-COPY docker/pi/package.json docker/pi/package-lock.json ./
-RUN npm ci --omit=dev \
+COPY docker/pi/package.json docker/pi/bun.lock ./
+RUN bun install --frozen-lockfile --production \
     && ln -s /opt/pi/node_modules/.bin/pi /usr/local/bin/pi \
-    && npm cache clean --force \
-    && rm -rf /root/.npm
+    && rm -rf /root/.bun/install/cache
 
 
 FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93 AS runtime-base

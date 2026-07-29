@@ -212,10 +212,10 @@ uv run ruff check             # lint
 uv run ruff format --check    # formatting
 uv run basedpyright           # Python type checking
 uv run pytest                 # Python tests
-npm ci
-npm run typecheck:frontend    # strict TypeScript check
-npm run test:frontend         # browser behavior tests
-npm run build:frontend        # bundle TypeScript and npm packages into static/js
+bun install --frozen-lockfile
+bun run typecheck:frontend    # strict TypeScript check
+bun run test:frontend         # browser behavior tests
+bun run build:frontend        # bundle TypeScript and frontend packages into static/js
 ```
 
 `src/sciquery/api/static/js` is generated, tracked build output. Do not edit it by
