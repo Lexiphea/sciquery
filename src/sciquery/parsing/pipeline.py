@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 # reproduced and re-run after a revision. PyMuPDF is the fallback (non-scholarly)
 # parser; the run is marked distinctly when only its degraded path produced text.
 PARSER_NAME = "pymupdf"
-PARSER_REVISION = "pymupdf-2026-07-29.2"
+PARSER_REVISION = "pymupdf-2026-07-29.3"
 # Below this parse confidence, or with no structured body sections, the output
 # is treated as fallback-only (empty/image-only or unstructured PDF).
 _FALLBACK_CONFIDENCE = 0.2

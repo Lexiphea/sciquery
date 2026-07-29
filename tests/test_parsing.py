@@ -232,6 +232,62 @@ def test_parser_rejects_ambiguous_or_late_page_identifiers(tmp_path: Path) -> No
     assert parsed.arxiv_id is None
 
 
+def test_parser_extracts_visible_title_and_authors_when_metadata_is_empty(tmp_path: Path) -> None:
+    path = tmp_path / "technical-report.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((160, 95), "KIMI K3: OPEN FRONTIER INTELLIGENCE", fontsize=17)
+    page.insert_text((220, 135), "TECHNICAL REPORT OF KIMI K3", fontsize=10)
+    page.insert_text((275, 170), "Kimi Team", fontsize=10, fontname="hebo")
+    page.insert_text((270, 205), "ABSTRACT", fontsize=12)
+    page.insert_text((100, 225), "This report introduces a frontier model.", fontsize=10)
+    page.insert_text((72, 300), "1 Introduction", fontsize=14)
+    page.insert_text((72, 320), "The model has a long context window.", fontsize=10)
+    doc.save(path)
+    doc.close()
+
+    parsed = PyMuPdfParser().parse(path)
+
+    assert parsed.title == "KIMI K3: OPEN FRONTIER INTELLIGENCE"
+    assert parsed.title_source == "visible"
+    assert parsed.authors == ["Kimi Team"]
+
+
+def test_visible_title_extraction_joins_lines_and_preserves_casing(tmp_path: Path) -> None:
+    path = tmp_path / "multiline-title.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((120, 80), "AI AND LLM-BASED NLP", fontsize=17)
+    page.insert_text((120, 100), "FOR DNA ANALYSIS", fontsize=17)
+    page.insert_text((275, 150), "AI Team", fontsize=10, fontname="hebo")
+    page.insert_text((270, 190), "Abstract", fontsize=12)
+    page.insert_text((100, 215), "This paper studies models.", fontsize=10)
+    doc.save(path)
+    doc.close()
+
+    parsed = PyMuPdfParser().parse(path)
+
+    assert parsed.title == "AI AND LLM-BASED NLP FOR DNA ANALYSIS"
+    assert parsed.authors == ["AI Team"]
+
+
+def test_visible_title_extraction_ignores_larger_masthead(tmp_path: Path) -> None:
+    path = tmp_path / "ambiguous-title.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((100, 60), "PROCEEDINGS OF EXAMPLE SCIENCE", fontsize=18)
+    page.insert_text((120, 105), "A Reliable Paper Title", fontsize=16)
+    page.insert_text((235, 150), "Machine Learning Group", fontsize=10)
+    page.insert_text((270, 190), "Abstract", fontsize=12)
+    doc.save(path)
+    doc.close()
+
+    parsed = PyMuPdfParser().parse(path)
+
+    assert parsed.title == "A Reliable Paper Title"
+    assert parsed.authors == []
+
+
 def test_parser_extracts_info_metadata_without_xmp(tmp_path: Path) -> None:
     path = tmp_path / "info-only.pdf"
     doc = fitz.open()
@@ -1019,7 +1075,7 @@ def test_parse_and_extract_records_parser_run(sample_pdf: Path) -> None:
     assert run.paper_id == "paper-1"
     assert run.parser_name == "pymupdf"
     assert run.fallback is False
-    assert run.parser_revision == "pymupdf-2026-07-29.2"
+    assert run.parser_revision == "pymupdf-2026-07-29.3"
     assert run.input_sha256 and len(run.input_sha256) == 64
     assert run.output_hash and len(run.output_hash) == 64
     assert run.duration_ms is not None and run.duration_ms >= 0
