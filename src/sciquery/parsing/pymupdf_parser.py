@@ -399,11 +399,7 @@ def _doi_candidates(text: str) -> set[str]:
         candidate = match.group(0).rstrip(".,;]")
         while candidate.endswith(")") and candidate.count(")") > candidate.count("("):
             candidate = candidate[:-1]
-        if (
-            candidate
-            and len(candidate) <= _MAX_DOI_LEN
-            and not candidate.endswith(("/", "-"))
-        ):
+        if candidate and len(candidate) <= _MAX_DOI_LEN and not candidate.endswith(("/", "-")):
             candidates.add(candidate)
     return candidates
 

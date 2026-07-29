@@ -190,9 +190,7 @@ def test_migrate_identifier_keys_keeps_first_normalized_collision(
         assert db_module.init_db(settings) is engine
 
     with engine.connect() as conn:
-        rows = conn.execute(
-            text("SELECT paper_id, doi_key FROM papers ORDER BY paper_id")
-        ).all()
+        rows = conn.execute(text("SELECT paper_id, doi_key FROM papers ORDER BY paper_id")).all()
 
     assert rows == [("p1", "10.5555/mixed"), ("p2", None)]
     warning = next(
