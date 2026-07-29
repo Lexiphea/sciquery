@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import suppress
@@ -69,7 +70,17 @@ class PiRpcChat:
         on_acquired: Callback | None = None,
         on_released: Callback | None = None,
     ) -> AsyncGenerator[dict[str, str], None]:
+        operation_id = secrets.token_hex(8)
+        queued_at = time.perf_counter()
         async with self._lock:
+            started_at = time.perf_counter()
+            logger.info(
+                "pi_chat_started",
+                extra={
+                    "operation_id": operation_id,
+                    "queue_wait_ms": round((started_at - queued_at) * 1000, 3),
+                },
+            )
             completed = False
             cleaned = False
             try:
@@ -88,7 +99,7 @@ class PiRpcChat:
                 if active_session_id is not None:
                     yield {"type": "session", "session_id": active_session_id}
                 await self._send_and_wait({"type": "prompt", "message": active_prompt})
-                async for event in self._stream_events():
+                async for event in self._stream_events(operation_id):
                     if event.get("type") == "done":
                         completed = True
                     yield event
@@ -112,6 +123,14 @@ class PiRpcChat:
                 finally:
                     if on_released is not None:
                         await _run_callback(on_released)
+                    logger.info(
+                        "pi_chat_finished",
+                        extra={
+                            "operation_id": operation_id,
+                            "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
+                            "completed": completed,
+                        },
+                    )
 
     async def _prepare_session(
         self,
@@ -160,9 +179,10 @@ class PiRpcChat:
             return self._session_files[session_id]
         return None
 
-    async def _stream_events(self) -> AsyncGenerator[dict[str, str], None]:
+    async def _stream_events(self, operation_id: str) -> AsyncGenerator[dict[str, str], None]:
         text_parts: list[str] = []
         awaiting_settled = False
+        tool_starts: dict[str, float] = {}
         while True:
             if awaiting_settled and await self._settled_after_agent_end():
                 yield {"type": "done", "text": "".join(text_parts)}
@@ -178,16 +198,36 @@ class PiRpcChat:
                         yield {"type": "text_delta", "text": delta}
             elif event_type == "tool_execution_start":
                 args = event.get("args")
+                tool = str(event.get("toolName") or "tool")
+                tool_id = str(event.get("toolCallId") or tool)
+                tool_starts[tool_id] = time.perf_counter()
+                logger.info(
+                    "pi_tool_started",
+                    extra={"operation_id": operation_id, "tool": tool},
+                )
                 yield {
                     "type": "tool_start",
-                    "tool": str(event.get("toolName") or "tool"),
+                    "tool": tool,
                     "args_summary": _compact_json(args),
                 }
             elif event_type == "tool_execution_end":
-                yield {
-                    "type": "tool_result",
-                    "tool": str(event.get("toolName") or "tool"),
-                }
+                tool = str(event.get("toolName") or "tool")
+                tool_id = str(event.get("toolCallId") or tool)
+                tool_started_at = tool_starts.pop(tool_id, None)
+                logger.info(
+                    "pi_tool_finished",
+                    extra={
+                        "operation_id": operation_id,
+                        "tool": tool,
+                        "succeeded": not bool(event.get("isError")),
+                        "duration_ms": round(
+                            (time.perf_counter() - tool_started_at) * 1000, 3
+                        )
+                        if tool_started_at is not None
+                        else None,
+                    },
+                )
+                yield {"type": "tool_result", "tool": tool}
             elif event_type == "agent_settled":
                 yield {"type": "done", "text": "".join(text_parts)}
                 return

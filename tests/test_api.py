@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import fitz
 import numpy as np
@@ -372,6 +373,7 @@ def test_search_api_accepts_paper_id_filter(api_world: ApiWorld) -> None:
 
 def test_chat_stream_searches_paper_then_answers_with_page_citations(
     api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with api_world.session_factory() as session:
         session.get(Chunk, "c1").page_start = 3
@@ -387,6 +389,8 @@ def test_chat_stream_searches_paper_then_answers_with_page_citations(
             '"page_start":3,"quote":"Neural retrieval improves"}]}',
         ]
     )
+    retrieve = Mock(wraps=api_world.state.retriever.retrieve)
+    monkeypatch.setattr(api_world.state.retriever, "retrieve", retrieve)
 
     with api_world.client.stream(
         "POST",
@@ -403,6 +407,7 @@ def test_chat_stream_searches_paper_then_answers_with_page_citations(
         assert response.headers["x-accel-buffering"] == "no"
 
     names = [name for name, _payload in events]
+    assert retrieve.call_args.kwargs["mode"] == RetrievalMode.ablation_no_graph
     assert names.index("tool_start") < names.index("tool_result") < names.index("answer")
     assert names[0] == "status"
     assert names[-1] == "done"
@@ -503,11 +508,16 @@ def test_chat_stream_unparseable_output_falls_back_to_raw_text(api_world: ApiWor
     assert answer == {"text": "A plain-text fallback answer.", "citations": []}
 
 
-def test_internal_chat_tools_register_sources(api_world: ApiWorld) -> None:
+def test_internal_chat_tools_register_sources(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     token = "tool-session"
     api_world.state.chat_source_registry.create(token)
     api_world.state.chat_source_registry.activate(token)
     headers = {"X-Internal-Token": api_world.state.internal_token}
+    retrieve = Mock(wraps=api_world.state.retriever.retrieve)
+    monkeypatch.setattr(api_world.state.retriever, "retrieve", retrieve)
 
     paper_response = api_world.client.post(
         "/internal/chat-tools/search-paper",
@@ -526,6 +536,7 @@ def test_internal_chat_tools_register_sources(api_world: ApiWorld) -> None:
     )
 
     assert paper_response.status_code == 200
+    assert retrieve.call_args_list[0].kwargs["mode"] == RetrievalMode.ablation_no_graph
     passage = paper_response.json()["passages"][0]
     assert passage["source_id"] == "S1"
     assert passage["paper_id"] == "p1"
@@ -566,7 +577,10 @@ def test_unknown_chat_source_token_never_falls_back_to_latest(api_world: ApiWorl
     assert registry.entries["latest"] == []
 
 
-def test_pi_chat_streams_deltas_tools_and_cited_sources(api_world: ApiWorld) -> None:
+def test_pi_chat_streams_deltas_tools_and_cited_sources(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class CannedPiChat:
         async def stream(self, prompt: str, *, on_acquired=None, on_released=None):
             assert "Preloaded excerpts from the current paper" in prompt
@@ -592,6 +606,8 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(api_world: ApiWorld) -> 
 
     api_world.state.settings.llm_provider = "pi"
     api_world.state._pi_rpc_chat = CannedPiChat()  # noqa: SLF001
+    retrieve = Mock(wraps=api_world.state.retriever.retrieve)
+    monkeypatch.setattr(api_world.state.retriever, "retrieve", retrieve)
 
     with api_world.client.stream(
         "POST",
@@ -604,6 +620,7 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(api_world: ApiWorld) -> 
         events = _read_sse(response.iter_lines())
 
     names = [name for name, _payload in events]
+    assert retrieve.call_args.kwargs["mode"] == RetrievalMode.ablation_no_graph
     assert names.index("tool_start") < names.index("answer_delta") < names.index("answer")
     assert names.count("answer_delta") == 2
     assert names[-1] == "done"

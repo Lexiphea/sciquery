@@ -6,7 +6,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from starlette.types import Receive, Scope, Send
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
@@ -58,14 +57,6 @@ class ChatRequest(BaseModel):
         return self
 
 
-class ChatStreamingResponse(StreamingResponse):
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        del scope, receive
-        await self.stream_response(send)
-        if self.background is not None:
-            await self.background()
-
-
 @router.post("/stream")
 def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
     if request.conversation_id is not None:
@@ -99,7 +90,7 @@ def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
             metadata_lookup=state.metadata_lookup,
         )
         content = (_sse(event, payload) for event, payload in fallback_events)
-    return ChatStreamingResponse(
+    return StreamingResponse(
         content,
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -127,7 +118,7 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
         source_registry=state.chat_source_registry,
         session_factory=state.session_factory,
     )
-    return ChatStreamingResponse(
+    return StreamingResponse(
         (_sse(event, payload) async for event, payload in events),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

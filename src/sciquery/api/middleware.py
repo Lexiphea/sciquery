@@ -75,7 +75,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         # contextvar (visible to synchronous call sites within this request).
         request.state.correlation_id = correlation_id
         token = _correlation_id.set(correlation_id)
-        body = await _read_replayable_body(request)
+        body = (
+            b""
+            if request.url.path.endswith("/chat/stream")
+            else await _read_replayable_body(request)
+        )
         query_hash = _query_hash(body, request.headers.get("content-type", ""))
         start = time.perf_counter()
         status = 500

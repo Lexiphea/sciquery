@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -130,6 +134,32 @@ def test_sentence_transformer_embedder_truncates_and_renormalizes() -> None:
 
     assert vectors.shape == (1, 2)
     assert vectors[0].tolist() == pytest.approx([0.6, 0.8])
+
+
+def test_sentence_transformer_model_is_constructed_once_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    constructed = 0
+
+    class Model:
+        def __init__(self, _name: str, *, device: str | None = None) -> None:
+            nonlocal constructed
+            del device
+            constructed += 1
+            time.sleep(0.02)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        SimpleNamespace(SentenceTransformer=Model),
+    )
+    embedder = SentenceTransformerEmbedder("fake-model")
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        models = list(executor.map(lambda _index: embedder._get_model(), range(8)))
+
+    assert constructed == 1
+    assert all(model is models[0] for model in models)
 
 
 def test_sentence_transformer_embed_texts_empty_input_returns_empty_array() -> None:

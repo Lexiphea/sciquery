@@ -70,10 +70,15 @@ The single-page demo UI is served from `/` and its static assets from
 ### Docker
 
 ```bash
-docker compose up --build     # serves the API on :8000, mounts ./data
+# Production
+docker compose up --build
+
+# Development: bind-mount src and reload on changes
+docker compose -f docker-compose.yml -f compose.dev.yml up --build
 ```
 
-The image runs `uvicorn sciquery.api.app:app` on `0.0.0.0:8000`. See
+Both commands serve the API on `:8000` and mount `./data`. The image runs
+`uvicorn sciquery.api.app:app` on `0.0.0.0:8000`. See
 [docs/deployment.md](docs/deployment.md).
 
 ## API endpoints

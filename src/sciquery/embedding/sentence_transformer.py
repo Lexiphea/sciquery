@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import numpy as np
@@ -23,6 +24,7 @@ class SentenceTransformerEmbedder(BaseEmbedder):
         self.encode_kwargs = encode_kwargs or {}
         self.target_dim = target_dim
         self._model: Any | None = None
+        self._model_lock = threading.Lock()
 
     def embed_texts(self, texts: list[str]) -> np.ndarray:
         if not texts:
@@ -50,10 +52,13 @@ class SentenceTransformerEmbedder(BaseEmbedder):
         return self.embed_texts([text])[0]
 
     def _get_model(self) -> Any:
-        if self._model is None:
-            from sentence_transformers import SentenceTransformer
+        if self._model is not None:
+            return self._model
+        with self._model_lock:
+            if self._model is None:
+                from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self.model_name, device=self.device)
+                self._model = SentenceTransformer(self.model_name, device=self.device)
         return self._model
 
 

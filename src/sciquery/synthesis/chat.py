@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import time
 import uuid
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import aclosing
@@ -18,6 +20,7 @@ from sciquery.synthesis.schema import extract_json_object
 
 ChatEvent = tuple[str, dict[str, object]]
 MetadataLookup = Callable[[str], dict[str, Any] | None]
+logger = logging.getLogger(__name__)
 
 
 async def conversation_chat_events(
@@ -280,13 +283,27 @@ async def _prefetch_paper_sources(
     query: str,
     paper: dict[str, object],
 ) -> list[dict[str, object]]:
-    results = await asyncio.to_thread(
-        retriever.retrieve,
-        query,
-        mode=RetrievalMode.hybrid,
-        top_k=4,
-        filters={"paper_id": str(paper["paper_id"])},
-    )
+    started_at = time.perf_counter()
+    results: list[RetrievedItem] = []
+    succeeded = False
+    try:
+        results = await asyncio.to_thread(
+            retriever.retrieve,
+            query,
+            mode=RetrievalMode.ablation_no_graph,
+            top_k=4,
+            filters={"paper_id": str(paper["paper_id"])},
+        )
+        succeeded = True
+    finally:
+        logger.info(
+            "paper_chat_prefetch_finished",
+            extra={
+                "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
+                "result_count": len(results),
+                "succeeded": succeeded,
+            },
+        )
     return source_registry.register(
         token,
         [
@@ -590,7 +607,7 @@ def _search_paper(
     yield "tool_start", {"tool": "search_paper", "query": query}
     results = retriever.retrieve(
         query,
-        mode=RetrievalMode.hybrid,
+        mode=RetrievalMode.ablation_no_graph,
         top_k=top_k,
         filters={"paper_id": paper_id},
     )

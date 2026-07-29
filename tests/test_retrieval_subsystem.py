@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -638,6 +641,15 @@ def test_filters_drop_out_of_range_years(world: RetrievalWorld) -> None:
     assert all(int(world.papers[item.paper_id]["year"]) >= 2021 for item in results)
 
 
+def test_paper_only_filter_skips_metadata_lookup(world: RetrievalWorld) -> None:
+    looked_up: list[str] = []
+    world.retriever.metadata_lookup = lambda paper_id: looked_up.append(paper_id) or {}
+
+    assert world.retriever._matches_filters("p1", {"paper_id": "p1"})  # noqa: SLF001
+    assert not world.retriever._matches_filters("p2", {"paper_id": "p1"})  # noqa: SLF001
+    assert looked_up == []
+
+
 def test_fake_reranker_changes_order_and_sets_cross_encoder_score() -> None:
     reranker = CrossEncoderReranker("fake", scorer=_token_overlap_scores)
     items = [
@@ -689,6 +701,32 @@ def test_reranker_top_k_non_positive_or_empty_items_returns_empty() -> None:
 
     assert reranker.rerank("q", [item], top_k=0) == []
     assert reranker.rerank("q", [], top_k=5) == []
+
+
+def test_reranker_model_is_constructed_once_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    constructed = 0
+
+    class Model:
+        def __init__(self, _name: str, *, device: str | None = None) -> None:
+            nonlocal constructed
+            del device
+            constructed += 1
+            time.sleep(0.02)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        SimpleNamespace(CrossEncoder=Model),
+    )
+    reranker = CrossEncoderReranker("fake-model")
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        models = list(executor.map(lambda _index: reranker._load_model(), range(8)))
+
+    assert constructed == 1
+    assert all(model is models[0] for model in models)
 
 
 def test_reranker_without_scorer_uses_stubbed_model() -> None:
