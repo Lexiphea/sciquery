@@ -4,8 +4,11 @@ import type { Metadata } from "./types.js";
 
 export function esc(v: unknown): string {
   return String(v == null ? "" : v)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function el<T extends HTMLElement = HTMLElement>(html: string): T {
@@ -52,7 +55,10 @@ export function debounce<TArgs extends unknown[]>(fn: (...args: TArgs) => void, 
   let t: ReturnType<typeof setTimeout> | null = null;
   return (...args) => {
     if (t) clearTimeout(t);
-    t = setTimeout(() => { t = null; fn(...args); }, ms);
+    t = setTimeout(() => {
+      t = null;
+      fn(...args);
+    }, ms);
   };
 }
 
@@ -65,7 +71,9 @@ export function toast(msg: string): void {
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     node.classList.remove("show");
-    setTimeout(() => { node.hidden = true; }, 200);
+    setTimeout(() => {
+      node.hidden = true;
+    }, 200);
   }, 3400);
 }
 
@@ -84,7 +92,9 @@ export const scrim = {
     if (!scrimStack.length) {
       const node = $("scrim");
       node.classList.remove("show");
-      setTimeout(() => { if (!scrimStack.length) node.hidden = true; }, 180);
+      setTimeout(() => {
+        if (!scrimStack.length) node.hidden = true;
+      }, 180);
     }
   },
   closeTop() {
@@ -92,7 +102,9 @@ export const scrim = {
     if (fn) fn(); // owner is responsible for calling scrim.pop()
     return !!fn;
   },
-  get depth() { return scrimStack.length; },
+  get depth() {
+    return scrimStack.length;
+  },
 };
 
 export function statusLine(node: HTMLElement, msg: string, kind?: string): void {

@@ -12,17 +12,23 @@ export class ApiError extends Error {
   }
 }
 
-export interface ApiOptions { method?: string; body?: JsonValue; signal?: AbortSignal; }
+export interface ApiOptions {
+  method?: string;
+  body?: JsonValue;
+  signal?: AbortSignal;
+}
 
 function errorDetail(value: unknown): string | null {
   if (!value || typeof value !== "object" || !("detail" in value)) return null;
   const detail = value.detail;
   if (typeof detail === "string") return detail;
   if (!Array.isArray(detail)) return null;
-  return detail.map((item) => {
-    if (item && typeof item === "object" && "msg" in item && typeof item.msg === "string") return item.msg;
-    return JSON.stringify(item);
-  }).join("; ");
+  return detail
+    .map((item) => {
+      if (item && typeof item === "object" && "msg" in item && typeof item.msg === "string") return item.msg;
+      return JSON.stringify(item);
+    })
+    .join("; ");
 }
 
 export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
@@ -40,7 +46,11 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
     throw new ApiError("Network error — is the API running? (" + message + ")");
   }
   let data: unknown = null;
-  try { data = await res.json(); } catch { /* non-JSON body */ }
+  try {
+    data = await res.json();
+  } catch {
+    /* non-JSON body */
+  }
   if (!res.ok) throw new ApiError(errorDetail(data) || res.status + " " + res.statusText, res.status);
   return data as T;
 }
@@ -61,7 +71,9 @@ export function headOk(path: string): Promise<boolean> {
   probeCache.set(path, probe);
   return probe;
 }
-export function forgetHead(path: string): void { probeCache.delete(path); }
+export function forgetHead(path: string): void {
+  probeCache.delete(path);
+}
 
 export async function sseStream<TPayload = unknown>(
   path: string,
@@ -77,7 +89,11 @@ export async function sseStream<TPayload = unknown>(
   });
   if (!res.ok) {
     let data: unknown = null;
-    try { data = await res.json(); } catch { /* not JSON */ }
+    try {
+      data = await res.json();
+    } catch {
+      /* not JSON */
+    }
     throw new ApiError(errorDetail(data) || res.status + " " + res.statusText, res.status);
   }
   if (!res.body) throw new ApiError("Streaming is not supported by this browser.");
@@ -97,7 +113,11 @@ export async function sseStream<TPayload = unknown>(
     let payload: unknown = {};
     if (dataLines.length) {
       const raw = dataLines.join("\n");
-      try { payload = JSON.parse(raw); } catch { payload = { raw }; }
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = { raw };
+      }
     }
     onEvent(event, payload as TPayload);
   };
@@ -106,11 +126,12 @@ export async function sseStream<TPayload = unknown>(
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buffer.search(/\r?\n\r?\n/)) >= 0) {
+    let idx = buffer.search(/\r?\n\r?\n/);
+    while (idx >= 0) {
       const block = buffer.slice(0, idx);
       buffer = buffer.slice(idx).replace(/^\r?\n\r?\n/, "");
       if (block.trim()) dispatch(block);
+      idx = buffer.search(/\r?\n\r?\n/);
     }
   }
   if (buffer.trim()) dispatch(buffer);

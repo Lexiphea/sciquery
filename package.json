@@ -3,10 +3,14 @@
   "private": true,
   "scripts": {
     "build:frontend": "vite build",
+    "check:frontend": "biome check frontend frontend-tests vite.config.ts",
+    "format:frontend": "biome format --write frontend frontend-tests vite.config.ts",
+    "lint:frontend": "biome lint frontend frontend-tests vite.config.ts",
     "typecheck:frontend": "tsc --noEmit",
     "test:frontend": "vitest run"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.5.6",
     "@types/d3": "^7.4.3",
     "@types/node": "^24.0.0",
     "jsdom": "^26.1.0",

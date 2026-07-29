@@ -1,144 +1,241 @@
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { JsonValue, PaperSummary, UploadResult } from "./types.js";
+
 // Read — the flagship view. Library sidebar, PDF.js viewer with a text
 // layer, and a per-paper streaming chat whose worklog narrates every tool
 // call. Citation chips are green when they jump inside the focused PDF and
 // blue when they point at another corpus paper.
 
 interface Citation {
-    marker?: string;
-    source_id?: string;
-    chunk_id?: string;
-    paper_id?: string;
-    page_start?: number;
-    page_end?: number;
-    section?: string;
-    quote?: string;
-    text?: string;
-    snippet?: string;
+  marker?: string;
+  source_id?: string;
+  chunk_id?: string;
+  paper_id?: string;
+  page_start?: number;
+  page_end?: number;
+  section?: string;
+  quote?: string;
+  text?: string;
+  snippet?: string;
 }
-interface CorpusItem extends PaperSummary { score?: number; }
-interface StoredStep { type: "tool_start" | "tool_result" | string; tool?: string; query?: string; summary?: string; }
-interface StoredMessage { role: "user" | "assistant"; text: string; sources?: Citation[]; steps_summary?: StoredStep[]; }
-interface ChatMessage { role: "user" | "assistant"; content: string; }
-interface Conversation { id: string; paper_id: string; title: string | null; updated_at: string; }
+interface CorpusItem extends PaperSummary {
+  score?: number;
+}
+interface StoredStep {
+  type: "tool_start" | "tool_result" | string;
+  tool?: string;
+  query?: string;
+  summary?: string;
+}
+interface StoredMessage {
+  role: "user" | "assistant";
+  text: string;
+  sources?: Citation[];
+  steps_summary?: StoredStep[];
+}
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+interface Conversation {
+  id: string;
+  paper_id: string;
+  title: string | null;
+  updated_at: string;
+}
 interface ChatState {
-    messages: ChatMessage[];
-    dom: HTMLDivElement;
-    streaming: boolean;
-    controller: AbortController | null;
-    conversationId: string | null;
-    conversations: Conversation[];
-    hydrated: boolean;
-    hydration: Promise<void> | null;
+  messages: ChatMessage[];
+  dom: HTMLDivElement;
+  streaming: boolean;
+  controller: AbortController | null;
+  conversationId: string | null;
+  conversations: Conversation[];
+  hydrated: boolean;
+  hydration: Promise<void> | null;
 }
-interface ChatTurn extends HTMLDivElement { __conv?: string | null; __msg?: string; __retried?: boolean; }
-interface PageWrapper extends HTMLDivElement { __page: number; __rendered: boolean; __seq: number; }
-interface PdfViewport { width: number; height: number; scale: number; }
-interface PdfRenderTask { promise: Promise<void>; cancel(): void; }
+interface ChatTurn extends HTMLDivElement {
+  __conv?: string | null;
+  __msg?: string;
+  __retried?: boolean;
+}
+interface PageWrapper extends HTMLDivElement {
+  __page: number;
+  __rendered: boolean;
+  __seq: number;
+}
+interface PdfViewport {
+  width: number;
+  height: number;
+  scale: number;
+}
+interface PdfRenderTask {
+  promise: Promise<void>;
+  cancel(): void;
+}
 interface PdfPage {
-    getViewport(options: { scale: number }): PdfViewport;
-    render(options: { canvasContext: CanvasRenderingContext2D; viewport: PdfViewport; transform: number[] | null }): PdfRenderTask;
-    streamTextContent(): unknown;
+  getViewport(options: { scale: number }): PdfViewport;
+  render(options: {
+    canvasContext: CanvasRenderingContext2D;
+    viewport: PdfViewport;
+    transform: number[] | null;
+  }): PdfRenderTask;
+  streamTextContent(): unknown;
 }
-interface PdfDocument { numPages: number; getPage(page: number): Promise<PdfPage>; destroy(): Promise<void>; }
+interface PdfDocument {
+  numPages: number;
+  getPage(page: number): Promise<PdfPage>;
+  destroy(): Promise<void>;
+}
 interface PdfJsModule {
-    GlobalWorkerOptions: { workerSrc: string };
-    getDocument(options: { url: string }): { promise: Promise<PdfDocument> };
-    TextLayer: new (options: { textContentSource: unknown; container: HTMLDivElement; viewport: PdfViewport }) => { render(): Promise<void> };
+  GlobalWorkerOptions: { workerSrc: string };
+  getDocument(options: { url: string }): { promise: Promise<PdfDocument> };
+  TextLayer: new (options: {
+    textContentSource: unknown;
+    container: HTMLDivElement;
+    viewport: PdfViewport;
+  }) => { render(): Promise<void> };
 }
 interface SseData {
-    stage?: string; message?: string; tool?: string; query?: string; summary?: string; text?: string;
-    items?: Array<Citation | CorpusItem>; citations?: Citation[]; sources?: Citation[];
+  stage?: string;
+  message?: string;
+  tool?: string;
+  query?: string;
+  summary?: string;
+  text?: string;
+  items?: Array<Citation | CorpusItem>;
+  citations?: Citation[];
+  sources?: Citation[];
 }
 type LibrarySort = "added" | "title" | "published";
 type SortDirection = "asc" | "desc";
 
 function record(value: unknown): Record<string, unknown> | null {
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
-function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 function parsePaper(value: unknown): PaperSummary | null {
-    const item = record(value);
-    if (!item || typeof item.paper_id !== "string") return null;
-    return {
-        paper_id: item.paper_id, title: typeof item.title === "string" ? item.title : item.paper_id,
-        authors: Array.isArray(item.authors) && item.authors.every((v) => typeof v === "string") ? item.authors : null,
-        year: typeof item.year === "number" ? item.year : null,
-        venue: typeof item.venue === "string" ? item.venue : null,
-        source: typeof item.source === "string" ? item.source : null,
-        doi: typeof item.doi === "string" ? item.doi : null,
-    };
+  const item = record(value);
+  if (!item || typeof item.paper_id !== "string") return null;
+  return {
+    paper_id: item.paper_id,
+    title: typeof item.title === "string" ? item.title : item.paper_id,
+    authors: Array.isArray(item.authors) && item.authors.every((v) => typeof v === "string") ? item.authors : null,
+    year: typeof item.year === "number" ? item.year : null,
+    venue: typeof item.venue === "string" ? item.venue : null,
+    source: typeof item.source === "string" ? item.source : null,
+    doi: typeof item.doi === "string" ? item.doi : null,
+  };
 }
-function parsePapers(value: unknown): PaperSummary[] { return Array.isArray(value) ? value.map(parsePaper).filter((p): p is PaperSummary => p !== null) : []; }
+function parsePapers(value: unknown): PaperSummary[] {
+  return Array.isArray(value) ? value.map(parsePaper).filter((p): p is PaperSummary => p !== null) : [];
+}
 function parseConversation(value: unknown): Conversation | null {
-    const item = record(value);
-    return item && typeof item.id === "string" && typeof item.paper_id === "string"
-        ? { id: item.id, paper_id: item.paper_id, title: typeof item.title === "string" ? item.title : null,
-            updated_at: typeof item.updated_at === "string" ? item.updated_at : "" } : null;
+  const item = record(value);
+  return item && typeof item.id === "string" && typeof item.paper_id === "string"
+    ? {
+        id: item.id,
+        paper_id: item.paper_id,
+        title: typeof item.title === "string" ? item.title : null,
+        updated_at: typeof item.updated_at === "string" ? item.updated_at : "",
+      }
+    : null;
 }
-function parseConversations(value: unknown): Conversation[] { return Array.isArray(value) ? value.map(parseConversation).filter((v): v is Conversation => v !== null) : []; }
+function parseConversations(value: unknown): Conversation[] {
+  return Array.isArray(value) ? value.map(parseConversation).filter((v): v is Conversation => v !== null) : [];
+}
 function parseCitation(value: unknown): Citation | null {
-    const item = record(value); if (!item) return null;
-    const citation: Citation = {};
-    for (const key of ["marker", "source_id", "chunk_id", "paper_id", "section", "quote", "text", "snippet"] as const)
-        if (typeof item[key] === "string") citation[key] = item[key];
-    for (const key of ["page_start", "page_end"] as const) if (typeof item[key] === "number") citation[key] = item[key];
-    return citation;
+  const item = record(value);
+  if (!item) return null;
+  const citation: Citation = {};
+  for (const key of ["marker", "source_id", "chunk_id", "paper_id", "section", "quote", "text", "snippet"] as const)
+    if (typeof item[key] === "string") citation[key] = item[key];
+  for (const key of ["page_start", "page_end"] as const) if (typeof item[key] === "number") citation[key] = item[key];
+  return citation;
 }
 function parseStoredMessages(value: unknown): StoredMessage[] {
-    if (!Array.isArray(value)) return [];
-    const messages: StoredMessage[] = [];
-    for (const raw of value) {
-        const item = record(raw);
-        if (!item || (item.role !== "user" && item.role !== "assistant") || typeof item.text !== "string") continue;
-        const sources = Array.isArray(item.sources) ? item.sources.map(parseCitation).filter((v): v is Citation => v !== null) : undefined;
-        const steps_summary = Array.isArray(item.steps_summary) ? item.steps_summary.flatMap((step) => {
-            const s = record(step); if (!s || typeof s.type !== "string") return [];
-            return [{ type: s.type, tool: typeof s.tool === "string" ? s.tool : undefined, query: typeof s.query === "string" ? s.query : undefined, summary: typeof s.summary === "string" ? s.summary : undefined }];
-        }) : undefined;
-        messages.push({ role: item.role, text: item.text, sources, steps_summary });
-    }
-    return messages;
+  if (!Array.isArray(value)) return [];
+  const messages: StoredMessage[] = [];
+  for (const raw of value) {
+    const item = record(raw);
+    if (!item || (item.role !== "user" && item.role !== "assistant") || typeof item.text !== "string") continue;
+    const sources = Array.isArray(item.sources)
+      ? item.sources.map(parseCitation).filter((v): v is Citation => v !== null)
+      : undefined;
+    const steps_summary = Array.isArray(item.steps_summary)
+      ? item.steps_summary.flatMap((step) => {
+          const s = record(step);
+          if (!s || typeof s.type !== "string") return [];
+          return [
+            {
+              type: s.type,
+              tool: typeof s.tool === "string" ? s.tool : undefined,
+              query: typeof s.query === "string" ? s.query : undefined,
+              summary: typeof s.summary === "string" ? s.summary : undefined,
+            },
+          ];
+        })
+      : undefined;
+    messages.push({ role: item.role, text: item.text, sources, steps_summary });
+  }
+  return messages;
 }
 function parseSseData(value: unknown): SseData {
-    const item = record(value); if (!item) return {};
-    const data: SseData = {};
-    for (const key of ["stage", "message", "tool", "query", "summary", "text"] as const) if (typeof item[key] === "string") data[key] = item[key];
-    if (Array.isArray(item.items)) data.items = item.items.flatMap((raw) => {
-        const paper = parsePaper(raw); if (paper) { const r = record(raw); return [{ ...paper, score: typeof r?.score === "number" ? r.score : undefined }]; }
-        const citation = parseCitation(raw); return citation ? [citation] : [];
+  const item = record(value);
+  if (!item) return {};
+  const data: SseData = {};
+  for (const key of ["stage", "message", "tool", "query", "summary", "text"] as const)
+    if (typeof item[key] === "string") data[key] = item[key];
+  if (Array.isArray(item.items))
+    data.items = item.items.flatMap((raw) => {
+      const paper = parsePaper(raw);
+      if (paper) {
+        const r = record(raw);
+        return [{ ...paper, score: typeof r?.score === "number" ? r.score : undefined }];
+      }
+      const citation = parseCitation(raw);
+      return citation ? [citation] : [];
     });
-    for (const key of ["citations", "sources"] as const) if (Array.isArray(item[key])) data[key] = item[key].map(parseCitation).filter((v): v is Citation => v !== null);
-    return data;
+  for (const key of ["citations", "sources"] as const)
+    if (Array.isArray(item[key])) data[key] = item[key].map(parseCitation).filter((v): v is Citation => v !== null);
+  return data;
 }
 function assertPdfJs(value: unknown): asserts value is PdfJsModule {
-    const module = record(value);
-    const workerOptions = module?.GlobalWorkerOptions;
-    const validWorkerOptions = workerOptions !== null &&
-        (typeof workerOptions === "object" || typeof workerOptions === "function");
-    if (!module || !validWorkerOptions || typeof module.getDocument !== "function" || typeof module.TextLayer !== "function")
-        throw new Error("Invalid PDF.js module");
+  const module = record(value);
+  const workerOptions = module?.GlobalWorkerOptions;
+  const validWorkerOptions =
+    workerOptions !== null && (typeof workerOptions === "object" || typeof workerOptions === "function");
+  if (
+    !module ||
+    !validWorkerOptions ||
+    typeof module.getDocument !== "function" ||
+    typeof module.TextLayer !== "function"
+  )
+    throw new Error("Invalid PDF.js module");
 }
 function parseCreatedConversation(value: unknown): { id: string } {
-    const item = record(value);
-    if (!item || typeof item.id !== "string") throw new Error("The server returned an invalid conversation.");
-    return { id: item.id };
+  const item = record(value);
+  if (!item || typeof item.id !== "string") throw new Error("The server returned an invalid conversation.");
+  return { id: item.id };
 }
-import { api, headOk, forgetHead, sseStream, ApiError } from "./api.js";
-import { $, el, esc, debounce, authorsLine, scrim, statusLine, toast } from "./dom.js";
-import { renderMarkdown } from "./md.js";
-import { Worklog } from "./worklog.js";
-import { wireDropzone } from "./upload.js";
+
+import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
+import { $, authorsLine, debounce, el, esc, scrim, statusLine, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
+import { renderMarkdown } from "./md.js";
+import { wireDropzone } from "./upload.js";
+import { Worklog } from "./worklog.js";
+
 const STAGE_LABELS = {
-    thinking: "thinking",
-    searching_paper: "searching this paper",
-    searching_corpus: "searching the corpus",
-    drafting: "drafting",
+  thinking: "thinking",
+  searching_paper: "searching this paper",
+  searching_corpus: "searching the corpus",
+  drafting: "drafting",
 };
 let focusedId: string | null = null;
-let focusedMeta: PaperSummary | null = null;
 let libraryLoaded = false;
 // ---------- PDF viewer state ----------
 let pdfjs: PdfJsModule | null = null; // lazy-imported module
@@ -159,55 +256,49 @@ const chats = new Map<string, ChatState>(); // paperId -> chat state (see chatSt
 // {paper_id, messages[]} form (older backend, or non-pi provider).
 let persistent: boolean | null = null;
 function emptyState(): HTMLDivElement {
-    return el<HTMLDivElement>('<div class="chat-empty">A conversation scoped to this paper.' +
-        '<span class="hint">Ask about methods, results, limitations…</span></div>');
+  return el<HTMLDivElement>(
+    '<div class="chat-empty">A conversation scoped to this paper.' +
+      '<span class="hint">Ask about methods, results, limitations…</span></div>',
+  );
 }
 function chatState(paperId: string): ChatState {
-    if (!chats.has(paperId)) {
-        const dom = el<HTMLDivElement>('<div class="chat-turns"></div>');
-        dom.appendChild(emptyState());
-        chats.set(paperId, {
-            messages: [], // only maintained on the stateless code path
-            dom,
-            streaming: false,
-            controller: null,
-            conversationId: null, // active persistent conversation, if any
-            conversations: [], // this paper's conversations, newest first
-            hydrated: false, // has the transcript been fetched for this paper?
-            hydration: null, // in-flight hydrateChat promise
-        });
-    }
-    return chats.get(paperId)!;
+  if (!chats.has(paperId)) {
+    const dom = el<HTMLDivElement>('<div class="chat-turns"></div>');
+    dom.appendChild(emptyState());
+    chats.set(paperId, {
+      messages: [], // only maintained on the stateless code path
+      dom,
+      streaming: false,
+      controller: null,
+      conversationId: null, // active persistent conversation, if any
+      conversations: [], // this paper's conversations, newest first
+      hydrated: false, // has the transcript been fetched for this paper?
+      hydration: null, // in-flight hydrateChat promise
+    });
+  }
+  return chats.get(paperId)!;
 }
 function resetChatDom(st: ChatState): void {
-    st.dom.replaceChildren(emptyState());
+  st.dom.replaceChildren(emptyState());
 }
 // Relative, human date for the history menu.
 function relTime(iso?: string): string {
-    if (!iso)
-        return "";
-    const t = new Date(iso).getTime();
-    if (Number.isNaN(t))
-        return "";
-    const s = Math.max(0, (Date.now() - t) / 1000);
-    if (s < 60)
-        return "just now";
-    const m = Math.floor(s / 60);
-    if (m < 60)
-        return m + " min ago";
-    const h = Math.floor(m / 60);
-    if (h < 24)
-        return h + " h ago";
-    const d = Math.floor(h / 24);
-    if (d < 7)
-        return d + " d ago";
-    const w = Math.floor(d / 7);
-    if (w < 5)
-        return w + " w ago";
-    const mo = Math.floor(d / 30);
-    if (mo < 12)
-        return mo + " mo ago";
-    return Math.floor(d / 365) + " y ago";
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + " min ago";
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + " h ago";
+  const d = Math.floor(h / 24);
+  if (d < 7) return d + " d ago";
+  const w = Math.floor(d / 7);
+  if (w < 5) return w + " w ago";
+  const mo = Math.floor(d / 30);
+  if (mo < 12) return mo + " mo ago";
+  return Math.floor(d / 365) + " y ago";
 }
 // =====================================================================
 // Library
@@ -221,133 +312,149 @@ let paperEditorReturnFocus: HTMLButtonElement | null = null;
 let paperEditToken = 0;
 const defaultSortDirections: Record<LibrarySort, SortDirection> = { added: "desc", title: "asc", published: "desc" };
 function libraryPath(query?: string): string {
-    const params = new URLSearchParams({
-        limit: "50",
-        sort_by: librarySort,
-        direction: libraryDirection,
-    });
-    if (query)
-        params.set("query", query);
-    return "/papers?" + params.toString();
+  const params = new URLSearchParams({
+    limit: "50",
+    sort_by: librarySort,
+    direction: libraryDirection,
+  });
+  if (query) params.set("query", query);
+  return "/papers?" + params.toString();
 }
 function updateSortButtons() {
-    document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
-        const active = button.dataset.sort === librarySort;
-        button.setAttribute("aria-pressed", String(active));
-        (button.querySelector("span") as HTMLElement).textContent = libraryDirection === "asc" ? "↑" : "↓";
-        if (active) {
-            button.title = "Sorted " + (libraryDirection === "asc" ? "ascending" : "descending") + "; click to reverse";
-        }
-        else {
-            button.removeAttribute("title");
-        }
-    });
+  document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
+    const active = button.dataset.sort === librarySort;
+    button.setAttribute("aria-pressed", String(active));
+    (button.querySelector("span") as HTMLElement).textContent = libraryDirection === "asc" ? "↑" : "↓";
+    if (active) {
+      button.title = "Sorted " + (libraryDirection === "asc" ? "ascending" : "descending") + "; click to reverse";
+    } else {
+      button.removeAttribute("title");
+    }
+  });
 }
 function changeLibrarySort(sortBy: LibrarySort): void {
-    if (sortBy === librarySort)
-        libraryDirection = libraryDirection === "asc" ? "desc" : "asc";
-    else {
-        librarySort = sortBy;
-        libraryDirection = defaultSortDirections[sortBy];
-    }
-    updateSortButtons();
-    loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+  if (sortBy === librarySort) libraryDirection = libraryDirection === "asc" ? "desc" : "asc";
+  else {
+    librarySort = sortBy;
+    libraryDirection = defaultSortDirections[sortBy];
+  }
+  updateSortButtons();
+  loadLibrary($<HTMLInputElement>("lib-search").value.trim());
 }
 async function loadLibrary(query?: string): Promise<void> {
-    libraryLoaded = true;
-    forgetPreloadedLibrary();
-    const token = ++libToken;
-    const list = $("lib-list");
-    try {
-        const papers = parsePapers(await api<unknown>(libraryPath(query)));
-        if (token !== libToken)
-            return;
-        renderLibrary(papers, query);
-    }
-    catch (e) {
-        if (token !== libToken)
-            return;
-        list.innerHTML = "";
-        list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
-    }
+  libraryLoaded = true;
+  forgetPreloadedLibrary();
+  const token = ++libToken;
+  const list = $("lib-list");
+  try {
+    const papers = parsePapers(await api<unknown>(libraryPath(query)));
+    if (token !== libToken) return;
+    renderLibrary(papers, query);
+  } catch (e) {
+    if (token !== libToken) return;
+    list.innerHTML = "";
+    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+  }
 }
 function renderLibrary(papers: PaperSummary[], query?: string): void {
-    const list = $("lib-list");
-    pdfBadgeObserver?.disconnect();
-    list.innerHTML = "";
-    if (!papers.length) {
-        list.appendChild(el('<div class="lib-empty">' +
-            (query ? "No papers match “" + esc(query) + "”." : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
-            "</div>"));
-        return;
+  const list = $("lib-list");
+  pdfBadgeObserver?.disconnect();
+  list.innerHTML = "";
+  if (!papers.length) {
+    list.appendChild(
+      el(
+        '<div class="lib-empty">' +
+          (query
+            ? "No papers match “" + esc(query) + "”."
+            : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
+          "</div>",
+      ),
+    );
+    return;
+  }
+  for (const p of papers) {
+    const row = el('<div class="lib-item-wrap" role="listitem"></div>');
+    const item = el(
+      '<button type="button" class="lib-item">' +
+        '<span class="li-title">' +
+        esc(p.title || p.paper_id) +
+        "</span>" +
+        '<span class="li-sub">' +
+        esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
+        "</span></button>",
+    );
+    const menuButton = el<HTMLButtonElement>(
+      '<button type="button" class="lib-item-menu-button" title="Paper options" ' +
+        'aria-label="Options for ' +
+        esc(p.title || p.paper_id) +
+        '" aria-haspopup="true" aria-expanded="false">⋮</button>',
+    );
+    const menu = el(
+      '<div class="suggest paper-menu" role="menu" hidden>' +
+        '<button type="button" role="menuitem">Edit details</button>' +
+        '<a role="menuitem" target="_blank" rel="noopener">Open PDF in new tab</a>' +
+        '<button type="button" class="paper-delete" role="menuitem">Delete paper</button></div>',
+    );
+    item.dataset.paperId = p.paper_id;
+    if (p.paper_id === focusedId) item.setAttribute("aria-current", "true");
+    item.addEventListener("click", () => requestFocus(p.paper_id, p));
+    menuButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      togglePaperMenu(menu, menuButton);
+    });
+    menu.querySelector<HTMLButtonElement>("button")?.addEventListener("click", () => {
+      paperEditorReturnFocus = menuButton;
+      closePaperMenu();
+      openPaperEditor(p);
+    });
+    const openPdf = menu.querySelector<HTMLAnchorElement>("a");
+    if (openPdf) {
+      openPdf.href = "/papers/" + encodeURIComponent(p.paper_id) + "/pdf";
+      openPdf.addEventListener("click", () => closePaperMenu());
     }
-    for (const p of papers) {
-        const row = el('<div class="lib-item-wrap" role="listitem"></div>');
-        const item = el('<button type="button" class="lib-item">' +
-            '<span class="li-title">' + esc(p.title || p.paper_id) + "</span>" +
-            '<span class="li-sub">' +
-            esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
-            "</span></button>");
-        const menuButton = el<HTMLButtonElement>('<button type="button" class="lib-item-menu-button" title="Paper options" ' +
-            'aria-label="Options for ' + esc(p.title || p.paper_id) + '" aria-haspopup="true" aria-expanded="false">⋮</button>');
-        const menu = el('<div class="suggest paper-menu" role="menu" hidden>' +
-            '<button type="button" role="menuitem">Edit details</button>' +
-            '<a role="menuitem" target="_blank" rel="noopener">Open PDF in new tab</a>' +
-            '<button type="button" class="paper-delete" role="menuitem">Delete paper</button></div>');
-        item.dataset.paperId = p.paper_id;
-        if (p.paper_id === focusedId)
-            item.setAttribute("aria-current", "true");
-        item.addEventListener("click", () => requestFocus(p.paper_id, p));
-        menuButton.addEventListener("click", (event) => {
-            event.stopPropagation();
-            togglePaperMenu(menu, menuButton);
-        });
-        menu.querySelector<HTMLButtonElement>("button")?.addEventListener("click", () => {
-            paperEditorReturnFocus = menuButton;
-            closePaperMenu();
-            openPaperEditor(p);
-        });
-        const openPdf = menu.querySelector<HTMLAnchorElement>("a");
-        if (openPdf) {
-            openPdf.href = "/papers/" + encodeURIComponent(p.paper_id) + "/pdf";
-            openPdf.addEventListener("click", () => closePaperMenu());
-        }
-        menu.querySelector<HTMLButtonElement>(".paper-delete")?.addEventListener("click", () => {
-            closePaperMenu();
-            deletePaper(p);
-        });
-        menu.addEventListener("keydown", (event) => handlePaperMenuKeydown(event, menu));
-        row.append(item, menuButton, menu);
-        list.appendChild(row);
-        queuePdfBadge(item, p.paper_id);
-    }
+    menu.querySelector<HTMLButtonElement>(".paper-delete")?.addEventListener("click", () => {
+      closePaperMenu();
+      deletePaper(p);
+    });
+    menu.addEventListener("keydown", (event) => handlePaperMenuKeydown(event, menu));
+    row.append(item, menuButton, menu);
+    list.appendChild(row);
+    queuePdfBadge(item, p.paper_id);
+  }
 }
 let pdfBadgeObserver: IntersectionObserver | null | undefined;
 function queuePdfBadge(item: HTMLElement, paperId: string): void {
-    if (pdfBadgeObserver === undefined) {
-        pdfBadgeObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
-            for (const entry of entries) {
+  if (pdfBadgeObserver === undefined) {
+    pdfBadgeObserver =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
                 if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
                 pdfBadgeObserver?.unobserve(entry.target);
                 const id = entry.target.dataset.paperId;
                 if (id) void markPdfBadge(entry.target, id);
-            }
-        }, { root: $("lib-list"), rootMargin: "100px" });
-    }
-    if (pdfBadgeObserver) pdfBadgeObserver.observe(item);
-    else void markPdfBadge(item, paperId);
+              }
+            },
+            { root: $("lib-list"), rootMargin: "100px" },
+          );
+  }
+  if (pdfBadgeObserver) pdfBadgeObserver.observe(item);
+  else void markPdfBadge(item, paperId);
 }
 async function markPdfBadge(item: HTMLElement, paperId: string): Promise<void> {
-    if (await headOk("/papers/" + encodeURIComponent(paperId) + "/pdf")) {
-        const sub = item.querySelector(".li-sub");
-        if (sub && !sub.querySelector(".li-pdf"))
-            sub.appendChild(el('<span class="li-pdf">PDF</span>'));
-    }
+  if (await headOk("/papers/" + encodeURIComponent(paperId) + "/pdf")) {
+    const sub = item.querySelector(".li-sub");
+    if (sub && !sub.querySelector(".li-pdf")) sub.appendChild(el('<span class="li-pdf">PDF</span>'));
+  }
 }
 function markSelected() {
-    $("lib-list").querySelectorAll<HTMLElement>(".lib-item").forEach((i) => {
-        if (i.dataset.paperId === focusedId) i.setAttribute("aria-current", "true");
-        else i.removeAttribute("aria-current");
+  $("lib-list")
+    .querySelectorAll<HTMLElement>(".lib-item")
+    .forEach((i) => {
+      if (i.dataset.paperId === focusedId) i.setAttribute("aria-current", "true");
+      else i.removeAttribute("aria-current");
     });
 }
 // =====================================================================
@@ -357,506 +464,523 @@ function markSelected() {
 // destructive part (transcripts themselves persist per paper), so it is the
 // only case that asks first.
 function closePaperMenu(restoreFocus = false): void {
-    if (!openPaperMenu) return;
-    openPaperMenu.hidden = true;
-    openPaperMenuButton?.setAttribute("aria-expanded", "false");
-    if (restoreFocus) openPaperMenuButton?.focus();
-    openPaperMenu = null;
-    openPaperMenuButton = null;
+  if (!openPaperMenu) return;
+  openPaperMenu.hidden = true;
+  openPaperMenuButton?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) openPaperMenuButton?.focus();
+  openPaperMenu = null;
+  openPaperMenuButton = null;
 }
 function togglePaperMenu(menu: HTMLElement, button: HTMLButtonElement): void {
-    if (openPaperMenu === menu) {
-        closePaperMenu(true);
-        return;
-    }
-    closePaperMenu();
-    openPaperMenu = menu;
-    openPaperMenuButton = button;
-    menu.hidden = false;
-    button.setAttribute("aria-expanded", "true");
-    menu.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  if (openPaperMenu === menu) {
+    closePaperMenu(true);
+    return;
+  }
+  closePaperMenu();
+  openPaperMenu = menu;
+  openPaperMenuButton = button;
+  menu.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  menu.querySelector<HTMLElement>("[role=menuitem]")?.focus();
 }
 function handlePaperMenuKeydown(event: KeyboardEvent, menu: HTMLElement): void {
-    const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
-    const active = document.activeElement;
-    const current = active instanceof HTMLElement ? items.indexOf(active) : -1;
-    if (event.key === "Escape") {
-        event.preventDefault();
-        closePaperMenu(true);
-    }
-    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        const offset = event.key === "ArrowDown" ? 1 : -1;
-        items[(current + offset + items.length) % items.length]?.focus();
-    }
+  const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
+  const active = document.activeElement;
+  const current = active instanceof HTMLElement ? items.indexOf(active) : -1;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closePaperMenu(true);
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const offset = event.key === "ArrowDown" ? 1 : -1;
+    items[(current + offset + items.length) % items.length]?.focus();
+  }
 }
 function openPaperEditor(paper: PaperSummary): void {
-    paperEditToken += 1;
-    $<HTMLInputElement>("paper-edit-id").value = paper.paper_id;
-    $<HTMLInputElement>("paper-edit-title").value = paper.title || "";
-    $<HTMLInputElement>("paper-edit-authors").value = (paper.authors || []).join(", ");
-    $<HTMLInputElement>("paper-edit-year").value = paper.year ? String(paper.year) : "";
-    $<HTMLInputElement>("paper-edit-venue").value = paper.venue || "";
-    $<HTMLInputElement>("paper-edit-doi").value = paper.doi || "";
-    $("paper-edit-status").textContent = "";
-    $<HTMLButtonElement>("paper-edit-save").disabled = false;
-    const dialog = $<HTMLDialogElement>("paper-edit-dialog");
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    $<HTMLInputElement>("paper-edit-title").focus();
+  paperEditToken += 1;
+  $<HTMLInputElement>("paper-edit-id").value = paper.paper_id;
+  $<HTMLInputElement>("paper-edit-title").value = paper.title || "";
+  $<HTMLInputElement>("paper-edit-authors").value = (paper.authors || []).join(", ");
+  $<HTMLInputElement>("paper-edit-year").value = paper.year ? String(paper.year) : "";
+  $<HTMLInputElement>("paper-edit-venue").value = paper.venue || "";
+  $<HTMLInputElement>("paper-edit-doi").value = paper.doi || "";
+  $("paper-edit-status").textContent = "";
+  $<HTMLButtonElement>("paper-edit-save").disabled = false;
+  const dialog = $<HTMLDialogElement>("paper-edit-dialog");
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+  $<HTMLInputElement>("paper-edit-title").focus();
 }
 function closePaperEditor(): void {
-    paperEditToken += 1;
-    const dialog = $<HTMLDialogElement>("paper-edit-dialog");
-    if (typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-    paperEditorReturnFocus?.focus();
-    paperEditorReturnFocus = null;
+  paperEditToken += 1;
+  const dialog = $<HTMLDialogElement>("paper-edit-dialog");
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+  paperEditorReturnFocus?.focus();
+  paperEditorReturnFocus = null;
 }
 async function savePaperDetails(): Promise<void> {
-    const token = paperEditToken;
-    const paperId = $<HTMLInputElement>("paper-edit-id").value;
-    const title = $<HTMLInputElement>("paper-edit-title").value.trim();
-    const yearValue = $<HTMLInputElement>("paper-edit-year").value;
-    if (!paperId || !title) return;
-    const save = $<HTMLButtonElement>("paper-edit-save");
-    save.disabled = true;
-    statusLine($("paper-edit-status"), "Saving…");
-    try {
-        const updated = parsePaper(await api<unknown>("/papers/" + encodeURIComponent(paperId), {
-            method: "PATCH",
-            body: {
-                title,
-                authors: $<HTMLInputElement>("paper-edit-authors").value.split(",").map((author) => author.trim()).filter(Boolean),
-                year: yearValue ? Number(yearValue) : null,
-                venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
-                doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
-            },
-        }));
-        if (!updated) throw new Error("The server returned an invalid paper.");
-        if (focusedId === paperId) {
-            focusedMeta = updated;
-            $("reader-title").textContent = updated.title;
-        }
-        if (token === paperEditToken) closePaperEditor();
-        await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
-        toast("Paper details saved.");
+  const token = paperEditToken;
+  const paperId = $<HTMLInputElement>("paper-edit-id").value;
+  const title = $<HTMLInputElement>("paper-edit-title").value.trim();
+  const yearValue = $<HTMLInputElement>("paper-edit-year").value;
+  if (!paperId || !title) return;
+  const save = $<HTMLButtonElement>("paper-edit-save");
+  save.disabled = true;
+  statusLine($("paper-edit-status"), "Saving…");
+  try {
+    const updated = parsePaper(
+      await api<unknown>("/papers/" + encodeURIComponent(paperId), {
+        method: "PATCH",
+        body: {
+          title,
+          authors: $<HTMLInputElement>("paper-edit-authors")
+            .value.split(",")
+            .map((author) => author.trim())
+            .filter(Boolean),
+          year: yearValue ? Number(yearValue) : null,
+          venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
+          doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
+        },
+      }),
+    );
+    if (!updated) throw new Error("The server returned an invalid paper.");
+    if (focusedId === paperId) {
+      $("reader-title").textContent = updated.title;
     }
-    catch (error) {
-        if (token === paperEditToken)
-            statusLine($("paper-edit-status"), errorMessage(error), "error");
-    }
-    finally {
-        if (token === paperEditToken) save.disabled = false;
-    }
+    if (token === paperEditToken) closePaperEditor();
+    await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    toast("Paper details saved.");
+  } catch (error) {
+    if (token === paperEditToken) statusLine($("paper-edit-status"), errorMessage(error), "error");
+  } finally {
+    if (token === paperEditToken) save.disabled = false;
+  }
 }
 async function deletePaper(paper: PaperSummary): Promise<void> {
-    const title = paper.title || paper.paper_id;
-    if (!window.confirm("Delete “" + title + "” and its stored PDF? This cannot be undone.")) return;
-    const item = Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item"))
-        .find((candidate) => candidate.dataset.paperId === paper.paper_id);
-    item?.closest(".lib-item-wrap")?.remove();
-    try {
-        await api("/papers/" + encodeURIComponent(paper.paper_id), { method: "DELETE" });
-        chats.delete(paper.paper_id);
-        if (focusedId === paper.paper_id) {
-            focusedId = null;
-            focusedMeta = null;
-            try { localStorage.removeItem("sciquery.read.paper"); } catch { /* private mode */ }
-            clearViewer();
-            const readerTitle = $("reader-title");
-            readerTitle.textContent = "No paper focused";
-            readerTitle.classList.remove("focused");
-            readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
-        }
-        toast("Paper deleted.");
+  const title = paper.title || paper.paper_id;
+  if (!window.confirm("Delete “" + title + "” and its stored PDF? This cannot be undone.")) return;
+  const item = Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item")).find(
+    (candidate) => candidate.dataset.paperId === paper.paper_id,
+  );
+  item?.closest(".lib-item-wrap")?.remove();
+  try {
+    await api("/papers/" + encodeURIComponent(paper.paper_id), { method: "DELETE" });
+    chats.delete(paper.paper_id);
+    if (focusedId === paper.paper_id) {
+      focusedId = null;
+      try {
+        localStorage.removeItem("sciquery.read.paper");
+      } catch {
+        /* private mode */
+      }
+      clearViewer();
+      const readerTitle = $("reader-title");
+      readerTitle.textContent = "No paper focused";
+      readerTitle.classList.remove("focused");
+      readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
     }
-    catch (error) {
-        toast("Could not delete the paper: " + errorMessage(error));
-    }
-    finally {
-        await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
-    }
+    toast("Paper deleted.");
+  } catch (error) {
+    toast("Could not delete the paper: " + errorMessage(error));
+  } finally {
+    await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+  }
 }
 function requestFocus(paperId: string, meta?: PaperSummary): void {
-    if (paperId === focusedId) {
-        closeOverlays();
-        return;
-    }
-    const st = focusedId ? chats.get(focusedId) : null;
-    if (st && st.streaming &&
-        !window.confirm("A chat answer is still streaming for the focused paper. Switch anyway and stop it?")) {
-        return;
-    }
-    if (st && st.streaming && st.controller)
-        st.controller.abort();
-    focusPaper(paperId, meta);
+  if (paperId === focusedId) {
+    closeOverlays();
+    return;
+  }
+  const st = focusedId ? chats.get(focusedId) : null;
+  if (
+    st &&
+    st.streaming &&
+    !window.confirm("A chat answer is still streaming for the focused paper. Switch anyway and stop it?")
+  ) {
+    return;
+  }
+  if (st && st.streaming && st.controller) st.controller.abort();
+  focusPaper(paperId, meta);
 }
 async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
-    focusedId = paperId;
-    focusedMeta = meta || null;
-    try {
-        localStorage.setItem("sciquery.read.paper", paperId);
-    }
-    catch { /* private mode */ }
-    markSelected();
-    closeOverlays();
-    closePaperMenu();
-    const title = $("reader-title");
-    title.textContent = (meta && meta.title) || paperId;
-    title.classList.add("focused");
-    if (!meta || !meta.title) {
-        api("/papers/" + encodeURIComponent(paperId))
-            .then((value: unknown) => {
-            const p = parsePaper(value);
-            if (!p) return;
-            if (focusedId === paperId) {
-                focusedMeta = p;
-                title.textContent = p.title || paperId;
-            }
-        })
-            .catch(() => { });
-    }
-    swapChat(paperId);
-    hydrateChat(paperId);
-    await loadPdf(paperId);
+  focusedId = paperId;
+  try {
+    localStorage.setItem("sciquery.read.paper", paperId);
+  } catch {
+    /* private mode */
+  }
+  markSelected();
+  closeOverlays();
+  closePaperMenu();
+  const title = $("reader-title");
+  title.textContent = (meta && meta.title) || paperId;
+  title.classList.add("focused");
+  if (!meta || !meta.title) {
+    api("/papers/" + encodeURIComponent(paperId))
+      .then((value: unknown) => {
+        const p = parsePaper(value);
+        if (!p) return;
+        if (focusedId === paperId) {
+          title.textContent = p.title || paperId;
+        }
+      })
+      .catch(() => {});
+  }
+  swapChat(paperId);
+  hydrateChat(paperId);
+  await loadPdf(paperId);
 }
 function swapChat(paperId: string): void {
-    const log = $("chat-log");
-    closeHistoryMenu();
-    log.replaceChildren(chatState(paperId).dom);
-    updateChatHeader(paperId);
-    log.scrollTop = log.scrollHeight;
+  const log = $("chat-log");
+  closeHistoryMenu();
+  log.replaceChildren(chatState(paperId).dom);
+  updateChatHeader(paperId);
+  log.scrollTop = log.scrollHeight;
 }
 // Reflect the current paper's state in the panel header: the "New" button
 // only matters when there is something to clear, the history menu only when
 // there are past conversations.
 function updateChatHeader(paperId: string): void {
-    const st = chats.get(paperId);
-    const hasTurns = !!(st && st.dom.querySelector(".turn"));
-    $("chat-clear").hidden = !hasTurns;
-    const convs = (st && st.conversations) || [];
-    $("chat-history").hidden = convs.length === 0;
+  const st = chats.get(paperId);
+  const hasTurns = !!(st && st.dom.querySelector(".turn"));
+  $("chat-clear").hidden = !hasTurns;
+  const convs = (st && st.conversations) || [];
+  $("chat-history").hidden = convs.length === 0;
 }
 // =====================================================================
 // PDF viewer
 // =====================================================================
 async function ensurePdfjs(): Promise<PdfJsModule> {
-    if (pdfjs) return pdfjs;
-    const imported: unknown = await import("pdfjs-dist");
-    assertPdfJs(imported);
-    imported.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-    pdfjs = imported;
-    return imported;
+  if (pdfjs) return pdfjs;
+  const imported: unknown = await import("pdfjs-dist");
+  assertPdfJs(imported);
+  imported.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  pdfjs = imported;
+  return imported;
 }
 function cancelRenderTasks() {
-    for (const t of renderTasks) {
-        try {
-            t.cancel();
-        }
-        catch { /* already settled */ }
+  for (const t of renderTasks) {
+    try {
+      t.cancel();
+    } catch {
+      /* already settled */
     }
-    renderTasks.clear();
+  }
+  renderTasks.clear();
 }
 function clearViewer() {
-    renderSeq += 1;
-    cancelRenderTasks();
-    if (observer) {
-        observer.disconnect();
-        observer = null;
-    }
-    if (pdfDoc) {
-        pdfDoc.destroy().catch(() => { });
-        pdfDoc = null;
-    }
-    pdfPaperId = null;
-    pageWrappers = [];
-    $("pdf-pages").innerHTML = "";
-    $("page-ind").hidden = true;
-    $("zoom-tools").hidden = true;
-    $("reader-state").innerHTML = "";
+  renderSeq += 1;
+  cancelRenderTasks();
+  if (observer) {
+    observer.disconnect();
+    observer = null;
+  }
+  if (pdfDoc) {
+    pdfDoc.destroy().catch(() => {});
+    pdfDoc = null;
+  }
+  pdfPaperId = null;
+  pageWrappers = [];
+  $("pdf-pages").innerHTML = "";
+  $("page-ind").hidden = true;
+  $("zoom-tools").hidden = true;
+  $("reader-state").innerHTML = "";
 }
 function readerState(html: string): HTMLElement {
-    const node = $("reader-state");
-    node.innerHTML = html;
-    return node;
+  const node = $("reader-state");
+  node.innerHTML = html;
+  return node;
 }
 async function loadPdf(paperId: string): Promise<void> {
-    clearViewer();
-    readerState('<span class="mono" style="color:var(--muted);font-size:12px">▸ opening the pdf…</span>');
-    let lib;
-    try {
-        lib = await ensurePdfjs();
-    }
-    catch {
-        readerState('<span class="big">The PDF engine failed to load.</span>' +
-            "<p>The PDF engine could not be loaded. The library and chat still work.</p>");
-        return;
-    }
-    let doc;
-    try {
-        doc = await lib.getDocument({ url: "/papers/" + encodeURIComponent(paperId) + "/pdf" }).promise;
-    }
-    catch (e) {
-        if (focusedId !== paperId)
-            return;
-        showNoPdfState(paperId, e);
-        return;
-    }
-    if (focusedId !== paperId) {
-        doc.destroy().catch(() => { });
-        return;
-    }
-    pdfDoc = doc;
-    pdfPaperId = paperId;
-    const page1 = await doc.getPage(1);
-    const vp1 = page1.getViewport({ scale: 1 });
-    baseWidth = vp1.width;
-    baseHeight = vp1.height;
-    fitMode = true;
-    currentScale = fitScale();
-    readerState("");
-    $("zoom-tools").hidden = false;
-    const ind = $("page-ind");
-    ind.hidden = false;
-    ind.textContent = "p. 1 / " + doc.numPages;
-    buildPages();
+  clearViewer();
+  readerState('<span class="mono" style="color:var(--muted);font-size:12px">▸ opening the pdf…</span>');
+  let lib: PdfJsModule;
+  try {
+    lib = await ensurePdfjs();
+  } catch {
+    readerState(
+      '<span class="big">The PDF engine failed to load.</span>' +
+        "<p>The PDF engine could not be loaded. The library and chat still work.</p>",
+    );
+    return;
+  }
+  let doc: PdfDocument;
+  try {
+    doc = await lib.getDocument({ url: "/papers/" + encodeURIComponent(paperId) + "/pdf" }).promise;
+  } catch (e) {
+    if (focusedId !== paperId) return;
+    showNoPdfState(paperId, e);
+    return;
+  }
+  if (focusedId !== paperId) {
+    doc.destroy().catch(() => {});
+    return;
+  }
+  pdfDoc = doc;
+  pdfPaperId = paperId;
+  const page1 = await doc.getPage(1);
+  const vp1 = page1.getViewport({ scale: 1 });
+  baseWidth = vp1.width;
+  baseHeight = vp1.height;
+  fitMode = true;
+  currentScale = fitScale();
+  readerState("");
+  $("zoom-tools").hidden = false;
+  const ind = $("page-ind");
+  ind.hidden = false;
+  ind.textContent = "p. 1 / " + doc.numPages;
+  buildPages();
 }
 function showNoPdfState(paperId: string, err: unknown): void {
-    const details = record(err);
-    const message = errorMessage(err);
-    const missing = details?.status === 404 || /missing/i.test(String(details?.name ?? "")) ||
-        /404|missing|unexpected server response/i.test(message);
-    const node = readerState('<span class="big">' + (missing ? "No PDF stored for this paper." : "Could not open this PDF.") + "</span>" +
-        "<p>" + (missing
+  const details = record(err);
+  const message = errorMessage(err);
+  const missing =
+    details?.status === 404 ||
+    /missing/i.test(String(details?.name ?? "")) ||
+    /404|missing|unexpected server response/i.test(message);
+  const node = readerState(
+    '<span class="big">' +
+      (missing ? "No PDF stored for this paper." : "Could not open this PDF.") +
+      "</span>" +
+      "<p>" +
+      (missing
         ? "The record is in the corpus, but there is no file to render. Upload the paper's PDF to read it here — it is ingested like any other upload."
         : esc(message || "Unknown error") + "</p><p>You can retry, or upload a fresh copy.") +
-        '</p><div class="actions"></div>');
-    const actions = node.querySelector<HTMLElement>(".actions");
-    if (!actions) return;
-    const uploadBtn = el('<button type="button" class="btn primary">Upload a PDF</button>');
-    uploadBtn.addEventListener("click", () => $("read-file").click());
-    actions.appendChild(uploadBtn);
-    if (!missing) {
-        const retry = el('<button type="button" class="btn ghost">Retry</button>');
-        retry.addEventListener("click", () => loadPdf(paperId));
-        actions.appendChild(retry);
-    }
+      '</p><div class="actions"></div>',
+  );
+  const actions = node.querySelector<HTMLElement>(".actions");
+  if (!actions) return;
+  const uploadBtn = el('<button type="button" class="btn primary">Upload a PDF</button>');
+  uploadBtn.addEventListener("click", () => $("read-file").click());
+  actions.appendChild(uploadBtn);
+  if (!missing) {
+    const retry = el('<button type="button" class="btn ghost">Retry</button>');
+    retry.addEventListener("click", () => loadPdf(paperId));
+    actions.appendChild(retry);
+  }
 }
 function fitScale(): number {
-    const avail = Math.max(320, $("pdf-scroll").clientWidth - 48);
-    return Math.min(2.4, Math.max(0.4, avail / baseWidth));
+  const avail = Math.max(320, $("pdf-scroll").clientWidth - 48);
+  return Math.min(2.4, Math.max(0.4, avail / baseWidth));
 }
 function buildPages(): void {
-    const seq = ++renderSeq;
-    cancelRenderTasks();
-    const container = $("pdf-pages");
-    container.innerHTML = "";
-    pageWrappers = [];
-    if (observer)
-        observer.disconnect();
-    observer = new IntersectionObserver(onIntersect, { root: $("pdf-scroll"), rootMargin: "600px 0px" });
-    const doc = pdfDoc;
-    if (!doc) return;
-    for (let n = 1; n <= doc.numPages; n++) {
-        const w = el<PageWrapper>('<div class="pdf-page" data-page="' + n + '"><span class="page-no">' + n + "</span></div>");
-        w.style.width = Math.round(baseWidth * currentScale) + "px";
-        w.style.height = Math.round(baseHeight * currentScale) + "px";
-        w.__page = n;
-        w.__rendered = false;
-        w.__seq = seq;
-        container.appendChild(w);
-        pageWrappers.push(w);
-        observer.observe(w);
-    }
+  const seq = ++renderSeq;
+  cancelRenderTasks();
+  const container = $("pdf-pages");
+  container.innerHTML = "";
+  pageWrappers = [];
+  if (observer) observer.disconnect();
+  observer = new IntersectionObserver(onIntersect, { root: $("pdf-scroll"), rootMargin: "600px 0px" });
+  const doc = pdfDoc;
+  if (!doc) return;
+  for (let n = 1; n <= doc.numPages; n++) {
+    const w = el<PageWrapper>(
+      '<div class="pdf-page" data-page="' + n + '"><span class="page-no">' + n + "</span></div>",
+    );
+    w.style.width = Math.round(baseWidth * currentScale) + "px";
+    w.style.height = Math.round(baseHeight * currentScale) + "px";
+    w.__page = n;
+    w.__rendered = false;
+    w.__seq = seq;
+    container.appendChild(w);
+    pageWrappers.push(w);
+    observer.observe(w);
+  }
 }
 function onIntersect(entries: IntersectionObserverEntry[]): void {
-    for (const entry of entries) {
-        if (entry.isIntersecting && entry.target instanceof HTMLDivElement)
-            renderPage(entry.target as PageWrapper);
-    }
+  for (const entry of entries) {
+    if (entry.isIntersecting && entry.target instanceof HTMLDivElement) renderPage(entry.target as PageWrapper);
+  }
 }
 async function renderPage(wrapper: PageWrapper): Promise<void> {
-    if (wrapper.__rendered || !pdfDoc)
-        return;
-    wrapper.__rendered = true;
-    const seq = wrapper.__seq;
-    const n = wrapper.__page;
-    let page;
-    try {
-        page = await pdfDoc.getPage(n);
-    }
-    catch {
-        return;
-    }
-    if (seq !== renderSeq)
-        return;
-    const viewport = page.getViewport({ scale: currentScale });
-    wrapper.style.width = Math.round(viewport.width) + "px";
-    wrapper.style.height = Math.round(viewport.height) + "px";
-    wrapper.style.setProperty("--scale-factor", String(viewport.scale));
-    const canvas = document.createElement("canvas");
-    const ratio = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(viewport.width * ratio);
-    canvas.height = Math.floor(viewport.height * ratio);
-    canvas.style.width = Math.round(viewport.width) + "px";
-    canvas.style.height = Math.round(viewport.height) + "px";
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const task = page.render({ canvasContext: ctx, viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null });
-    renderTasks.add(task);
-    try {
-        await task.promise;
-    }
-    catch {
-        return; // cancelled (zoom churn) or failed — either way, drop this page
-    }
-    finally {
-        renderTasks.delete(task);
-    }
-    if (seq !== renderSeq)
-        return;
-    wrapper.appendChild(canvas);
-    // Text layer for selection.
-    try {
-        const textDiv = el<HTMLDivElement>('<div class="textLayer"></div>');
-        const lib = pdfjs;
-        if (!lib) return;
-        const layer = new lib.TextLayer({
-            textContentSource: page.streamTextContent(),
-            container: textDiv,
-            viewport,
-        });
-        await layer.render();
-        if (seq !== renderSeq)
-            return;
-        wrapper.appendChild(textDiv);
-    }
-    catch { /* selection unavailable; the page still renders */ }
+  if (wrapper.__rendered || !pdfDoc) return;
+  wrapper.__rendered = true;
+  const seq = wrapper.__seq;
+  const n = wrapper.__page;
+  let page: PdfPage;
+  try {
+    page = await pdfDoc.getPage(n);
+  } catch {
+    return;
+  }
+  if (seq !== renderSeq) return;
+  const viewport = page.getViewport({ scale: currentScale });
+  wrapper.style.width = Math.round(viewport.width) + "px";
+  wrapper.style.height = Math.round(viewport.height) + "px";
+  wrapper.style.setProperty("--scale-factor", String(viewport.scale));
+  const canvas = document.createElement("canvas");
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(viewport.width * ratio);
+  canvas.height = Math.floor(viewport.height * ratio);
+  canvas.style.width = Math.round(viewport.width) + "px";
+  canvas.style.height = Math.round(viewport.height) + "px";
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const task = page.render({
+    canvasContext: ctx,
+    viewport,
+    transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null,
+  });
+  renderTasks.add(task);
+  try {
+    await task.promise;
+  } catch {
+    return; // cancelled (zoom churn) or failed — either way, drop this page
+  } finally {
+    renderTasks.delete(task);
+  }
+  if (seq !== renderSeq) return;
+  wrapper.appendChild(canvas);
+  // Text layer for selection.
+  try {
+    const textDiv = el<HTMLDivElement>('<div class="textLayer"></div>');
+    const lib = pdfjs;
+    if (!lib) return;
+    const layer = new lib.TextLayer({
+      textContentSource: page.streamTextContent(),
+      container: textDiv,
+      viewport,
+    });
+    await layer.render();
+    if (seq !== renderSeq) return;
+    wrapper.appendChild(textDiv);
+  } catch {
+    /* selection unavailable; the page still renders */
+  }
 }
 function rescale(newScale: number, keepFit: boolean): void {
-    if (!pdfDoc)
-        return;
-    currentScale = Math.min(3, Math.max(0.3, newScale));
-    fitMode = !!keepFit;
-    const scrollEl = $("pdf-scroll");
-    const anchor = currentPage();
-    buildPages();
-    const target = pageWrappers[anchor - 1];
-    if (target)
-        scrollEl.scrollTop = target.offsetTop - 18;
+  if (!pdfDoc) return;
+  currentScale = Math.min(3, Math.max(0.3, newScale));
+  fitMode = !!keepFit;
+  const scrollEl = $("pdf-scroll");
+  const anchor = currentPage();
+  buildPages();
+  const target = pageWrappers[anchor - 1];
+  if (target) scrollEl.scrollTop = target.offsetTop - 18;
 }
 function currentPage(): number {
-    const scrollEl = $("pdf-scroll");
-    const y = scrollEl.scrollTop + scrollEl.clientHeight * 0.35;
-    let cur = 1;
-    for (const w of pageWrappers) {
-        if (w.offsetTop <= y)
-            cur = w.__page;
-        else
-            break;
-    }
-    return cur;
+  const scrollEl = $("pdf-scroll");
+  const y = scrollEl.scrollTop + scrollEl.clientHeight * 0.35;
+  let cur = 1;
+  for (const w of pageWrappers) {
+    if (w.offsetTop <= y) cur = w.__page;
+    else break;
+  }
+  return cur;
 }
 export function jumpToPage(n: number): void {
-    if (!pageWrappers.length)
-        return;
-    const w = pageWrappers[Math.min(Math.max(1, n), pageWrappers.length) - 1];
-    w.scrollIntoView({ behavior: "smooth", block: "start" });
-    w.classList.remove("flash");
-    void w.offsetWidth;
-    w.classList.add("flash");
+  if (!pageWrappers.length) return;
+  const w = pageWrappers[Math.min(Math.max(1, n), pageWrappers.length) - 1];
+  w.scrollIntoView({ behavior: "smooth", block: "start" });
+  w.classList.remove("flash");
+  void w.offsetWidth;
+  w.classList.add("flash");
 }
 // =====================================================================
 // Chat
 // =====================================================================
 function stageStatus(wl: Worklog, data: SseData): void {
-    const knownStage = data.stage && data.stage in STAGE_LABELS ? STAGE_LABELS[data.stage as keyof typeof STAGE_LABELS] : undefined;
-    wl.status(data.message || knownStage || data.stage || "working");
+  const knownStage =
+    data.stage && data.stage in STAGE_LABELS ? STAGE_LABELS[data.stage as keyof typeof STAGE_LABELS] : undefined;
+  wl.status(data.message || knownStage || data.stage || "working");
 }
 function passageDetail(items: Array<Citation | CorpusItem> = []): HTMLElement {
-    const box = el("<span></span>");
-    for (const it of items.filter((item): item is Citation => !("title" in item)).slice(0, 6)) {
-        const loc = "p. " + (it.page_start ?? "?") +
-            (it.page_end && it.page_end !== it.page_start ? "–" + it.page_end : "") +
-            (it.section ? " · " + it.section : "");
-        const row = el('<button type="button" class="passage-row"><span class="p-loc">' + esc(loc) + "</span>" +
-            esc(String(it.snippet || "").slice(0, 160)) + "</button>");
-        row.addEventListener("click", () => {
-            if (it.page_start)
-                jumpToPage(it.page_start);
-        });
-        box.appendChild(row);
-    }
-    return box;
+  const box = el("<span></span>");
+  for (const it of items.filter((item): item is Citation => !("title" in item)).slice(0, 6)) {
+    const loc =
+      "p. " +
+      (it.page_start ?? "?") +
+      (it.page_end && it.page_end !== it.page_start ? "–" + it.page_end : "") +
+      (it.section ? " · " + it.section : "");
+    const row = el(
+      '<button type="button" class="passage-row"><span class="p-loc">' +
+        esc(loc) +
+        "</span>" +
+        esc(String(it.snippet || "").slice(0, 160)) +
+        "</button>",
+    );
+    row.addEventListener("click", () => {
+      if (it.page_start) jumpToPage(it.page_start);
+    });
+    box.appendChild(row);
+  }
+  return box;
 }
 function corpusDetail(items: Array<Citation | CorpusItem> = []): HTMLElement {
-    const box = el("<span></span>");
-    for (const it of items.filter((item): item is CorpusItem => "title" in item).slice(0, 5)) {
-        const card = el('<span class="corpus-card"><span class="cc-title">' + esc(it.title || it.paper_id) + "</span>" +
-            '<span class="cc-sub">' +
-            esc([authorsLine(it.authors, 2), it.year].filter(Boolean).join(" · ")) +
-            (typeof it.score === "number" ? ' · <span class="mono">' + it.score.toFixed(3) + "</span>" : "") +
-            "</span></span>");
-        const open = el('<button type="button" class="cc-open">Open in reader</button>');
-        open.addEventListener("click", () => requestFocus(it.paper_id));
-        card.appendChild(open);
-        box.appendChild(card);
-    }
-    return box;
+  const box = el("<span></span>");
+  for (const it of items.filter((item): item is CorpusItem => "title" in item).slice(0, 5)) {
+    const card = el(
+      '<span class="corpus-card"><span class="cc-title">' +
+        esc(it.title || it.paper_id) +
+        "</span>" +
+        '<span class="cc-sub">' +
+        esc([authorsLine(it.authors, 2), it.year].filter(Boolean).join(" · ")) +
+        (typeof it.score === "number" ? ' · <span class="mono">' + it.score.toFixed(3) + "</span>" : "") +
+        "</span></span>",
+    );
+    const open = el('<button type="button" class="cc-open">Open in reader</button>');
+    open.addEventListener("click", () => requestFocus(it.paper_id));
+    card.appendChild(open);
+    box.appendChild(card);
+  }
+  return box;
 }
 // Extract the `[S#]` citation markers referenced in a chat answer's text.
 function markerSet(text: string): Set<string> {
-    return new Set(Array.from(text.matchAll(/\[(S\d+)\]/g), (m) => m[1]).filter((marker): marker is string => marker !== undefined));
+  return new Set(
+    Array.from(text.matchAll(/\[(S\d+)\]/g), (m) => m[1]).filter((marker): marker is string => marker !== undefined),
+  );
 }
 // Filter citation/source items down to those whose marker (or legacy
 // source_id) key is actually referenced by `text`'s [S#] markers.
 function citationsFor(text: string, items: Citation[] = []): Citation[] {
-    const markers = markerSet(text);
-    return items.filter((c) => {
-        const marker = c.marker || c.source_id;
-        return marker !== undefined && markers.has(marker);
-    });
+  const markers = markerSet(text);
+  return items.filter((c) => {
+    const marker = c.marker || c.source_id;
+    return marker !== undefined && markers.has(marker);
+  });
 }
 function renderChatAnswer(turn: ChatTurn, data: { text: string; citations?: Citation[]; sources?: Citation[] }): void {
-    const citations = citationsFor(data.text, data.citations || data.sources);
-    const byMarker = new Map(citations.flatMap((c) => {
-        const marker = c.marker || c.source_id;
-        return marker ? [[marker, c] as const] : [];
-    }));
-    const ans = el('<div class="turn-a"></div>');
-    ans.innerHTML = renderMarkdown(data.text, { validMarker: (marker: string) => byMarker.has(marker) });
-    ans.querySelectorAll<HTMLElement>(".cite[data-marker]").forEach((chip) => {
-        const marker = chip.dataset.marker;
-        const cit = marker ? byMarker.get(marker) : undefined;
-        if (!cit)
-            return;
-        const inPaper = !cit.paper_id || cit.paper_id === pdfPaperId;
-        if (!inPaper)
-            chip.classList.add("xref");
-        if (cit.quote)
-            chip.title = "“" + cit.quote + "”";
-        chip.addEventListener("click", () => {
-            if (inPaper && cit.page_start)
-                jumpToPage(cit.page_start);
-            else if (!inPaper && cit.paper_id)
-                openPaperDrawer(cit.paper_id);
-        });
+  const citations = citationsFor(data.text, data.citations || data.sources);
+  const byMarker = new Map(
+    citations.flatMap((c) => {
+      const marker = c.marker || c.source_id;
+      return marker ? [[marker, c] as const] : [];
+    }),
+  );
+  const ans = el('<div class="turn-a"></div>');
+  ans.innerHTML = renderMarkdown(data.text, { validMarker: (marker: string) => byMarker.has(marker) });
+  ans.querySelectorAll<HTMLElement>(".cite[data-marker]").forEach((chip) => {
+    const marker = chip.dataset.marker;
+    const cit = marker ? byMarker.get(marker) : undefined;
+    if (!cit) return;
+    const inPaper = !cit.paper_id || cit.paper_id === pdfPaperId;
+    if (!inPaper) chip.classList.add("xref");
+    if (cit.quote) chip.title = "“" + cit.quote + "”";
+    chip.addEventListener("click", () => {
+      if (inPaper && cit.page_start) jumpToPage(cit.page_start);
+      else if (!inPaper && cit.paper_id) openPaperDrawer(cit.paper_id);
     });
-    turn.appendChild(ans);
+  });
+  turn.appendChild(ans);
 }
 function chatError(turn: ChatTurn, message: string, onRetry: () => void): void {
-    const box = el('<div class="turn-err">' + esc(message) +
-        '<br><button type="button" class="retry">Try again</button></div>');
-    box.querySelector<HTMLElement>(".retry")?.addEventListener("click", () => { box.remove(); onRetry(); });
-    turn.appendChild(box);
+  const box = el(
+    '<div class="turn-err">' + esc(message) + '<br><button type="button" class="retry">Try again</button></div>',
+  );
+  box.querySelector<HTMLElement>(".retry")?.addEventListener("click", () => {
+    box.remove();
+    onRetry();
+  });
+  turn.appendChild(box);
 }
 function friendlyStreamError(e: unknown): string {
-    if (e instanceof ApiError && e.status === 404) {
-        return "Chat isn't available on this server yet — the /chat/stream endpoint hasn't been deployed. The reader and library still work.";
-    }
-    if (e instanceof DOMException && e.name === "AbortError") return "Stopped.";
-    return "The stream broke: " + errorMessage(e);
+  if (e instanceof ApiError && e.status === 404) {
+    return "Chat isn't available on this server yet — the /chat/stream endpoint hasn't been deployed. The reader and library still work.";
+  }
+  if (e instanceof DOMException && e.name === "AbortError") return "Stopped.";
+  return "The stream broke: " + errorMessage(e);
 }
 // =====================================================================
 // Persistent conversations
@@ -864,612 +988,618 @@ function friendlyStreamError(e: unknown): string {
 // A stored assistant message keeps `sources` (each with a `source_id`
 // marker); reshape them into the citation form renderChatAnswer expects.
 function citationsFromSources(sources: Citation[] | undefined, text: string): Citation[] {
-    if (!Array.isArray(sources))
-        return [];
-    return citationsFor(text, sources).map((s) => ({
-        marker: s.marker || s.source_id,
-        chunk_id: s.chunk_id,
-        paper_id: s.paper_id,
-        page_start: s.page_start,
-        page_end: s.page_end,
-        quote: s.quote || (s.text ? String(s.text).slice(0, 200) : undefined),
-    }));
+  if (!Array.isArray(sources)) return [];
+  return citationsFor(text, sources).map((s) => ({
+    marker: s.marker || s.source_id,
+    chunk_id: s.chunk_id,
+    paper_id: s.paper_id,
+    page_start: s.page_start,
+    page_end: s.page_end,
+    quote: s.quote || (s.text ? String(s.text).slice(0, 200) : undefined),
+  }));
 }
 // Render a stored steps_summary as the quiet, collapsed marginalia a finished
 // live worklog leaves behind.
 function renderStoredSteps(turn: ChatTurn, steps: StoredStep[] = []): void {
-    const rows = [];
-    let pending = null;
-    for (const s of steps || []) {
-        if (!s)
-            continue;
-        if (s.type === "tool_start")
-            pending = { tool: s.tool, query: s.query, summary: null };
-        else if (s.type === "tool_result") {
-            rows.push({ tool: s.tool || (pending && pending.tool), query: pending && pending.query, summary: s.summary });
-            pending = null;
-        }
+  const rows = [];
+  let pending = null;
+  for (const s of steps || []) {
+    if (!s) continue;
+    if (s.type === "tool_start") pending = { tool: s.tool, query: s.query, summary: null };
+    else if (s.type === "tool_result") {
+      rows.push({ tool: s.tool || (pending && pending.tool), query: pending && pending.query, summary: s.summary });
+      pending = null;
     }
-    if (!rows.length) {
-        for (const s of steps || [])
-            if (s && s.type === "tool_start")
-                rows.push({ tool: s.tool, query: s.query });
-    }
-    const n = rows.length;
-    if (!n)
-        return;
-    const wrap = el('<div class="worklog"></div>');
-    const det = el('<details class="marginalia"><summary>§ ' + n + " step" + (n === 1 ? "" : "s") +
-        '</summary><div class="marginalia-steps"></div></details>');
-    const stepsEl = det.querySelector<HTMLElement>(".marginalia-steps");
-    if (!stepsEl) return;
-    for (const r of rows) {
-        const label = r.summary || (r.query
-            ? (r.tool === "search_corpus" ? "searched the corpus for " : "searched this paper for ") + "“" + r.query + "”"
-            : (r.tool || "tool") + " completed");
-        stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
-    }
-    wrap.appendChild(det);
-    turn.appendChild(wrap);
+  }
+  if (!rows.length) {
+    for (const s of steps || []) if (s && s.type === "tool_start") rows.push({ tool: s.tool, query: s.query });
+  }
+  const n = rows.length;
+  if (!n) return;
+  const wrap = el('<div class="worklog"></div>');
+  const det = el(
+    '<details class="marginalia"><summary>§ ' +
+      n +
+      " step" +
+      (n === 1 ? "" : "s") +
+      '</summary><div class="marginalia-steps"></div></details>',
+  );
+  const stepsEl = det.querySelector<HTMLElement>(".marginalia-steps");
+  if (!stepsEl) return;
+  for (const r of rows) {
+    const label =
+      r.summary ||
+      (r.query
+        ? (r.tool === "search_corpus" ? "searched the corpus for " : "searched this paper for ") + "“" + r.query + "”"
+        : (r.tool || "tool") + " completed");
+    stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
+  }
+  wrap.appendChild(det);
+  turn.appendChild(wrap);
 }
 // Rebuild the panel from a stored transcript (ordered user/assistant messages).
 function renderTranscript(paperId: string, messages: StoredMessage[]): void {
-    const st = chatState(paperId);
-    st.dom.innerHTML = "";
-    if (!messages || !messages.length) {
-        st.dom.appendChild(emptyState());
-        return;
+  const st = chatState(paperId);
+  st.dom.innerHTML = "";
+  if (!messages || !messages.length) {
+    st.dom.appendChild(emptyState());
+    return;
+  }
+  let turn: ChatTurn | null = null;
+  for (const m of messages) {
+    if (m.role === "user") {
+      turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
+      st.dom.appendChild(turn);
+    } else if (m.role === "assistant") {
+      if (!turn) {
+        turn = el<ChatTurn>('<div class="turn"></div>');
+        st.dom.appendChild(turn);
+      }
+      if (Array.isArray(m.steps_summary) && m.steps_summary.length) renderStoredSteps(turn, m.steps_summary);
+      renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
+      turn = null;
     }
-    let turn: ChatTurn | null = null;
-    for (const m of messages) {
-        if (m.role === "user") {
-            turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
-            st.dom.appendChild(turn);
-        }
-        else if (m.role === "assistant") {
-            if (!turn) {
-                turn = el<ChatTurn>('<div class="turn"></div>');
-                st.dom.appendChild(turn);
-            }
-            if (Array.isArray(m.steps_summary) && m.steps_summary.length)
-                renderStoredSteps(turn, m.steps_summary);
-            renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
-            turn = null;
-        }
-    }
-    if (focusedId === paperId) {
-        const log = $("chat-log");
-        log.scrollTop = log.scrollHeight;
-    }
+  }
+  if (focusedId === paperId) {
+    const log = $("chat-log");
+    log.scrollTop = log.scrollHeight;
+  }
 }
 function statelessFrom(messages: StoredMessage[]): ChatMessage[] {
-    return (messages || []).map((m) => ({ role: m.role, content: m.text }));
+  return (messages || []).map((m) => ({ role: m.role, content: m.text }));
 }
 // On focus, load the paper's most recent conversation and render its
 // transcript. Runs once per paper; silently disables persistence if the
 // endpoints are absent (older backend).
 async function hydrateChat(paperId: string): Promise<void> {
-    if (persistent === false)
-        return;
-    const st = chatState(paperId);
-    if (st.hydration)
-        return st.hydration;
-    if (st.hydrated)
-        return;
-    st.hydration = (async () => {
-        st.hydrated = true;
-        let convs: Conversation[];
-        try {
-            convs = parseConversations(await api<unknown>("/conversations?paper_id=" + encodeURIComponent(paperId)));
-        }
-        catch (e) {
-            st.hydrated = false;
-            if (e instanceof ApiError && e.status === 404)
-                persistent = false;
-            return;
-        }
-        persistent = true;
-        st.conversations = convs;
-        // Never clobber turns the user has already produced while we were fetching.
-        const hasTurns = !!st.dom.querySelector(".turn");
-        if (st.conversations.length && !hasTurns) {
-            const latest = st.conversations[0];
-            st.conversationId = latest.id;
-            let messages: StoredMessage[] | null;
-            try {
-                messages = parseStoredMessages(await api<unknown>("/conversations/" + encodeURIComponent(latest.id) + "/messages"));
-            }
-            catch {
-                messages = null;
-            }
-            if (messages) {
-                st.messages = statelessFrom(messages);
-                renderTranscript(paperId, messages);
-            }
-        }
-        if (focusedId === paperId)
-            updateChatHeader(paperId);
-    })();
+  if (persistent === false) return;
+  const st = chatState(paperId);
+  if (st.hydration) return st.hydration;
+  if (st.hydrated) return;
+  st.hydration = (async () => {
+    st.hydrated = true;
+    let convs: Conversation[];
     try {
-        await st.hydration;
+      convs = parseConversations(await api<unknown>("/conversations?paper_id=" + encodeURIComponent(paperId)));
+    } catch (e) {
+      st.hydrated = false;
+      if (e instanceof ApiError && e.status === 404) persistent = false;
+      return;
     }
-    finally {
-        st.hydration = null;
+    persistent = true;
+    st.conversations = convs;
+    // Never clobber turns the user has already produced while we were fetching.
+    const hasTurns = !!st.dom.querySelector(".turn");
+    if (st.conversations.length && !hasTurns) {
+      const latest = st.conversations[0];
+      st.conversationId = latest.id;
+      let messages: StoredMessage[] | null;
+      try {
+        messages = parseStoredMessages(
+          await api<unknown>("/conversations/" + encodeURIComponent(latest.id) + "/messages"),
+        );
+      } catch {
+        messages = null;
+      }
+      if (messages) {
+        st.messages = statelessFrom(messages);
+        renderTranscript(paperId, messages);
+      }
     }
+    if (focusedId === paperId) updateChatHeader(paperId);
+  })();
+  try {
+    await st.hydration;
+  } finally {
+    st.hydration = null;
+  }
 }
 // POST /conversations and mirror the result into st (conversationId +
 // optimistic conversations entry). On 404 (older, non-persistent backend)
 // sets `persistent = false` and returns null instead of throwing; other
 // errors rethrow for the caller.
 async function createConversation(paperId: string, st: ChatState): Promise<string | null> {
-    try {
-        const conv = parseCreatedConversation(await api<unknown>("/conversations", { method: "POST", body: { paper_id: paperId } }));
-        persistent = true;
-        st.conversationId = conv.id;
-        st.conversations = [
-            { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
-            ...(st.conversations || []),
-        ];
-        return st.conversationId;
+  try {
+    const conv = parseCreatedConversation(
+      await api<unknown>("/conversations", { method: "POST", body: { paper_id: paperId } }),
+    );
+    persistent = true;
+    st.conversationId = conv.id;
+    st.conversations = [
+      { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
+      ...(st.conversations || []),
+    ];
+    return st.conversationId;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      persistent = false;
+      return null;
     }
-    catch (e) {
-        if (e instanceof ApiError && e.status === 404) {
-            persistent = false;
-            return null;
-        }
-        throw e;
-    }
+    throw e;
+  }
 }
 // Ensure the focused paper has a conversation to post into. Returns the
 // conversation id, or null when running in stateless fallback mode.
 async function ensureConversation(paperId: string): Promise<string | null> {
-    if (persistent === false)
-        return null;
-    const st = chatState(paperId);
-    if (st.hydration)
-        await st.hydration;
-    else if (!st.hydrated)
-        await hydrateChat(paperId);
-    if (persistent !== true)
-        return null;
-    if (st.conversationId)
-        return st.conversationId;
-    if (st.conversations && st.conversations.length) {
-        st.conversationId = st.conversations[0].id;
-        return st.conversationId;
-    }
-    try {
-        return await createConversation(paperId, st);
-    }
-    catch {
-        return null; // transient error — the stateless form still works on a pi backend
-    }
+  if (persistent === false) return null;
+  const st = chatState(paperId);
+  if (st.hydration) await st.hydration;
+  else if (!st.hydrated) await hydrateChat(paperId);
+  if (persistent !== true) return null;
+  if (st.conversationId) return st.conversationId;
+  if (st.conversations && st.conversations.length) {
+    st.conversationId = st.conversations[0].id;
+    return st.conversationId;
+  }
+  try {
+    return await createConversation(paperId, st);
+  } catch {
+    return null; // transient error — the stateless form still works on a pi backend
+  }
 }
 async function loadConversation(paperId: string, convId: string): Promise<void> {
-    const st = chatState(paperId);
-    if (st.streaming) {
-        toast("Wait for the current answer to finish.");
-        return;
-    }
-    let messages: StoredMessage[];
-    try {
-        messages = parseStoredMessages(await api<unknown>("/conversations/" + encodeURIComponent(convId) + "/messages"));
-    }
-    catch {
-        toast("Could not open that conversation.");
-        return;
-    }
-    if (focusedId !== paperId)
-        return;
-    st.conversationId = convId;
-    st.messages = statelessFrom(messages);
-    renderTranscript(paperId, messages || []);
-    updateChatHeader(paperId);
+  const st = chatState(paperId);
+  if (st.streaming) {
+    toast("Wait for the current answer to finish.");
+    return;
+  }
+  let messages: StoredMessage[];
+  try {
+    messages = parseStoredMessages(await api<unknown>("/conversations/" + encodeURIComponent(convId) + "/messages"));
+  } catch {
+    toast("Could not open that conversation.");
+    return;
+  }
+  if (focusedId !== paperId) return;
+  st.conversationId = convId;
+  st.messages = statelessFrom(messages);
+  renderTranscript(paperId, messages || []);
+  updateChatHeader(paperId);
 }
 async function archiveConversation(paperId: string, convId: string): Promise<void> {
-    const st = chatState(paperId);
-    if (st.streaming) {
-        toast("Wait for the current answer to finish.");
-        return;
+  const st = chatState(paperId);
+  if (st.streaming) {
+    toast("Wait for the current answer to finish.");
+    return;
+  }
+  try {
+    await api("/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
+  } catch {
+    toast("Could not archive that conversation.");
+    return;
+  }
+  st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
+  if (st.conversationId === convId) {
+    if (st.conversations.length) await loadConversation(paperId, st.conversations[0].id);
+    else {
+      st.conversationId = null;
+      st.messages = [];
+      resetChatDom(st);
     }
-    try {
-        await api("/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
-    }
-    catch {
-        toast("Could not archive that conversation.");
-        return;
-    }
-    st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-    if (st.conversationId === convId) {
-        if (st.conversations.length)
-            await loadConversation(paperId, st.conversations[0].id);
-        else {
-            st.conversationId = null;
-            st.messages = [];
-            resetChatDom(st);
-        }
-    }
-    renderHistoryMenu(paperId);
-    updateChatHeader(paperId);
+  }
+  renderHistoryMenu(paperId);
+  updateChatHeader(paperId);
 }
 // ---------- history menu ----------
 function renderHistoryMenu(paperId: string): void {
-    const st = chatState(paperId);
-    const menu = $("chat-history-menu");
-    menu.innerHTML = "";
-    const convs = st.conversations || [];
-    if (!convs.length) {
-        menu.appendChild(el('<div class="empty">No past conversations.</div>'));
-        return;
-    }
-    for (const c of convs) {
-        const row = el('<div class="chat-hist-row"></div>');
-        const open = el('<button type="button" class="chat-hist-open" role="menuitem">' +
-            '<span class="sg-title">' + esc(c.title || "New conversation") + "</span>" +
-            '<span class="sg-sub">' + esc(relTime(c.updated_at)) + "</span></button>");
-        if (c.id === st.conversationId)
-            open.classList.add("active");
-        open.addEventListener("click", () => { closeHistoryMenu(); loadConversation(paperId, c.id); });
-        const del = el('<button type="button" class="chat-hist-del" title="Archive conversation" aria-label="Archive conversation">×</button>');
-        del.addEventListener("click", (e) => { e.stopPropagation(); archiveConversation(paperId, c.id); });
-        row.appendChild(open);
-        row.appendChild(del);
-        menu.appendChild(row);
-    }
+  const st = chatState(paperId);
+  const menu = $("chat-history-menu");
+  menu.innerHTML = "";
+  const convs = st.conversations || [];
+  if (!convs.length) {
+    menu.appendChild(el('<div class="empty">No past conversations.</div>'));
+    return;
+  }
+  for (const c of convs) {
+    const row = el('<div class="chat-hist-row"></div>');
+    const open = el(
+      '<button type="button" class="chat-hist-open" role="menuitem">' +
+        '<span class="sg-title">' +
+        esc(c.title || "New conversation") +
+        "</span>" +
+        '<span class="sg-sub">' +
+        esc(relTime(c.updated_at)) +
+        "</span></button>",
+    );
+    if (c.id === st.conversationId) open.classList.add("active");
+    open.addEventListener("click", () => {
+      closeHistoryMenu();
+      loadConversation(paperId, c.id);
+    });
+    const del = el(
+      '<button type="button" class="chat-hist-del" title="Archive conversation" aria-label="Archive conversation">×</button>',
+    );
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      archiveConversation(paperId, c.id);
+    });
+    row.appendChild(open);
+    row.appendChild(del);
+    menu.appendChild(row);
+  }
 }
 function toggleHistoryMenu() {
-    const menu = $("chat-history-menu");
-    if (menu.hidden) {
-        if (!focusedId)
-            return;
-        renderHistoryMenu(focusedId);
-        menu.hidden = false;
-        $("chat-history").setAttribute("aria-expanded", "true");
-    }
-    else {
-        closeHistoryMenu();
-    }
+  const menu = $("chat-history-menu");
+  if (menu.hidden) {
+    if (!focusedId) return;
+    renderHistoryMenu(focusedId);
+    menu.hidden = false;
+    $("chat-history").setAttribute("aria-expanded", "true");
+  } else {
+    closeHistoryMenu();
+  }
 }
 function closeHistoryMenu() {
-    $("chat-history-menu").hidden = true;
-    $("chat-history").setAttribute("aria-expanded", "false");
+  $("chat-history-menu").hidden = true;
+  $("chat-history").setAttribute("aria-expanded", "false");
 }
 // The "New" button: start a fresh conversation for the focused paper. The old
 // one stays in history. Falls back to an in-memory clear on older backends.
 async function startNewConversation() {
-    if (!focusedId)
-        return;
-    const paperId = focusedId;
-    const st = chatState(paperId);
-    if (st.streaming) {
-        toast("Wait for the current answer to finish.");
-        return;
-    }
-    if (persistent === false) {
-        st.messages = [];
-        st.conversationId = null;
-        resetChatDom(st);
-        updateChatHeader(paperId);
-        return;
-    }
-    try {
-        await createConversation(paperId, st);
-    }
-    catch {
-        toast("Could not start a new conversation.");
-        return;
-    }
+  if (!focusedId) return;
+  const paperId = focusedId;
+  const st = chatState(paperId);
+  if (st.streaming) {
+    toast("Wait for the current answer to finish.");
+    return;
+  }
+  if (persistent === false) {
     st.messages = [];
-    if (!persistent)
-        st.conversationId = null;
-    if (focusedId !== paperId)
-        return;
+    st.conversationId = null;
     resetChatDom(st);
     updateChatHeader(paperId);
+    return;
+  }
+  try {
+    await createConversation(paperId, st);
+  } catch {
+    toast("Could not start a new conversation.");
+    return;
+  }
+  st.messages = [];
+  if (!persistent) st.conversationId = null;
+  if (focusedId !== paperId) return;
+  resetChatDom(st);
+  updateChatHeader(paperId);
 }
 async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
-    const st = chatState(paperId);
-    const log = $("chat-log");
-    const wl = new Worklog(turn);
-    st.streaming = true;
-    st.controller = new AbortController();
-    $<HTMLButtonElement>("chat-send").disabled = true;
-    let answered = false;
-    let streamError: unknown = null;
-    let streamingAnswer: HTMLDivElement | null = null;
-    const convId = turn.__conv || null;
-    const body: JsonValue = convId
-        ? { conversation_id: convId, message: turn.__msg || "" }
-        : { paper_id: paperId, messages: st.messages.map((message) => ({ role: message.role, content: message.content })), top_k: 8 };
-    try {
-        await sseStream<unknown>("/chat/stream", body, (event, value) => {
-            const data = parseSseData(value);
-            if (event === "status")
-                stageStatus(wl, data);
-            else if (event === "tool_start") {
-                wl.status((data.tool === "search_corpus" ? "searching the corpus for " : "searching this paper for ") +
-                    "“" + (data.query || "") + "”");
-            }
-            else if (event === "tool_result") {
-                const n = (data.items || []).length;
-                const summary = data.summary ||
-                    (data.tool === "search_corpus"
-                        ? "searched the corpus for “" + (data.query || "") + "” — " + n + " papers"
-                        : "searched this paper for “" + (data.query || "") + "” — " + n + " passages");
-                wl.step(summary, data.tool === "search_corpus" ? corpusDetail(data.items) : passageDetail(data.items));
-            }
-            else if (event === "answer_delta") {
-                wl.status("drafting an answer");
-                if (!streamingAnswer) {
-                    streamingAnswer = el<HTMLDivElement>('<div class="turn-a streaming"></div>');
-                    turn.appendChild(streamingAnswer);
-                }
-                streamingAnswer.textContent += data.text || "";
-                log.scrollTop = log.scrollHeight;
-            }
-            else if (event === "answer") {
-                if (typeof data.text !== "string") {
-                    // Malformed payload (api.js degrades unparseable JSON to {raw});
-                    // never present it as an empty successful answer.
-                    streamError = new Error("The server sent a malformed answer payload.");
-                }
-                else {
-                    answered = true;
-                    if (!convId)
-                        st.messages.push({ role: "assistant", content: data.text });
-                    if (streamingAnswer)
-                        streamingAnswer.remove();
-                    renderChatAnswer(turn, { text: data.text, citations: data.citations, sources: data.sources });
-                    log.scrollTop = log.scrollHeight;
-                }
-            }
-            else if (event === "error") {
-                if (streamingAnswer)
-                    streamingAnswer.remove();
-                streamError = new Error(data.message || "The server reported an error.");
-            }
-        }, st.controller.signal);
-    }
-    catch (e) {
-        streamError = e;
-    }
-    st.streaming = false;
-    st.controller = null;
-    $<HTMLButtonElement>("chat-send").disabled = false;
-    if (answered && !streamError) {
-        wl.done();
-    }
-    else if (convId && !answered && !turn.__retried && streamError instanceof ApiError &&
-        streamError.status === 404) {
-        // This conversation was archived or deleted in another tab. Create a fresh
-        // one and retry once without disabling persistence globally.
-        wl.destroy();
-        turn.__retried = true;
-        st.conversationId = null;
-        st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-        turn.__conv = await ensureConversation(paperId);
-        return runChatTurn(paperId, turn);
-    }
-    else if (convId && !answered && !turn.__retried && streamError instanceof ApiError &&
-        streamError.status === 400 &&
-        streamError.message.includes("Persistent conversations require pi chat")) {
-        wl.destroy();
-        turn.__retried = true;
-        persistent = false;
-        turn.__conv = null;
-        st.conversationId = null;
-        return runChatTurn(paperId, turn);
-    }
-    else {
-        wl.fail();
-        const msg = streamError ? friendlyStreamError(streamError)
-            : "The stream ended without an answer.";
-        if (!(streamError instanceof DOMException && streamError.name === "AbortError")) {
-            chatError(turn, msg, () => runChatTurn(paperId, turn));
+  const st = chatState(paperId);
+  const log = $("chat-log");
+  const wl = new Worklog(turn);
+  st.streaming = true;
+  st.controller = new AbortController();
+  $<HTMLButtonElement>("chat-send").disabled = true;
+  let answered = false;
+  let streamError: unknown = null;
+  let streamingAnswer: HTMLDivElement | null = null;
+  const convId = turn.__conv || null;
+  const body: JsonValue = convId
+    ? { conversation_id: convId, message: turn.__msg || "" }
+    : {
+        paper_id: paperId,
+        messages: st.messages.map((message) => ({ role: message.role, content: message.content })),
+        top_k: 8,
+      };
+  try {
+    await sseStream<unknown>(
+      "/chat/stream",
+      body,
+      (event, value) => {
+        const data = parseSseData(value);
+        if (event === "status") stageStatus(wl, data);
+        else if (event === "tool_start") {
+          wl.status(
+            (data.tool === "search_corpus" ? "searching the corpus for " : "searching this paper for ") +
+              "“" +
+              (data.query || "") +
+              "”",
+          );
+        } else if (event === "tool_result") {
+          const n = (data.items || []).length;
+          const summary =
+            data.summary ||
+            (data.tool === "search_corpus"
+              ? "searched the corpus for “" + (data.query || "") + "” — " + n + " papers"
+              : "searched this paper for “" + (data.query || "") + "” — " + n + " passages");
+          wl.step(summary, data.tool === "search_corpus" ? corpusDetail(data.items) : passageDetail(data.items));
+        } else if (event === "answer_delta") {
+          wl.status("drafting an answer");
+          if (!streamingAnswer) {
+            streamingAnswer = el<HTMLDivElement>('<div class="turn-a streaming"></div>');
+            turn.appendChild(streamingAnswer);
+          }
+          streamingAnswer.textContent += data.text || "";
+          log.scrollTop = log.scrollHeight;
+        } else if (event === "answer") {
+          if (typeof data.text !== "string") {
+            // Malformed payload (api.js degrades unparseable JSON to {raw});
+            // never present it as an empty successful answer.
+            streamError = new Error("The server sent a malformed answer payload.");
+          } else {
+            answered = true;
+            if (!convId) st.messages.push({ role: "assistant", content: data.text });
+            if (streamingAnswer) streamingAnswer.remove();
+            renderChatAnswer(turn, { text: data.text, citations: data.citations, sources: data.sources });
+            log.scrollTop = log.scrollHeight;
+          }
+        } else if (event === "error") {
+          if (streamingAnswer) streamingAnswer.remove();
+          streamError = new Error(data.message || "The server reported an error.");
         }
+      },
+      st.controller.signal,
+    );
+  } catch (e) {
+    streamError = e;
+  }
+  st.streaming = false;
+  st.controller = null;
+  $<HTMLButtonElement>("chat-send").disabled = false;
+  if (answered && !streamError) {
+    wl.done();
+  } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError && streamError.status === 404) {
+    // This conversation was archived or deleted in another tab. Create a fresh
+    // one and retry once without disabling persistence globally.
+    wl.destroy();
+    turn.__retried = true;
+    st.conversationId = null;
+    st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
+    turn.__conv = await ensureConversation(paperId);
+    return runChatTurn(paperId, turn);
+  } else if (
+    convId &&
+    !answered &&
+    !turn.__retried &&
+    streamError instanceof ApiError &&
+    streamError.status === 400 &&
+    streamError.message.includes("Persistent conversations require pi chat")
+  ) {
+    wl.destroy();
+    turn.__retried = true;
+    persistent = false;
+    turn.__conv = null;
+    st.conversationId = null;
+    return runChatTurn(paperId, turn);
+  } else {
+    wl.fail();
+    const msg = streamError ? friendlyStreamError(streamError) : "The stream ended without an answer.";
+    if (!(streamError instanceof DOMException && streamError.name === "AbortError")) {
+      chatError(turn, msg, () => runChatTurn(paperId, turn));
     }
-    log.scrollTop = log.scrollHeight;
+  }
+  log.scrollTop = log.scrollHeight;
 }
 async function sendChat() {
-    const input = $<HTMLTextAreaElement>("chat-input");
-    const text = input.value.trim();
-    if (!text || !focusedId)
-        return;
-    const paperId = focusedId;
-    const st = chatState(paperId);
-    if (st.streaming) {
-        toast("An answer is still streaming — wait for it to finish.");
-        return;
+  const input = $<HTMLTextAreaElement>("chat-input");
+  const text = input.value.trim();
+  if (!text || !focusedId) return;
+  const paperId = focusedId;
+  const st = chatState(paperId);
+  if (st.streaming) {
+    toast("An answer is still streaming — wait for it to finish.");
+    return;
+  }
+  st.streaming = true;
+  const empty = st.dom.querySelector(".chat-empty");
+  if (empty) empty.remove();
+  st.messages.push({ role: "user", content: text });
+  const turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(text) + "</div></div>");
+  turn.__msg = text;
+  st.dom.appendChild(turn);
+  input.value = "";
+  autosize(input);
+  $<HTMLButtonElement>("chat-send").disabled = true;
+  $("chat-clear").hidden = false;
+  $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  try {
+    turn.__conv = await ensureConversation(paperId);
+    if (focusedId !== paperId) return;
+    updateChatHeader(paperId);
+    await runChatTurn(paperId, turn);
+  } finally {
+    if (!st.controller) {
+      st.streaming = false;
+      $<HTMLButtonElement>("chat-send").disabled = false;
     }
-    st.streaming = true;
-    const empty = st.dom.querySelector(".chat-empty");
-    if (empty)
-        empty.remove();
-    st.messages.push({ role: "user", content: text });
-    const turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(text) + "</div></div>");
-    turn.__msg = text;
-    st.dom.appendChild(turn);
-    input.value = "";
-    autosize(input);
-    $<HTMLButtonElement>("chat-send").disabled = true;
-    $("chat-clear").hidden = false;
-    $("chat-log").scrollTop = $("chat-log").scrollHeight;
-    try {
-        turn.__conv = await ensureConversation(paperId);
-        if (focusedId !== paperId)
-            return;
-        updateChatHeader(paperId);
-        await runChatTurn(paperId, turn);
-    }
-    finally {
-        if (!st.controller) {
-            st.streaming = false;
-            $<HTMLButtonElement>("chat-send").disabled = false;
-        }
-    }
+  }
 }
 function autosize(ta: HTMLTextAreaElement): void {
-    ta.style.height = "auto";
-    ta.style.height = Math.min(120, ta.scrollHeight) + "px";
+  ta.style.height = "auto";
+  ta.style.height = Math.min(120, ta.scrollHeight) + "px";
 }
 // =====================================================================
 // Overlays (narrow widths)
 // =====================================================================
 function toggleOverlay(id: string, btnId: string): void {
-    const pane = $(id);
-    const open = !pane.classList.contains("open");
-    closeOverlays();
-    if (open) {
-        pane.classList.add("open");
-        $(btnId).setAttribute("aria-expanded", "true");
-        scrim.push(() => closeOverlays());
-    }
+  const pane = $(id);
+  const open = !pane.classList.contains("open");
+  closeOverlays();
+  if (open) {
+    pane.classList.add("open");
+    $(btnId).setAttribute("aria-expanded", "true");
+    scrim.push(() => closeOverlays());
+  }
 }
 // Closes any open narrow-width overlay and pops the scrim entry it pushed —
 // so callers (focusPaper, the scrim itself) can't leave a stuck scrim.
 function closeOverlays() {
-    let closed = false;
-    for (const [id, btn] of [["library", "lib-toggle"], ["chat", "chat-toggle"]]) {
-        const pane = $(id);
-        if (pane.classList.contains("open")) {
-            pane.classList.remove("open");
-            $(btn).setAttribute("aria-expanded", "false");
-            closed = true;
-        }
+  let closed = false;
+  for (const [id, btn] of [
+    ["library", "lib-toggle"],
+    ["chat", "chat-toggle"],
+  ]) {
+    const pane = $(id);
+    if (pane.classList.contains("open")) {
+      pane.classList.remove("open");
+      $(btn).setAttribute("aria-expanded", "false");
+      closed = true;
     }
-    if (closed)
-        scrim.pop();
+  }
+  if (closed) scrim.pop();
 }
 export function overlaysOpen() {
-    return $("library").classList.contains("open") || $("chat").classList.contains("open");
+  return $("library").classList.contains("open") || $("chat").classList.contains("open");
 }
 export { closeOverlays };
 // =====================================================================
 // Init / activate
 // =====================================================================
 export function openPaper(paperId: string): void {
-    requestFocus(paperId);
+  requestFocus(paperId);
 }
 export function init() {
-    $<HTMLInputElement>("lib-search").addEventListener("input", debounce(() => loadLibrary($<HTMLInputElement>("lib-search").value.trim()), 220));
-    document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
-        button.addEventListener("click", () => {
-            const sort = button.dataset.sort;
-            if (sort === "added" || sort === "title" || sort === "published") changeLibrarySort(sort);
-        });
+  $<HTMLInputElement>("lib-search").addEventListener(
+    "input",
+    debounce(() => loadLibrary($<HTMLInputElement>("lib-search").value.trim()), 220),
+  );
+  document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
+    button.addEventListener("click", () => {
+      const sort = button.dataset.sort;
+      if (sort === "added" || sort === "title" || sort === "published") changeLibrarySort(sort);
     });
-    updateSortButtons();
-    wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
-        forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
-        libraryLoaded = true;
-        loadLibrary($<HTMLInputElement>("lib-search").value.trim());
-        // Route through requestFocus so an in-flight chat stream is confirmed or
-        // aborted, never orphaned. Same-paper uploads just reload the fresh PDF.
-        if (data.paper_id === focusedId)
-            loadPdf(data.paper_id);
-        else
-            requestFocus(data.paper_id);
-    });
-    $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
-    $("chat-input").addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            sendChat();
-        }
-    });
-    $("chat-input").addEventListener("input", (e) => { if (e.target instanceof HTMLTextAreaElement) autosize(e.target); });
-    $("chat-clear").addEventListener("click", () => startNewConversation());
-    $("chat-history").addEventListener("click", (e) => { e.stopPropagation(); toggleHistoryMenu(); });
-    $("paper-edit-form").addEventListener("submit", (event) => {
-        event.preventDefault();
-        savePaperDetails();
-    });
-    $("paper-edit-close").addEventListener("click", () => closePaperEditor());
-    $("paper-edit-cancel").addEventListener("click", () => closePaperEditor());
-    document.addEventListener("click", (e) => {
-        if (e.target instanceof Node && !$("chat-history-menu").hidden && !$("chat-history-wrap").contains(e.target))
-            closeHistoryMenu();
-        if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target))
-            closePaperMenu();
-    });
-    document.addEventListener("focusin", (e) => {
-        if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target))
-            closePaperMenu();
-    });
-    $("zoom-in").addEventListener("click", () => rescale(currentScale * 1.2, false));
-    $("zoom-out").addEventListener("click", () => rescale(currentScale / 1.2, false));
-    $("zoom-fit").addEventListener("click", () => rescale(fitScale(), true));
-    window.addEventListener("resize", debounce(() => {
-        if (pdfDoc && fitMode && !$("view-read").hidden)
-            rescale(fitScale(), true);
-    }, 250));
-    $("pdf-scroll").addEventListener("scroll", debounce(() => {
-        if (pdfDoc)
-            $("page-ind").textContent = "p. " + currentPage() + " / " + pdfDoc.numPages;
-    }, 80));
-    // Library toggle: overlay at narrow widths, collapse-in-place at wide.
-    const narrowMq = window.matchMedia("(max-width: 1099px)");
-    $("lib-toggle").addEventListener("click", () => {
-        if (narrowMq.matches) {
-            toggleOverlay("library", "lib-toggle");
-            return;
-        }
-        const collapsed = $("view-read").classList.toggle("lib-collapsed");
-        $("lib-toggle").setAttribute("aria-expanded", String(!collapsed));
-        if (pdfDoc && fitMode)
-            rescale(fitScale(), true);
-    });
-    const syncLibToggle = () => {
-        $("lib-toggle").setAttribute("aria-expanded", String(narrowMq.matches
-            ? $("library").classList.contains("open")
-            : !$("view-read").classList.contains("lib-collapsed")));
-    };
-    syncLibToggle();
-    narrowMq.addEventListener("change", syncLibToggle);
-    $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
+  });
+  updateSortButtons();
+  wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
+    forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
+    libraryLoaded = true;
+    loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    // Route through requestFocus so an in-flight chat stream is confirmed or
+    // aborted, never orphaned. Same-paper uploads just reload the fresh PDF.
+    if (data.paper_id === focusedId) loadPdf(data.paper_id);
+    else requestFocus(data.paper_id);
+  });
+  $("chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendChat();
+  });
+  $("chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendChat();
+    }
+  });
+  $("chat-input").addEventListener("input", (e) => {
+    if (e.target instanceof HTMLTextAreaElement) autosize(e.target);
+  });
+  $("chat-clear").addEventListener("click", () => startNewConversation());
+  $("chat-history").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleHistoryMenu();
+  });
+  $("paper-edit-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    savePaperDetails();
+  });
+  $("paper-edit-close").addEventListener("click", () => closePaperEditor());
+  $("paper-edit-cancel").addEventListener("click", () => closePaperEditor());
+  document.addEventListener("click", (e) => {
+    if (e.target instanceof Node && !$("chat-history-menu").hidden && !$("chat-history-wrap").contains(e.target))
+      closeHistoryMenu();
+    if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target)) closePaperMenu();
+  });
+  document.addEventListener("focusin", (e) => {
+    if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target)) closePaperMenu();
+  });
+  $("zoom-in").addEventListener("click", () => rescale(currentScale * 1.2, false));
+  $("zoom-out").addEventListener("click", () => rescale(currentScale / 1.2, false));
+  $("zoom-fit").addEventListener("click", () => rescale(fitScale(), true));
+  window.addEventListener(
+    "resize",
+    debounce(() => {
+      if (pdfDoc && fitMode && !$("view-read").hidden) rescale(fitScale(), true);
+    }, 250),
+  );
+  $("pdf-scroll").addEventListener(
+    "scroll",
+    debounce(() => {
+      if (pdfDoc) $("page-ind").textContent = "p. " + currentPage() + " / " + pdfDoc.numPages;
+    }, 80),
+  );
+  // Library toggle: overlay at narrow widths, collapse-in-place at wide.
+  const narrowMq = window.matchMedia("(max-width: 1099px)");
+  $("lib-toggle").addEventListener("click", () => {
+    if (narrowMq.matches) {
+      toggleOverlay("library", "lib-toggle");
+      return;
+    }
+    const collapsed = $("view-read").classList.toggle("lib-collapsed");
+    $("lib-toggle").setAttribute("aria-expanded", String(!collapsed));
+    if (pdfDoc && fitMode) rescale(fitScale(), true);
+  });
+  const syncLibToggle = () => {
+    $("lib-toggle").setAttribute(
+      "aria-expanded",
+      String(
+        narrowMq.matches
+          ? $("library").classList.contains("open")
+          : !$("view-read").classList.contains("lib-collapsed"),
+      ),
+    );
+  };
+  syncLibToggle();
+  narrowMq.addEventListener("change", syncLibToggle);
+  $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
 export function preloadLibrary(): Promise<PaperSummary[]> {
-    initialLibrary ??= api<unknown>(libraryPath("")).then(parsePapers);
-    return initialLibrary;
+  initialLibrary ??= api<unknown>(libraryPath("")).then(parsePapers);
+  return initialLibrary;
 }
 export function forgetPreloadedLibrary(): void {
-    initialLibrary = null;
+  initialLibrary = null;
 }
 
 export async function activate() {
-    if (libraryLoaded)
-        return;
-    libraryLoaded = true;
-    const list = $("lib-list");
-    list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty"><span class="spinner"></span>Opening the library…</div>'));
-    const token = ++libToken;
-    let papers: PaperSummary[] = [];
-    try {
-        papers = await preloadLibrary();
-    }
-    catch (e) {
-        forgetPreloadedLibrary();
-        if (token !== libToken)
-            return;
-        list.innerHTML = "";
-        list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
-        return;
-    }
+  if (libraryLoaded) return;
+  libraryLoaded = true;
+  const list = $("lib-list");
+  list.innerHTML = "";
+  list.appendChild(el('<div class="lib-empty"><span class="spinner"></span>Opening the library…</div>'));
+  const token = ++libToken;
+  let papers: PaperSummary[] = [];
+  try {
+    papers = await preloadLibrary();
+  } catch (e) {
     forgetPreloadedLibrary();
-    if (token === libToken)
-        renderLibrary(papers);
-    let remembered = null;
-    try {
-        remembered = localStorage.getItem("sciquery.read.paper");
-    }
-    catch { /* ignore */ }
-    const initial = papers.find((p) => p.paper_id === remembered) || papers[0];
-    if (initial)
-        focusPaper(initial.paper_id, initial);
-    else {
-        readerState('<span class="big">Nothing to read yet.</span>' +
-            "<p>Add a PDF from the library panel, or grow the corpus from the Ask view.</p>");
-    }
+    if (token !== libToken) return;
+    list.innerHTML = "";
+    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+    return;
+  }
+  forgetPreloadedLibrary();
+  if (token === libToken) renderLibrary(papers);
+  let remembered = null;
+  try {
+    remembered = localStorage.getItem("sciquery.read.paper");
+  } catch {
+    /* ignore */
+  }
+  const initial = papers.find((p) => p.paper_id === remembered) || papers[0];
+  if (initial) focusPaper(initial.paper_id, initial);
+  else {
+    readerState(
+      '<span class="big">Nothing to read yet.</span>' +
+        "<p>Add a PDF from the library panel, or grow the corpus from the Ask view.</p>",
+    );
+  }
 }

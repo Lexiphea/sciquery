@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { wireDropzone } from "../frontend/upload.js";
 import type { UploadResult } from "../frontend/types.js";
+import { wireDropzone } from "../frontend/upload.js";
 
 function setup(onDone: (result: UploadResult) => void = vi.fn()) {
   document.body.innerHTML = '<div id="zone"></div><input id="file" type="file"><p id="status"></p>';

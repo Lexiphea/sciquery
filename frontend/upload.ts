@@ -11,7 +11,8 @@ function uploadResult(value: unknown): UploadResult | null {
 
 function responseDetail(value: unknown): string | null {
   return value && typeof value === "object" && "detail" in value && typeof value.detail === "string"
-    ? value.detail : null;
+    ? value.detail
+    : null;
 }
 
 export function wireDropzone(
@@ -25,8 +26,14 @@ export function wireDropzone(
   async function upload(file?: File): Promise<void> {
     if (!file) return;
     const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
-    if (!isPdf) { statusLine(status, "Choose a PDF file.", "error"); return; }
-    if (file.size > 50 * 1024 * 1024) { statusLine(status, "That PDF is larger than 50 MB.", "error"); return; }
+    if (!isPdf) {
+      statusLine(status, "Choose a PDF file.", "error");
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      statusLine(status, "That PDF is larger than 50 MB.", "error");
+      return;
+    }
     zone.classList.add("uploading");
     zone.setAttribute("aria-busy", "true");
     input.disabled = true;
@@ -36,7 +43,11 @@ export function wireDropzone(
     try {
       const res = await fetch("/ingest/upload", { method: "POST", body });
       let raw: unknown = null;
-      try { raw = await res.json(); } catch { /* non-JSON */ }
+      try {
+        raw = await res.json();
+      } catch {
+        /* non-JSON */
+      }
       if (!res.ok) throw new Error(responseDetail(raw) || res.status + " " + res.statusText);
       const data = uploadResult(raw);
       if (!data) throw new Error("The server returned an invalid upload response.");
@@ -55,19 +66,26 @@ export function wireDropzone(
 
   input.addEventListener("change", () => upload(input.files?.[0]));
   zone.addEventListener("keydown", (event: KeyboardEvent) => {
-    if ((event.key === "Enter" || event.key === " ") && !input.disabled) { event.preventDefault(); input.click(); }
+    if ((event.key === "Enter" || event.key === " ") && !input.disabled) {
+      event.preventDefault();
+      input.click();
+    }
   });
   zone.addEventListener("dragenter", (event: DragEvent) => {
-    event.preventDefault(); dragDepth += 1;
+    event.preventDefault();
+    dragDepth += 1;
     if (!zone.classList.contains("uploading")) zone.classList.add("dragging");
   });
   zone.addEventListener("dragover", (event: DragEvent) => event.preventDefault());
   zone.addEventListener("dragleave", (event: DragEvent) => {
-    event.preventDefault(); dragDepth = Math.max(0, dragDepth - 1);
+    event.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) zone.classList.remove("dragging");
   });
   zone.addEventListener("drop", (event: DragEvent) => {
-    event.preventDefault(); dragDepth = 0; zone.classList.remove("dragging");
+    event.preventDefault();
+    dragDepth = 0;
+    zone.classList.remove("dragging");
     if (!zone.classList.contains("uploading")) upload(event.dataTransfer?.files[0]);
   });
 }

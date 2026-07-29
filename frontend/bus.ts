@@ -13,7 +13,7 @@ const handlers: { [K in EventName]?: Array<Handler<K>> } = {};
 export function on<K extends EventName>(event: K, fn: Handler<K>): void {
   const list = handlers[event] as Array<Handler<K>> | undefined;
   if (list) list.push(fn);
-  else handlers[event] = [fn] as typeof handlers[K];
+  else handlers[event] = [fn] as (typeof handlers)[K];
 }
 
 export function emit<K extends EventName>(

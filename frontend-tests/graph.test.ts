@@ -4,11 +4,24 @@ import type { init as initGraph } from "../frontend/graph.js";
 let init: typeof initGraph;
 
 const ids = [
-  "graph-cites-chip", "graph-sem-chip", "graph-depth", "graph-conf",
-  "graph-conf-val", "graph-zoom-in", "graph-zoom-out", "graph-zoom-fit",
-  "graph-tray-toggle", "graph-tray-list", "graph-reset", "graph-seed-input",
-  "graph-suggest", "graph-conf-hist", "graph-panel", "view-graph",
-  "graph-stage", "graph-state",
+  "graph-cites-chip",
+  "graph-sem-chip",
+  "graph-depth",
+  "graph-conf",
+  "graph-conf-val",
+  "graph-zoom-in",
+  "graph-zoom-out",
+  "graph-zoom-fit",
+  "graph-tray-toggle",
+  "graph-tray-list",
+  "graph-reset",
+  "graph-seed-input",
+  "graph-suggest",
+  "graph-conf-hist",
+  "graph-panel",
+  "view-graph",
+  "graph-stage",
+  "graph-state",
 ];
 
 function element<T extends Element>(selector: string): T {
@@ -18,11 +31,14 @@ function element<T extends Element>(selector: string): T {
 }
 
 function setup(): void {
-  document.body.innerHTML = ids.map((id) => {
-    if (id === "graph-seed-input" || id === "graph-conf" || id === "graph-depth") return `<input id="${id}">`;
-    if (id === "graph-panel" || id === "graph-suggest" || id === "graph-tray-list") return `<div id="${id}" hidden></div>`;
-    return `<div id="${id}"></div>`;
-  }).join("");
+  document.body.innerHTML = ids
+    .map((id) => {
+      if (id === "graph-seed-input" || id === "graph-conf" || id === "graph-depth") return `<input id="${id}">`;
+      if (id === "graph-panel" || id === "graph-suggest" || id === "graph-tray-list")
+        return `<div id="${id}" hidden></div>`;
+      return `<div id="${id}"></div>`;
+    })
+    .join("");
 }
 
 describe("graph controls", () => {
@@ -30,7 +46,10 @@ describe("graph controls", () => {
     vi.restoreAllMocks();
     vi.resetModules();
     ({ init } = await import("../frontend/graph.js"));
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => undefined)),
+    );
     setup();
   });
 

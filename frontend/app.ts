@@ -1,7 +1,9 @@
 // SciQuery shell: view switching, cross-view navigation, escape handling.
-import { $, scrim } from "./dom.js";
+
 import { on } from "./bus.js";
+import { $, scrim } from "./dom.js";
 import * as read from "./read.js";
+
 type AskModule = typeof import("./ask.js");
 let askModule: Promise<AskModule> | null = null;
 function loadAskModule(): Promise<AskModule> {
@@ -25,26 +27,44 @@ function loadGraphModule(): Promise<GraphModule> {
 type ViewName = "read" | "ask" | "graph";
 type View = { el: string; activate: (isCurrent: () => boolean) => void | Promise<void> };
 const VIEWS: Record<ViewName, View> = {
-  read: { el: "view-read", activate: (isCurrent) => { if (isCurrent()) return read.activate(); } },
-  ask: { el: "view-ask", activate: async (isCurrent) => {
-    const ask = await loadAskModule();
-    if (isCurrent()) ask.activate();
-  } },
-  graph: { el: "view-graph", activate: async (isCurrent) => {
-    const graph = await loadGraphModule();
-    if (isCurrent()) graph.activate();
-  } },
+  read: {
+    el: "view-read",
+    activate: (isCurrent) => {
+      if (isCurrent()) return read.activate();
+    },
+  },
+  ask: {
+    el: "view-ask",
+    activate: async (isCurrent) => {
+      const ask = await loadAskModule();
+      if (isCurrent()) ask.activate();
+    },
+  },
+  graph: {
+    el: "view-graph",
+    activate: async (isCurrent) => {
+      const graph = await loadGraphModule();
+      if (isCurrent()) graph.activate();
+    },
+  },
 };
 let current: ViewName | null = null;
 let navigationGeneration = 0;
-function isViewName(value: string | undefined): value is ViewName { return !!value && value in VIEWS; }
+function isViewName(value: string | undefined): value is ViewName {
+  return !!value && value in VIEWS;
+}
 
 function showView(name: ViewName): void {
   if (current === name) return;
   current = name;
   const generation = ++navigationGeneration;
-  try { history.replaceState(null, "", "#" + name); } catch { /* sandboxed */ }
-  for (const [key, view] of Object.entries(VIEWS) as Array<[ViewName, (typeof VIEWS)[ViewName]]>) $(view.el).hidden = key !== name;
+  try {
+    history.replaceState(null, "", "#" + name);
+  } catch {
+    /* sandboxed */
+  }
+  for (const [key, view] of Object.entries(VIEWS) as Array<[ViewName, (typeof VIEWS)[ViewName]]>)
+    $(view.el).hidden = key !== name;
   document.querySelectorAll<HTMLElement>(".nav-link").forEach((button) => {
     if (button.dataset.view === name) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -54,7 +74,9 @@ function showView(name: ViewName): void {
 
 function wireNav(): void {
   document.querySelectorAll<HTMLElement>(".nav-link").forEach((button) => {
-    button.addEventListener("click", () => { if (isViewName(button.dataset.view)) showView(button.dataset.view); });
+    button.addEventListener("click", () => {
+      if (isViewName(button.dataset.view)) showView(button.dataset.view);
+    });
   });
 }
 function wireEscape(): void {
@@ -69,8 +91,13 @@ function wireEscape(): void {
 }
 
 async function boot(): Promise<void> {
-  read.init(); wireNav(); wireEscape();
-  on("open-reader", (paperId) => { showView("read"); read.openPaper(paperId); });
+  read.init();
+  wireNav();
+  wireEscape();
+  on("open-reader", (paperId) => {
+    showView("read");
+    read.openPaper(paperId);
+  });
   on("seed-graph", ({ paperId, title }) => {
     showView("graph");
     const generation = navigationGeneration;
@@ -83,7 +110,8 @@ async function boot(): Promise<void> {
   on("show-ask-grow", () => {
     showView("ask");
     const fold = $<HTMLDetailsElement>("grow-fold");
-    fold.open = true; fold.scrollIntoView({ block: "center" });
+    fold.open = true;
+    fold.scrollIntoView({ block: "center" });
   });
   const fromHash = (location.hash || "").slice(1);
   let start: ViewName = isViewName(fromHash) ? fromHash : "read";
@@ -93,8 +121,9 @@ async function boot(): Promise<void> {
         read.forgetPreloadedLibrary();
         start = "ask";
       }
+    } catch {
+      /* API down: Read shows its own error state */
     }
-    catch { /* API down: Read shows its own error state */ }
   }
   if (current === null) showView(start);
 }
