@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 from tests.test_api import ApiWorld, _write_pdf, api_world  # noqa: F401, F811
 
+import sciquery.api.routes.ingest as ingest_routes
 from sciquery.api.container import AppState
 from sciquery.api.routes.ingest import (
     ARXIV_CATEGORY_ALLOWLIST,
@@ -21,6 +22,7 @@ from sciquery.api.routes.ingest import (
     _context_for_reference,
     _inferred_title,
     _rebuild_general_baseline_index,
+    _rebuild_keyword_indexes,
     _rebuild_namespace,
     _resolve_reference,
     _run_expand_job,
@@ -31,7 +33,8 @@ from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.expand import EXPANSION_SOURCE, ExpansionAdapter
-from sciquery.models import Base, Citation, IngestionJob, Paper
+from sciquery.ingestion.pipeline import group_chunks_by_paper, paper_index_text
+from sciquery.models import Base, Chunk, Citation, IngestionJob, Paper
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.schemas import PaperMetadata
 
@@ -709,6 +712,60 @@ def test_resolver_heuristic_resolves_on_title_and_author_match(api_world: ApiWor
     assert cited_paper_id == "p2"
     assert method == "heuristic"
     assert confidence is not None
+
+
+def test_paper_index_text_uses_pre_grouped_chunks() -> None:
+    paper = Paper(paper_id="p1", title="Title", abstract="Abstract")
+    chunks = [
+        Chunk(paper_id="p1", section_name="Methods", text="method", chunk_index=0),
+        Chunk(paper_id="p2", section_name="Results", text="other", chunk_index=0),
+        Chunk(paper_id="p1", section_name="Results", text="result", chunk_index=1),
+    ]
+
+    grouped = group_chunks_by_paper(chunks)
+
+    assert [chunk.text for chunk in grouped["p1"]] == ["method", "result"]
+    assert (
+        paper_index_text(paper, grouped["p1"]) == "Title\n\nTitle\n\nAbstract\n\nmethod\n\nresult"
+    )
+
+
+def test_keyword_indexes_share_one_chunk_snapshot(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_factory = api_world.state.session_factory
+    opened = 0
+
+    def counting_factory():
+        nonlocal opened
+        opened += 1
+        return original_factory()
+
+    monkeypatch.setattr(api_world.state, "_session_factory", counting_factory)
+
+    _rebuild_keyword_indexes(api_world.state)
+
+    assert opened == 1
+    assert api_world.state.bm25 is not None
+    assert api_world.state.tfidf is not None
+
+
+def test_ingest_without_references_skips_resolver_corpus_scan(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_resolver(*_args: object) -> object:
+        raise AssertionError("resolver corpus should not be built")
+
+    monkeypatch.setattr(ingest_routes, "_build_resolver_corpus", unexpected_resolver)
+
+    result = process_ingested_paper(
+        api_world.state,
+        PaperMetadata(title="No references", source="test"),
+        parsed=ParsedPaper(sections=[Section(name="Body", text="No citations here.")]),
+        refresh_indexes=False,
+    )
+
+    assert result["citations"] == 0
 
 
 def test_build_resolver_corpus_excludes_citing_paper_itself(api_world: ApiWorld) -> None:
