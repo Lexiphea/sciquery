@@ -67,6 +67,8 @@ interface PdfViewport {
   width: number;
   height: number;
   scale: number;
+  convertToViewportRectangle(rect: number[]): number[];
+  convertToViewportPoint(x: number, y: number): number[];
 }
 interface PdfRenderTask {
   promise: Promise<void>;
@@ -80,10 +82,13 @@ interface PdfPage {
     transform: number[] | null;
   }): PdfRenderTask;
   streamTextContent(): unknown;
+  getAnnotations(): Promise<unknown[]>;
 }
 interface PdfDocument {
   numPages: number;
   getPage(page: number): Promise<PdfPage>;
+  getDestination(id: string): Promise<unknown[] | null>;
+  getPageIndex(ref: unknown): Promise<number>;
   destroy(): Promise<void>;
 }
 interface PdfJsModule {
@@ -226,6 +231,7 @@ import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
 import { $, authorsLine, debounce, el, esc, scrim, statusLine, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
+import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
 import { Worklog } from "./worklog.js";
 
@@ -832,6 +838,18 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
   }
   if (seq !== renderSeq) return;
   wrapper.appendChild(canvas);
+  // Link annotations: citations, cross-references, external URLs. Rebuilt with
+  // the page, so zoom and resize never leave a stale hitbox behind.
+  const doc = pdfDoc;
+  if (doc) {
+    try {
+      const links = await buildLinkLayer(page, viewport, doc, (target) => void jumpToDestination(target));
+      if (seq !== renderSeq) return;
+      if (links) wrapper.appendChild(links);
+    } catch {
+      /* links unavailable; the page still renders */
+    }
+  }
   // Text layer for selection.
   try {
     const textDiv = el<HTMLDivElement>('<div class="textLayer"></div>');
@@ -869,13 +887,31 @@ function currentPage(): number {
   }
   return cur;
 }
-export function jumpToPage(n: number): void {
+export function jumpToPage(n: number, offsetY = 0): void {
   if (!pageWrappers.length) return;
   const w = pageWrappers[Math.min(Math.max(1, n), pageWrappers.length) - 1];
-  w.scrollIntoView({ behavior: "smooth", block: "start" });
+  // Every page has a placeholder wrapper from the start, so this works whether
+  // or not the target has been rendered yet; the observer renders it on arrival.
+  $("pdf-scroll").scrollTo({ top: Math.max(0, w.offsetTop + offsetY - 18), behavior: "smooth" });
   w.classList.remove("flash");
   void w.offsetWidth;
   w.classList.add("flash");
+}
+// Follow a link's destination: the page, then the destination's own y on that
+// page when it pins one (XYZ and FitH dests do; Fit dests do not).
+async function jumpToDestination(target: LinkTarget): Promise<void> {
+  let offset = 0;
+  const doc = pdfDoc;
+  if (doc && target.y !== null) {
+    try {
+      const page = await doc.getPage(Math.min(Math.max(1, target.page), doc.numPages));
+      const [, top] = page.getViewport({ scale: currentScale }).convertToViewportPoint(0, target.y);
+      if (Number.isFinite(top)) offset = Math.max(0, top);
+    } catch {
+      /* fall back to the top of the page */
+    }
+  }
+  jumpToPage(target.page, offset);
 }
 // =====================================================================
 // Chat
