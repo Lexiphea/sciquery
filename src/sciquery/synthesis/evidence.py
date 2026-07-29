@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from sciquery.retrieval.base import RetrievedItem
 from sciquery.synthesis.base import SourceRef
 
 EVIDENCE_VERSION = "1"
@@ -29,9 +30,14 @@ _ESCAPED_CLOSE = "<\\/SCIQUERY_EVIDENCE_NEUTRALIZED>"
 
 
 class _Group(Protocol):
-    citation_id: str
-    source: SourceRef
-    chunks: list[Any]
+    @property
+    def citation_id(self) -> str: ...
+
+    @property
+    def source(self) -> SourceRef: ...
+
+    @property
+    def chunks(self) -> Sequence[RetrievedItem]: ...
 
 
 class EvidenceSpan(BaseModel):
@@ -125,7 +131,7 @@ def _int_or_none(value: Any) -> int | None:
 
 
 def _span_provenance(
-    chunk: Any,
+    chunk: RetrievedItem,
     chunk_id: str,
     chunk_lookup: Callable[[str], dict[str, Any] | None] | None,
 ) -> tuple[str | None, int | None, int | None]:
@@ -149,7 +155,7 @@ def _span_provenance(
 
 def build_evidence_package(
     question: str,
-    groups: list[_Group],
+    groups: Sequence[_Group],
     *,
     intent: str,
     search_run_id: str | None = None,

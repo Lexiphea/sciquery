@@ -5,9 +5,11 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from threading import Event
 from typing import Any
 
 from sqlalchemy import select, update
@@ -158,7 +160,7 @@ def _paper_context_block(
     paper: dict[str, object],
     prefetched: list[dict[str, object]],
 ) -> str:
-    authors = ", ".join(str(author) for author in paper.get("authors") or []) or "unknown"
+    authors = _paper_authors(paper)
     excerpts = (
         "\n\n".join(f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched)
         or "No relevant excerpts were found."
@@ -286,22 +288,27 @@ async def _prefetch_paper_sources(
     started_at = time.perf_counter()
     results: list[RetrievedItem] = []
     succeeded = False
+    abandoned = False
     try:
-        results = await asyncio.to_thread(
-            retriever.retrieve,
+        results = await _retrieve_async(
+            retriever,
             query,
             mode=RetrievalMode.ablation_no_graph,
             top_k=4,
             filters={"paper_id": str(paper["paper_id"])},
         )
         succeeded = True
+    except asyncio.CancelledError:
+        abandoned = True
+        raise
     finally:
         logger.info(
-            "paper_chat_prefetch_finished",
+            "paper_chat_prefetch_abandoned" if abandoned else "paper_chat_prefetch_finished",
             extra={
                 "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
                 "result_count": len(results),
                 "succeeded": succeeded,
+                "abandoned": abandoned,
             },
         )
     return source_registry.register(
@@ -348,7 +355,7 @@ async def _dispatch_events(
                     yield "answer_delta", {"text": str(event.get("text") or "")}
                 elif event_type == "tool_start":
                     args_summary = str(event.get("args_summary") or "{}")
-                    payload = {
+                    payload: dict[str, object] = {
                         "tool": str(event.get("tool") or "tool"),
                         "query": _tool_query(args_summary),
                         "args_summary": args_summary,
@@ -432,7 +439,7 @@ def _citation_from_source(source: dict[str, object]) -> dict[str, object]:
     }
 
 
-def chat_events(
+async def chat_events(
     *,
     paper: dict[str, object],
     messages: list[dict[str, str]],
@@ -440,7 +447,7 @@ def chat_events(
     retriever: Any,
     provider: BaseLLMProvider,
     metadata_lookup: MetadataLookup,
-) -> Generator[ChatEvent, None, None]:
+) -> AsyncGenerator[ChatEvent, None]:
     sources_by_chunk: dict[str, dict[str, object]] = {}
     sources_by_marker: dict[str, dict[str, object]] = {}
     tool_history: list[dict[str, object]] = []
@@ -450,7 +457,7 @@ def chat_events(
         yield "status", {"stage": "thinking", "message": "Thinking about your question…"}
         while True:
             force_answer = tool_rounds >= 4
-            raw, action = _complete_action(
+            raw, action = await _complete_action(
                 provider,
                 _system_prompt(paper),
                 _build_prompt(messages, tool_history, force_answer=force_answer),
@@ -475,7 +482,7 @@ def chat_events(
                 break
 
             if force_answer:
-                raw, action = _complete_action(
+                raw, action = await _complete_action(
                     provider,
                     _system_prompt(paper),
                     _build_prompt(messages, tool_history, force_answer=True)
@@ -500,7 +507,7 @@ def chat_events(
             if not query:
                 raise ValueError("The model requested a search without a query")
             if action_name == "search_paper":
-                yield from _search_paper(
+                async for event in _search_paper(
                     query,
                     str(paper["paper_id"]),
                     top_k,
@@ -508,15 +515,17 @@ def chat_events(
                     tool_history,
                     sources_by_chunk,
                     sources_by_marker,
-                )
+                ):
+                    yield event
             elif action_name == "search_corpus":
-                yield from _search_corpus(
+                async for event in _search_corpus(
                     query,
                     top_k,
                     retriever,
                     metadata_lookup,
                     tool_history,
-                )
+                ):
+                    yield event
             else:
                 raise ValueError(f"Unknown chat action: {action_name}")
             tool_rounds += 1
@@ -527,12 +536,12 @@ def chat_events(
     yield "done", {}
 
 
-def _complete_action(
+async def _complete_action(
     provider: BaseLLMProvider,
     system: str,
     prompt: str,
 ) -> tuple[str, dict[str, object] | None]:
-    raw = provider.complete(system, prompt, max_tokens=1400, temperature=0.1)
+    raw = await provider.acomplete(system, prompt, max_tokens=1400, temperature=0.1)
     action = extract_json_object(raw)
     if _valid_action(action):
         return raw, action
@@ -541,7 +550,7 @@ def _complete_action(
         prompt + "\nYour previous response did not follow the protocol. Return ONLY one valid JSON "
         "object with an action of search_paper, search_corpus, or answer."
     )
-    retry_raw = provider.complete(system, retry_prompt, max_tokens=1400, temperature=0.1)
+    retry_raw = await provider.acomplete(system, retry_prompt, max_tokens=1400, temperature=0.1)
     retry_action = extract_json_object(retry_raw)
     return (retry_raw, retry_action) if _valid_action(retry_action) else (retry_raw, None)
 
@@ -554,8 +563,15 @@ def _valid_action(value: dict | None) -> bool:
     }
 
 
+def _paper_authors(paper: dict[str, object]) -> str:
+    authors = paper.get("authors")
+    if not isinstance(authors, list):
+        return "unknown"
+    return ", ".join(str(author) for author in authors) or "unknown"
+
+
 def _system_prompt(paper: dict[str, object]) -> str:
-    authors = ", ".join(str(author) for author in paper.get("authors") or []) or "unknown"
+    authors = _paper_authors(paper)
     return (
         "You answer questions about one focused research paper. Ground claims in retrieved "
         "passages and cite them with [S1]-style markers.\n\n"
@@ -588,7 +604,31 @@ def _build_prompt(
     return prompt
 
 
-def _search_paper(
+async def _retrieve_async(
+    retriever: Any,
+    query: str,
+    **kwargs: object,
+) -> list[RetrievedItem]:
+    cancel_event = Event()
+    retrieve_cancellable = getattr(retriever, "retrieve_cancellable", None)
+    operation = (
+        partial(retrieve_cancellable, query, **kwargs, cancel_event=cancel_event)
+        if callable(retrieve_cancellable)
+        else partial(retriever.retrieve, query, **kwargs)
+    )
+    try:
+        results = await asyncio.to_thread(operation)
+        if not isinstance(results, list) or not all(
+            isinstance(item, RetrievedItem) for item in results
+        ):
+            raise TypeError("retriever returned invalid items")
+        return results
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
+
+
+async def _search_paper(
     query: str,
     paper_id: str,
     top_k: int,
@@ -596,7 +636,7 @@ def _search_paper(
     tool_history: list[dict[str, object]],
     sources_by_chunk: dict[str, dict[str, object]],
     sources_by_marker: dict[str, dict[str, object]],
-) -> Generator[ChatEvent, None, None]:
+) -> AsyncGenerator[ChatEvent, None]:
     yield (
         "status",
         {
@@ -605,7 +645,8 @@ def _search_paper(
         },
     )
     yield "tool_start", {"tool": "search_paper", "query": query}
-    results = retriever.retrieve(
+    results = await _retrieve_async(
+        retriever,
         query,
         mode=RetrievalMode.ablation_no_graph,
         top_k=top_k,
@@ -655,13 +696,13 @@ def _search_paper(
     )
 
 
-def _search_corpus(
+async def _search_corpus(
     query: str,
     top_k: int,
     retriever: Any,
     metadata_lookup: MetadataLookup,
     tool_history: list[dict[str, object]],
-) -> Generator[ChatEvent, None, None]:
+) -> AsyncGenerator[ChatEvent, None]:
     yield (
         "status",
         {
@@ -670,14 +711,15 @@ def _search_corpus(
         },
     )
     yield "tool_start", {"tool": "search_corpus", "query": query}
-    results = retriever.retrieve(
+    results = await _retrieve_async(
+        retriever,
         query,
         mode=RetrievalMode.hybrid,
         top_k=max(top_k, 10),
     )
     items: list[dict[str, object]] = []
     for result in deduplicate_corpus_results(results):
-        metadata = metadata_lookup(result.paper_id) or {}
+        metadata = await asyncio.to_thread(metadata_lookup, result.paper_id) or {}
         items.append(
             {
                 "paper_id": result.paper_id,

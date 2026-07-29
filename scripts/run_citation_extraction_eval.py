@@ -278,9 +278,12 @@ def evaluate(gold_papers: Sequence[dict[str, Any]], db_path: Path) -> dict[str, 
     ci_lower, ci_upper = bootstrap_ci(
         [paper["f1"] for paper in per_paper_results], seed=BOOTSTRAP_SEED
     )
-    detection["f1_bootstrap_ci_95"] = {"lower": ci_lower, "upper": ci_upper}
+    detection_with_ci: dict[str, object] = {
+        **detection,
+        "f1_bootstrap_ci_95": {"lower": ci_lower, "upper": ci_upper},
+    }
     aggregate = {
-        "detection": detection,
+        "detection": detection_with_ci,
         "field_accuracies": _with_accuracies(aggregate_fields),
         "taxonomy_counts": aggregate_taxonomy,
         "counts": {

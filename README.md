@@ -205,6 +205,7 @@ from the process environment or a `.env` file. Defaults come from
 ```bash
 uv run ruff check             # lint
 uv run ruff format --check    # formatting
+uv run basedpyright           # Python type checking
 uv run pytest                 # Python tests
 npm ci
 npm run typecheck:frontend    # strict TypeScript check

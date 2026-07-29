@@ -4,9 +4,8 @@ import hashlib
 import json
 import os
 import subprocess
-from collections.abc import Sequence
-from types import SimpleNamespace
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import TypedDict, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,15 +20,18 @@ from sciquery.config import Settings
 from sciquery.errors import ComponentUnavailable
 from sciquery.models import Base, EvidencePackageRecord, Paper
 from sciquery.retrieval.base import RetrievedItem
-from sciquery.synthesis.base import BaseLLMProvider
-from sciquery.synthesis.context import ContextAssembler
+from sciquery.synthesis.base import BaseLLMProvider, Claim, SourceRef
+from sciquery.synthesis.context import ContextAssembler, _SourceGroup
 from sciquery.synthesis.enforcement import CitationEnforcer
 from sciquery.synthesis.evidence import (
     EVIDENCE_CLOSE,
     EVIDENCE_OPEN,
-    build_evidence_package,
+    EvidencePackage,
     evidence_json,
     render_evidence_envelope,
+)
+from sciquery.synthesis.evidence import (
+    build_evidence_package as _build_evidence_package,
 )
 from sciquery.synthesis.llm import MockLLMProvider, get_provider
 from sciquery.synthesis.nli import NliScorer, _entailment_probability
@@ -67,6 +69,56 @@ from sciquery.synthesis.verification import (
 # ---------------------------------------------------------------------------
 
 
+class _CitationPayload(TypedDict):
+    source_id: str
+    span_ids: list[str]
+    support: str
+
+
+class _ClaimPayload(TypedDict):
+    claim_id: str
+    text: str
+    citations: list[_CitationPayload]
+    confidence: str
+
+
+class _CoveragePayload(TypedDict):
+    sources_used: list[str]
+    sources_not_used: list[str]
+
+
+class _DocumentPayload(TypedDict):
+    answer: str
+    claims: list[_ClaimPayload]
+    agreements: list[object]
+    disagreements_or_uncertainties: list[object]
+    coverage: _CoveragePayload
+    limitations: list[object]
+
+
+def build_evidence_package(
+    question: str,
+    groups: list[_SourceGroup],
+    *,
+    intent: str,
+    search_run_id: str | None = None,
+    max_sources: int,
+    max_spans_per_source: int,
+    max_evidence_tokens: int,
+    chunk_lookup: Callable[[str], dict[str, object] | None] | None = None,
+) -> EvidencePackage:
+    return _build_evidence_package(
+        question,
+        groups,
+        intent=intent,
+        search_run_id=search_run_id,
+        max_sources=max_sources,
+        max_spans_per_source=max_spans_per_source,
+        max_evidence_tokens=max_evidence_tokens,
+        chunk_lookup=chunk_lookup,
+    )
+
+
 def _item(paper_id: str, chunk_id: str, text: str, score: float) -> RetrievedItem:
     return RetrievedItem(paper_id=paper_id, chunk_id=chunk_id, text=text, score=score)
 
@@ -92,7 +144,7 @@ def _valid_document(
     span_id: str = "S1-C1",
     text: str = "Graph retrieval improves citation recommendation using graph edges.",
     support: str = "direct",
-) -> dict[str, Any]:
+) -> _DocumentPayload:
     return {
         "answer": "Graph retrieval improves citation recommendation.",
         "claims": [
@@ -182,8 +234,9 @@ def test_evidence_package_is_immutable_after_freeze() -> None:
         max_spans_per_source=3,
         max_evidence_tokens=12000,
     )
+    field_name = "text"
     with pytest.raises(ValidationError):
-        package.sources[0].spans[0].text = "mutated"  # type: ignore[misc]
+        setattr(package.sources[0].spans[0], field_name, "mutated")
 
 
 def test_max_sources_cap_bounds_evidence() -> None:
@@ -218,7 +271,7 @@ def test_evidence_json_escapes_close_delimiter() -> None:
 
 
 def test_synthesize_persists_evidence_package_before_provider_call() -> None:
-    recorder: list[Any] = []
+    recorder: list[EvidencePackage] = []
 
     class OrderProvider(BaseLLMProvider):
         def __init__(self) -> None:
@@ -263,9 +316,10 @@ def test_schema_validation_accepts_valid_and_rejects_invalid() -> None:
         SynthesisDocument.model_validate(bad)
 
     extra = _valid_document()
-    extra["unexpected"] = True  # additionalProperties: false
+    malformed = cast(dict[str, object], extra)
+    malformed["unexpected"] = True  # additionalProperties: false
     with pytest.raises(ValidationError):
-        SynthesisDocument.model_validate(extra)
+        SynthesisDocument.model_validate(malformed)
 
 
 def test_versioned_round_trip_yields_verified_structured_result() -> None:
@@ -389,7 +443,7 @@ def test_verify_document_partial_when_cited_but_low_overlap() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _package_from_items() -> Any:
+def _package_from_items() -> EvidencePackage:
     assembler = ContextAssembler(_metadata_lookup)
     return build_evidence_package(
         "q",
@@ -401,7 +455,12 @@ def _package_from_items() -> Any:
     )
 
 
-def _verify_with_nli(score_fn: Any, *, entail: float = 0.6, partial: float = 0.3) -> tuple:
+def _verify_with_nli(
+    score_fn: Callable[[str, str], float],
+    *,
+    entail: float = 0.6,
+    partial: float = 0.3,
+) -> tuple[list[Claim], str, float, float, NliSupport]:
     document = SynthesisDocument.model_validate(_valid_document())
     support = build_claim_support(
         nli_enabled=True,
@@ -409,6 +468,7 @@ def _verify_with_nli(score_fn: Any, *, entail: float = 0.6, partial: float = 0.3
         entailment_threshold=entail,
         partial_threshold=partial,
     )
+    assert isinstance(support, NliSupport)
     claims, overall, unsupported_ratio, unverified_ratio, _unknown = verify_document(
         document, _package_from_items(), support
     )
@@ -442,12 +502,14 @@ def test_nli_low_entailment_marks_claim_unsupported() -> None:
 def test_nli_bands_classify_direct_partial_unsupported() -> None:
     # Band boundaries applied against the highest-entailment cited span.
     def support(value: float) -> NliSupport:
-        return build_claim_support(
+        scorer = build_claim_support(
             nli_enabled=True,
             scorer=NliScorer(scorer=lambda premise, hyp: value),
             entailment_threshold=0.6,
             partial_threshold=0.3,
         )
+        assert isinstance(scorer, NliSupport)
+        return scorer
 
     spans = ["some cited evidence span"]
     assert support(0.9).classify("claim", spans) == "direct"
@@ -660,11 +722,13 @@ def test_pi_build_argv_carries_all_isolation_flags() -> None:
 
 
 def test_pi_complete_uses_fake_transport_and_isolation() -> None:
-    captured: dict[str, Any] = {}
+    captured_argv: list[str] | None = None
+    captured_timeout: float | None = None
 
     def transport(argv: list[str], stdin: str | None, timeout: float) -> PiResult:
-        captured["argv"] = argv
-        captured["timeout"] = timeout
+        nonlocal captured_argv, captured_timeout
+        captured_argv = argv
+        captured_timeout = timeout
         return PiResult(0, GOLDEN_PI_JSONL, "")
 
     provider = PiSynthesisProvider(timeout_seconds=99.0, transport=transport)
@@ -672,11 +736,12 @@ def test_pi_complete_uses_fake_transport_and_isolation() -> None:
     out = provider.complete("SYSTEM", f"PROMPT {injection}", 100, 0.0)
 
     assert out == "pong"
-    assert captured["timeout"] == 99.0
+    assert captured_timeout == 99.0
+    assert captured_argv is not None
     for flag in ISOLATION_FLAGS:
-        assert flag in captured["argv"]
+        assert flag in captured_argv
     # Injection text is only in the (untrusted) prompt argv, not the system slot.
-    system_value = captured["argv"][captured["argv"].index("--system-prompt") + 1]
+    system_value = captured_argv[captured_argv.index("--system-prompt") + 1]
     assert injection not in system_value
 
 
@@ -768,7 +833,7 @@ class _FakeRetriever:
     def __init__(self, items: list[RetrievedItem]) -> None:
         self._items = items
 
-    def retrieve(self, query: str, **kwargs: Any) -> list[RetrievedItem]:
+    def retrieve(self, query: str, **kwargs: object) -> list[RetrievedItem]:
         return list(self._items)
 
 
@@ -884,7 +949,7 @@ def test_span_provenance_falls_back_to_chunk_lookup() -> None:
     assembler = ContextAssembler(_metadata_lookup)
     groups = assembler.prepare(_items())  # plain items, no provenance attributes
 
-    def chunk_lookup(chunk_id: str) -> dict[str, Any] | None:
+    def chunk_lookup(chunk_id: str) -> dict[str, object] | None:
         if chunk_id == "c1":
             return {"section_name": "Results", "page_start": 7, "page_end": 7}
         return None
@@ -968,6 +1033,7 @@ def test_span_provenance_persisted_in_evidence_package_record() -> None:
 
     with factory() as session:
         record = session.query(EvidencePackageRecord).one()
+    assert record.sources is not None
     span = record.sources[0]["spans"][0]
     assert span["section"] == "Methods"
     assert span["page_start"] == 4
@@ -1272,7 +1338,7 @@ def test_span_provenance_ignores_non_numeric_page_values_from_chunk_lookup() -> 
     assembler = ContextAssembler(_metadata_lookup)
     groups = assembler.prepare(_items())
 
-    def chunk_lookup(chunk_id: str) -> dict[str, Any] | None:
+    def chunk_lookup(chunk_id: str) -> dict[str, object] | None:
         return {"section_name": "Discussion", "page_start": "not-a-number", "page_end": None}
 
     package = build_evidence_package(
@@ -1358,14 +1424,32 @@ def test_synthesizer_returns_empty_refusal_when_no_items_given() -> None:
 
 
 def test_synthesizer_fails_closed_when_assembler_yields_no_sources() -> None:
+    class EmptyContextAssembler(ContextAssembler):
+        def __init__(self) -> None:
+            pass
+
+        def prepare(self, items: list[RetrievedItem]) -> list[_SourceGroup]:
+            del items
+            return [
+                _SourceGroup(
+                    citation_id="S1",
+                    source=SourceRef(paper_id="p1"),
+                    chunks=_items(),
+                    rank=0,
+                )
+            ]
+
+        def to_context(
+            self, groups: list[_SourceGroup]
+        ) -> tuple[str, list[SourceRef], dict[str, str], dict[str, str]]:
+            del groups
+            return "", [], {}, {}
+
     provider = MockLLMProvider([])
     synth = Synthesizer(provider, _metadata_lookup)
     # Defensive fallback: even if items are non-empty, an assembler that yields
     # no citable sources must fail closed instead of calling the provider.
-    synth.assembler = SimpleNamespace(  # type: ignore[assignment]
-        prepare=lambda items: ["nonempty-marker"],
-        to_context=lambda groups: ("", [], {}, {}),
-    )
+    synth.assembler = EmptyContextAssembler()
 
     result = synth.synthesize("q", _items(), "direct_answer")
 
@@ -1391,35 +1475,33 @@ def test_pi_default_transport_runs_in_isolated_tempdir_and_wraps_result(
 ) -> None:
     from sciquery.synthesis import pi as pi_module
 
-    captured: dict[str, Any] = {}
+    captured_cwd: str | None = None
+    captured_argv: list[str] | None = None
 
-    class FakeCompleted:
+    class FakeProcess:
         returncode = 0
-        stdout = "done"
-        stderr = ""
 
-    def fake_run(
-        argv: list[str],
-        *,
-        input: str | None,
-        capture_output: bool,
-        text: bool,
-        timeout: float,
-        cwd: str,
-        check: bool,
-    ) -> FakeCompleted:
-        captured["cwd"] = cwd
-        captured["argv"] = argv
-        assert os.path.isdir(cwd)
-        return FakeCompleted()
+        def communicate(self, stdin: str | None, timeout: float) -> tuple[str, str]:
+            assert stdin == "STDIN"
+            assert timeout == 5.0
+            return "done", ""
 
-    monkeypatch.setattr(pi_module.subprocess, "run", fake_run)
+    def fake_popen(argv: list[str], **kwargs: object) -> FakeProcess:
+        nonlocal captured_argv, captured_cwd
+        captured_argv = argv
+        captured_cwd = str(kwargs["cwd"])
+        assert os.path.isdir(captured_cwd)
+        assert kwargs["start_new_session"] is (os.name == "posix")
+        return FakeProcess()
+
+    monkeypatch.setattr(pi_module.subprocess, "Popen", fake_popen)
 
     result = pi_module._default_transport(["pi", "--x"], "STDIN", 5.0)
 
     assert result == PiResult(0, "done", "")
-    assert captured["argv"] == ["pi", "--x"]
-    assert not os.path.isdir(captured["cwd"])  # sandbox cleaned up after the call
+    assert captured_argv == ["pi", "--x"]
+    assert captured_cwd is not None
+    assert not os.path.isdir(captured_cwd)  # sandbox cleaned up after the call
 
 
 def test_pi_raises_when_transport_returns_no_assistant_text() -> None:

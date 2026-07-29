@@ -29,7 +29,7 @@ from collections.abc import Iterable
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import sessionmaker
 
-from sciquery.api.routes.ingest import _build_resolver_corpus
+from sciquery.api.routes.ingest import _build_resolver_corpus, _ResolverCorpus
 from sciquery.config import Settings, get_settings
 from sciquery.db import init_db
 from sciquery.models import Citation
@@ -93,7 +93,7 @@ def reprocess_citations(
         citations = session.scalars(_citation_query(resolve_all=resolve_all)).all()
         # A resolver corpus is normalized per citing paper (mirrors production
         # ingestion); cache it since many citations share a citing paper.
-        corpus_cache: dict[str, object] = {}
+        corpus_cache: dict[str, _ResolverCorpus] = {}
         pending = 0
         for citation in citations:
             examined += 1

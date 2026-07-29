@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -42,6 +42,19 @@ QUERY_MAX_LENGTH = 2000
 # treated as abandoned (e.g. a worker crash) and marked failed when next
 # observed by the GET handler -- there is no separate sweeper for synthesis jobs.
 SYNTHESIS_STALE_SECONDS = 15 * 60
+
+
+@runtime_checkable
+class _DiagnosticsRetriever(Protocol):
+    def retrieve_with_diagnostics(
+        self,
+        query: str,
+        mode: RetrievalMode,
+        top_k: int = 10,
+        filters: dict | None = None,
+        max_hops: int = 2,
+        policy: ModePolicy | None = None,
+    ) -> tuple[list[RetrievedItem], RetrievalReport]: ...
 
 
 class SearchApiRequest(SearchRequest):
@@ -141,7 +154,8 @@ def _index_revision(state: AppState) -> str | None:
     reader = getattr(state, "_read_index_token", None)
     if callable(reader):
         try:
-            return reader()
+            revision = reader()
+            return revision if isinstance(revision, str) else None
         except Exception:  # noqa: BLE001 - provenance is best-effort
             return None
     return None
@@ -457,10 +471,10 @@ def _retrieve_items_with_diagnostics(
     state: AppState,
     request: SynthesizeRequest,
 ) -> tuple[list[RetrievedItem], RetrievalReport]:
-    retrieve_with_diagnostics = getattr(state.retriever, "retrieve_with_diagnostics", None)
-    if not callable(retrieve_with_diagnostics):
+    retriever = state.retriever
+    if not isinstance(retriever, _DiagnosticsRetriever):
         return _retrieve_items(state, request), RetrievalReport()
-    return retrieve_with_diagnostics(
+    return retriever.retrieve_with_diagnostics(
         request.query,
         mode=_mode(request.retrieval_mode, request.expand_citations),
         top_k=request.top_k,

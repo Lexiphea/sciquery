@@ -164,10 +164,10 @@ class AppState:
     @property
     def bm25(self) -> Bm25Index | None:
         if self._bm25 is _UNSET:
-            loaded = self._load_bm25()
-            if loaded is not None:
-                self._bm25 = loaded
-        return self._bm25 if self._bm25 is not _UNSET else None
+            self._bm25 = self._load_bm25()
+        value = self._bm25
+        assert isinstance(value, Bm25Index) or value is None
+        return value
 
     def _load_bm25(self) -> Bm25Index | None:
         index = Bm25Index()
@@ -182,10 +182,10 @@ class AppState:
     @property
     def tfidf(self) -> TfidfKeywordIndex | None:
         if self._tfidf is _UNSET:
-            loaded = self._load_tfidf()
-            if loaded is not None:
-                self._tfidf = loaded
-        return self._tfidf if self._tfidf is not _UNSET else None
+            self._tfidf = self._load_tfidf()
+        value = self._tfidf
+        assert isinstance(value, TfidfKeywordIndex) or value is None
+        return value
 
     def _load_tfidf(self) -> TfidfKeywordIndex | None:
         index = TfidfKeywordIndex()
@@ -204,6 +204,7 @@ class AppState:
             self._graph = self._load_graph()
         if self._graph is None:
             return NetworkXKnowledgeGraph()
+        assert isinstance(self._graph, NetworkXKnowledgeGraph)
         return self._graph
 
     def _load_graph(self) -> NetworkXKnowledgeGraph:
@@ -291,6 +292,10 @@ class AppState:
     async def close_pi_rpc_chat(self) -> None:
         if self._pi_rpc_chat is not _UNSET:
             await self._pi_rpc_chat.close()
+
+    async def close_llm_provider(self) -> None:
+        if isinstance(self._llm_provider, BaseLLMProvider):
+            await self._llm_provider.aclose()
 
     @property
     def synthesizer(self) -> Any:
@@ -641,12 +646,15 @@ class AppState:
                 )
             ).all()
             for citation in citations:
+                cited_id = citation.cited_paper_id
+                if cited_id is None:
+                    continue
                 confidence = _citation_confidence(citation)
                 if confidence < threshold:
                     continue
                 graph.add_citation_edge(
                     citation.citing_paper_id,
-                    citation.cited_paper_id,
+                    cited_id,
                     context_sentence=citation.context_sentence,
                     intent=citation.intent,
                     confidence=confidence,
@@ -777,7 +785,8 @@ class AppState:
             ):
                 if neighbor_id == paper.paper_id:
                     continue
-                key = tuple(sorted((paper.paper_id, neighbor_id)))
+                left, right = sorted((paper.paper_id, neighbor_id))
+                key = (left, right)
                 pairs[key] = max(pairs.get(key, float("-inf")), score)
         return [(left, right, score) for (left, right), score in pairs.items()]
 

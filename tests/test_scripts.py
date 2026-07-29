@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import sys
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
+from typing import Any
 
+import httpx
 import pytest
 import scripts.download_beir as download_beir_module
 import scripts.profile_index_memory as profile_index_memory_module
 import scripts.run_self_consistency as run_self_consistency_module
 
-from sciquery.retrieval.base import BaseRetriever, RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import BaseRetriever, ModePolicy, RetrievalMode, RetrievedItem
+from sciquery.synthesis.base import BaseLLMProvider
 
 
 class FakeRetriever(BaseRetriever):
@@ -24,8 +29,10 @@ class FakeRetriever(BaseRetriever):
         top_k: int = 10,
         filters: dict | None = None,
         max_hops: int = 2,
+        policy: ModePolicy | None = None,
+        cancel_event: Event | None = None,
     ) -> list[RetrievedItem]:
-        del mode, filters, max_hops
+        del mode, filters, max_hops, policy, cancel_event
         return [
             RetrievedItem(paper_id=paper_id, text=paper_id, score=1.0 / (index + 1))
             for index, paper_id in enumerate(self.scripted.get(query, [])[:top_k])
@@ -85,12 +92,34 @@ def test_run_self_consistency_cli_uses_llm_provider_when_requested(
     captured: dict[str, object] = {}
     real_run_self_consistency = run_self_consistency_module.run_self_consistency
 
-    def _spy(*args: object, **kwargs: object) -> dict:
-        captured["llm_provider"] = kwargs.get("llm_provider")
-        return real_run_self_consistency(*args, **kwargs)
+    def _spy(
+        papers: Sequence[dict[str, Any]],
+        retriever: BaseRetriever,
+        *,
+        llm_provider: BaseLLMProvider | None = None,
+        sample_size: int = 50,
+        mode: RetrievalMode = RetrievalMode.hybrid,
+        k: int = 10,
+        seed: int = 13,
+    ) -> dict[str, Any]:
+        captured["llm_provider"] = llm_provider
+        return real_run_self_consistency(
+            papers,
+            retriever,
+            llm_provider=llm_provider,
+            sample_size=sample_size,
+            mode=mode,
+            k=k,
+            seed=seed,
+        )
+
+    class _SentinelProvider(BaseLLMProvider):
+        def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+            del system, prompt, max_tokens, temperature
+            return "query"
 
     monkeypatch.setattr(run_self_consistency_module, "run_self_consistency", _spy)
-    sentinel_provider = object()
+    sentinel_provider = _SentinelProvider()
     fake_state = SimpleNamespace(
         session_factory=lambda: _FakeSessionCtx([]),
         retriever=FakeRetriever({}),
@@ -211,44 +240,23 @@ def test_validate_name_rejects_unknown_dataset() -> None:
 
 
 def test_download_dataset_zip_streams_response_to_destination(tmp_path: Path) -> None:
-    class _FakeResponse:
-        def raise_for_status(self) -> None:
-            pass
+    requested_urls: list[str] = []
 
-        def iter_bytes(self):
-            yield b"chunk-1"
-            yield b"chunk-2"
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        return httpx.Response(200, content=b"chunk-1chunk-2")
 
-    class _FakeStreamCtx:
-        def __enter__(self) -> _FakeResponse:
-            return _FakeResponse()
-
-        def __exit__(self, *exc_info: object) -> bool:
-            return False
-
-    class _FakeClient:
-        def __init__(self) -> None:
-            self.requested_url: str | None = None
-            self.closed = False
-
-        def stream(self, method: str, url: str) -> _FakeStreamCtx:
-            assert method == "GET"
-            self.requested_url = url
-            return _FakeStreamCtx()
-
-        def close(self) -> None:
-            self.closed = True
-
-    client = _FakeClient()
+    client = httpx.Client(transport=httpx.MockTransport(handler))
     destination = tmp_path / "out" / "scifact.zip"
 
     result = download_beir_module.download_dataset_zip("scifact", destination, client=client)
 
     assert result == destination
     assert destination.read_bytes() == b"chunk-1chunk-2"
-    assert client.requested_url == download_beir_module.dataset_url("scifact")
+    assert requested_urls == [download_beir_module.dataset_url("scifact")]
     # An externally supplied client is left open for the caller to manage.
-    assert client.closed is False
+    assert client.is_closed is False
+    client.close()
 
 
 def test_download_beir_dataset_renames_flat_extraction_into_target_dir(

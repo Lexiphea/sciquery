@@ -220,9 +220,7 @@ class PiRpcChat:
                         "operation_id": operation_id,
                         "tool": tool,
                         "succeeded": not bool(event.get("isError")),
-                        "duration_ms": round(
-                            (time.perf_counter() - tool_started_at) * 1000, 3
-                        )
+                        "duration_ms": round((time.perf_counter() - tool_started_at) * 1000, 3)
                         if tool_started_at is not None
                         else None,
                     },

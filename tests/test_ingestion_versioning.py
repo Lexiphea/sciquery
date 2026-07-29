@@ -183,9 +183,11 @@ def test_arxiv_v1_then_v2_share_base_paper_and_record_history() -> None:
     # Base id separates identity from version: v1 and v2 collapse to one Paper.
     assert first.paper_id == second.paper_id
     assert len(papers) == 1
+    assert paper is not None
     assert paper.arxiv_id == "2401.00001"
     assert paper.arxiv_version == "2"
     history = paper.version_history
+    assert history is not None
     assert [entry["version"] for entry in history] == ["1", "2"]
     assert history[0]["source_updated_at"].startswith("2024-01-05")
     assert history[1]["source_updated_at"].startswith("2024-02-05")
@@ -207,6 +209,7 @@ def test_source_record_persisted_with_license_from_atom() -> None:
     assert record.source == "arxiv"
     assert record.license == "http://creativecommons.org/licenses/by/4.0/"
     assert record.adapter_revision == "arxiv-2026-07-15"
+    assert record.raw_payload is not None
     assert record.raw_payload["base_id"] == "2401.00001"
     assert record.source_updated_at is not None
 

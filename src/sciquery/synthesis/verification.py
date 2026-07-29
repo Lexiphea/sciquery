@@ -126,9 +126,7 @@ class NliSupport:
 
     def _classify_batch(self, claims: list[tuple[str, list[str]]]) -> list[str]:
         pairs = [
-            (span_text, claim_text)
-            for claim_text, span_texts in claims
-            for span_text in span_texts
+            (span_text, claim_text) for claim_text, span_texts in claims for span_text in span_texts
         ]
         raw_scores = self.scorer.score_many(pairs)
         if len(raw_scores) != len(pairs):
@@ -237,9 +235,7 @@ def verify_document(
             for source_id, span_id in supported_pairs
             if (text := package.span_text(source_id, span_id))
         ]
-        prepared.append(
-            (claim.text, source_ids, claim_unknown, bool(supported_pairs), span_texts)
-        )
+        prepared.append((claim.text, source_ids, claim_unknown, bool(supported_pairs), span_texts))
 
     statuses = [_UNSUPPORTED] * len(prepared)
     eligible = [

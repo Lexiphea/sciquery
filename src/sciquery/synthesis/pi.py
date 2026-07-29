@@ -13,10 +13,14 @@ with golden fixtures and never require a live login (CI stays offline).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import signal
 import subprocess
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 
 from sciquery.errors import ComponentUnavailable
@@ -48,16 +52,21 @@ PiTransport = Callable[[list[str], str | None, float], PiResult]
 def _default_transport(argv: list[str], stdin: str | None, timeout: float) -> PiResult:
     # An empty, non-repository cwd (defense in depth: nothing to read/expose).
     with tempfile.TemporaryDirectory(prefix="sciquery-pi-") as sandbox:
-        completed = subprocess.run(  # noqa: S603 - argv is fully constructed, no shell
+        process = subprocess.Popen(  # noqa: S603 - argv is fully constructed, no shell
             argv,
-            input=stdin,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             cwd=sandbox,
-            check=False,
+            start_new_session=os.name == "posix",
         )
-    return PiResult(completed.returncode, completed.stdout, completed.stderr)
+        try:
+            stdout, stderr = process.communicate(stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_process_sync(process)
+            raise
+    return PiResult(process.returncode, stdout, stderr)
 
 
 class PiSynthesisProvider(BaseLLMProvider):
@@ -97,6 +106,38 @@ class PiSynthesisProvider(BaseLLMProvider):
             prompt,
         ]
 
+    async def acomplete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        if self._transport is not _default_transport:
+            return await super().acomplete(system, prompt, max_tokens, temperature)
+        argv = self.build_argv(system, prompt)
+        try:
+            with tempfile.TemporaryDirectory(prefix="sciquery-pi-") as sandbox:
+                process = await asyncio.create_subprocess_exec(  # noqa: S603
+                    *argv,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=sandbox,
+                    start_new_session=os.name == "posix",
+                )
+                try:
+                    stdout, stderr = await asyncio.wait_for(
+                        process.communicate(), timeout=self.timeout_seconds
+                    )
+                except asyncio.CancelledError:
+                    await asyncio.shield(_stop_process(process))
+                    raise
+                except TimeoutError as exc:
+                    await _stop_process(process)
+                    raise ComponentUnavailable(
+                        f"pi synthesis timed out after {self.timeout_seconds:.0f}s."
+                    ) from exc
+        except FileNotFoundError as exc:
+            raise ComponentUnavailable(
+                "pi CLI not found; install pi or set SCIQUERY_LLM_PROVIDER to another provider."
+            ) from exc
+        result = PiResult(process.returncode or 0, stdout.decode(), stderr.decode())
+        return _parse_result(result)
+
     def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
         # pi abstracts provider sampling params (PROMPT-SPEC.md); max_tokens and
         # temperature are recorded upstream but not passed on the CLI.
@@ -112,15 +153,68 @@ class PiSynthesisProvider(BaseLLMProvider):
                 "pi CLI not found; install pi or set SCIQUERY_LLM_PROVIDER to another provider."
             ) from exc
 
-        if result.returncode != 0:
-            raise ComponentUnavailable(
-                "pi synthesis failed (exit "
-                f"{result.returncode}); check `pi` auth with `pi --list-models`."
-            )
-        text = parse_pi_output(result.stdout)
-        if not text:
-            raise ComponentUnavailable("pi returned no assistant text.")
-        return text
+        return _parse_result(result)
+
+
+def _parse_result(result: PiResult) -> str:
+    if result.returncode != 0:
+        raise ComponentUnavailable(
+            "pi synthesis failed (exit "
+            f"{result.returncode}); check `pi` auth with `pi --list-models`."
+        )
+    text = parse_pi_output(result.stdout)
+    if not text:
+        raise ComponentUnavailable("pi returned no assistant text.")
+    return text
+
+
+async def _stop_process(process: asyncio.subprocess.Process) -> None:
+    _signal_process(process, signal.SIGTERM)
+    if process.returncode is None:
+        try:
+            await asyncio.wait_for(process.wait(), timeout=1.0)
+        except TimeoutError:
+            pass
+    if os.name == "posix":
+        _signal_process(process, signal.SIGKILL)
+    elif process.returncode is None:
+        _signal_process(process, signal.SIGKILL)
+    if process.returncode is None:
+        await process.wait()
+    with suppress(Exception):
+        await process.communicate()
+
+
+def _stop_process_sync(process: subprocess.Popen[str]) -> None:
+    _signal_process_sync(process, signal.SIGTERM)
+    try:
+        process.communicate(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
+    if os.name == "posix" or process.poll() is None:
+        _signal_process_sync(process, signal.SIGKILL)
+    if process.poll() is None:
+        process.wait()
+
+
+def _signal_process_sync(process: subprocess.Popen[str], sig: signal.Signals) -> None:
+    with suppress(ProcessLookupError):
+        if os.name == "posix":
+            os.killpg(process.pid, sig)
+        elif sig == signal.SIGTERM:
+            process.terminate()
+        else:
+            process.kill()
+
+
+def _signal_process(process: asyncio.subprocess.Process, sig: signal.Signals) -> None:
+    with suppress(ProcessLookupError):
+        if os.name == "posix":
+            os.killpg(process.pid, sig)
+        elif sig == signal.SIGTERM:
+            process.terminate()
+        else:
+            process.kill()
 
 
 def parse_pi_output(stdout: str) -> str:

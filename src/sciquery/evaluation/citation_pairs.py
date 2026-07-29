@@ -278,7 +278,7 @@ class CitationPairsBenchmark(BaseBenchmark):
                 "latency_sec": latency,
             }
 
-        metrics = mean_aggregate(metric_rows)
+        metrics: dict[str, float | tuple[float, float]] = dict(mean_aggregate(metric_rows))
         metrics["ndcg_ci95"] = bootstrap_ci(
             [row.get("ndcg_at_k", 0.0) for row in metric_rows.values()],
             seed=self.ci_seed,

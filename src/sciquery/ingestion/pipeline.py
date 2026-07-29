@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -55,7 +56,7 @@ def rebuild_ingestion_indexes(state: AppState) -> None:
     state.bump_index_generation()
 
 
-def paper_index_text(paper: Paper, chunks: list[Chunk]) -> str:
+def paper_index_text(paper: Paper, chunks: Sequence[Chunk]) -> str:
     key_sections = [
         chunk.text
         for chunk in chunks

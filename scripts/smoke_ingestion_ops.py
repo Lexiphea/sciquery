@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-def _json_request(url: str, payload: dict[str, Any] | None = None) -> Any:
+def _json_request(url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     body = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(
         url,
@@ -27,7 +27,10 @@ def _json_request(url: str, payload: dict[str, Any] | None = None) -> Any:
         method="POST" if body is not None else "GET",
     )
     with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
+        result = json.load(response)
+    if not isinstance(result, dict):
+        raise ValueError(f"expected a JSON object from {url}")
+    return result
 
 
 def _wait_for_api(base_url: str, deadline: float) -> None:

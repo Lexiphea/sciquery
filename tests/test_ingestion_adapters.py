@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy.orm import Session
 
 from sciquery.ingestion import (
     ArxivAdapter,
@@ -11,6 +12,7 @@ from sciquery.ingestion import (
     OpenAlexAdapter,
     SemanticScholarAdapter,
 )
+from sciquery.models import Citation
 from sciquery.parsing.base import ParsedPaper, RawReference
 
 
@@ -23,13 +25,6 @@ def test_store_citations_skips_only_low_confidence_unresolved_references(monkeyp
                 return "cited-paper", 0.95, "doi"
             return None, None, None
 
-    class RecordingSession:
-        def __init__(self) -> None:
-            self.added = []
-
-        def add(self, citation) -> None:
-            self.added.append(citation)
-
     monkeypatch.setattr(
         ingest, "_build_resolver_corpus", lambda session, paper_id: ResolverCorpus()
     )
@@ -40,11 +35,14 @@ def test_store_citations_skips_only_low_confidence_unresolved_references(monkeyp
             RawReference(raw_text="plausible external reference", extraction_confidence=0.4),
         ]
     )
-    session = RecordingSession()
+    session = Session()
+    try:
+        ingest._store_citations(session, "citing-paper", parsed)
+        added = [citation for citation in session.new if isinstance(citation, Citation)]
+    finally:
+        session.close()
 
-    ingest._store_citations(session, "citing-paper", parsed)
-
-    assert [citation.raw_reference for citation in session.added] == [
+    assert [citation.raw_reference for citation in added] == [
         "resolved sparse reference",
         "plausible external reference",
     ]
@@ -338,6 +336,7 @@ def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) ->
 
     with factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         assert job.cursor == 1  # first page committed, cursor advanced once
 
     # Resume with a healthy adapter: it must continue from cursor 1, not 0.
@@ -352,7 +351,9 @@ def test_paginated_job_resumes_from_cursor_without_duplicates(tmp_path: Path) ->
     with factory() as session:
         papers = session.scalars(select(Paper).order_by(Paper.doi)).all()
     # Exactly three distinct papers, no duplicates from the resumed page 0.
-    assert sorted(p.doi for p in papers) == ["10.1/p0", "10.1/p1", "10.1/p2"]
+    dois = [paper.doi for paper in papers]
+    assert all(doi is not None for doi in dois)
+    assert sorted(doi for doi in dois if doi is not None) == ["10.1/p0", "10.1/p1", "10.1/p2"]
 
 
 def test_crossref_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> None:
@@ -373,6 +374,7 @@ def test_crossref_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> Non
     path = adapter.fetch_pdf(meta, tmp_path)
 
     assert path == tmp_path / "10.2_cross.pdf"
+    assert path is not None
     assert path.read_bytes() == b"%PDF-1.4 crossref"
 
 
@@ -501,6 +503,7 @@ def test_openalex_fetch_pdf_writes_bytes_and_names_by_doi(tmp_path: Path) -> Non
     path = adapter.fetch_pdf(meta, tmp_path)
 
     assert path == tmp_path / "10.3_open.pdf"
+    assert path is not None
     assert path.read_bytes() == b"%PDF-1.4 openalex"
 
 
@@ -521,6 +524,7 @@ def test_openalex_fetch_pdf_falls_back_to_openalex_id_without_doi(tmp_path: Path
 
     path = adapter.fetch_pdf(meta, tmp_path)
 
+    assert path is not None
     assert path.name == "https___openalex.org_W99.pdf"
 
 
@@ -630,6 +634,7 @@ def test_semantic_scholar_fetch_pdf_writes_bytes_and_names_by_arxiv_id(tmp_path:
     path = adapter.fetch_pdf(meta, tmp_path)
 
     assert path == tmp_path / "2301.1.pdf"
+    assert path is not None
     assert path.read_bytes() == b"%PDF-1.4 s2"
 
 
@@ -650,6 +655,7 @@ def test_semantic_scholar_fetch_pdf_falls_back_through_id_chain(tmp_path: Path) 
 
     path = adapter.fetch_pdf(meta, tmp_path)
 
+    assert path is not None
     assert path.name == "S2-42.pdf"
 
 
@@ -700,6 +706,7 @@ def test_arxiv_fetch_pdf_writes_bytes_and_slashes_legacy_id(tmp_path: Path) -> N
     path = adapter.fetch_pdf(meta, tmp_path)
 
     assert path == tmp_path / "cs.CL_9901001.pdf"
+    assert path is not None
     assert path.read_bytes() == b"%PDF-1.4 legacy"
 
 

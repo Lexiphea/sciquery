@@ -259,7 +259,7 @@ def _merge_context_sentences(
     existing: dict[str, object], attrs: dict[str, object]
 ) -> dict[str, object]:
     sentence = attrs.get("context_sentence")
-    if not sentence:
+    if not isinstance(sentence, str) or not sentence:
         return {}
 
     sentences = existing.get("context_sentences")

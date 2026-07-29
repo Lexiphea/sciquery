@@ -16,7 +16,7 @@ async def _collect(chat: PiRpcChat, prompt: str) -> list[dict[str, str]]:
 
 
 def _settings(tmp_path: Path) -> Settings:
-    return Settings(_env_file=None, pi_session_dir=str(tmp_path / "pi-sessions"))
+    return Settings.model_validate({"pi_session_dir": str(tmp_path / "pi-sessions")})
 
 
 async def test_pi_rpc_normalizes_events_and_aggregates_text(tmp_path: Path) -> None:
@@ -112,7 +112,7 @@ async def test_pi_rpc_timeout_only_measures_pi_inactivity(tmp_path: Path) -> Non
 
 
 async def test_pi_rpc_settle_probe_requeues_intervening_event() -> None:
-    chat = PiRpcChat(Settings(_env_file=None), command=[sys.executable, str(FAKE_PI)])
+    chat = PiRpcChat(Settings.model_validate({}), command=[sys.executable, str(FAKE_PI)])
     intervening = {"type": "tool_execution_end", "toolName": "search_paper"}
     chat._pending.append(intervening)  # noqa: SLF001
 

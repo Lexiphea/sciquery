@@ -7,6 +7,7 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from threading import Event
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,6 +15,8 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from sciquery.api.container import AppState
+from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.errors import ComponentUnavailable
 from sciquery.graph import NetworkXKnowledgeGraph
@@ -44,6 +47,7 @@ from sciquery.retrieval.fusion import (
     rank_channels,
     reciprocal_rank_fusion,
 )
+from sciquery.retrieval.service import RetrievalCancelled
 
 TERMS = ("modern", "neural", "retrieval", "citation", "graph", "bayesian", "statistics")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -638,7 +642,8 @@ def test_filters_drop_out_of_range_years(world: RetrievalWorld) -> None:
 
     assert results
     assert "p4" not in {item.paper_id for item in results}
-    assert all(int(world.papers[item.paper_id]["year"]) >= 2021 for item in results)
+    years = [world.papers[item.paper_id]["year"] for item in results]
+    assert all(isinstance(year, int) and year >= 2021 for year in years)
 
 
 def test_ann_filter_predicates_use_precomputed_allowed_ids(world: RetrievalWorld) -> None:
@@ -832,7 +837,11 @@ def test_policy_lookup_maps_operating_modes() -> None:
     assert policy_for("fast") is FAST_POLICY
     assert FAST_POLICY.graph_depth == 1
     assert DEEP_POLICY.graph_depth == 2
+    assert FAST_POLICY.rerank_cap is not None
+    assert DEEP_POLICY.rerank_cap is not None
     assert FAST_POLICY.rerank_cap < DEEP_POLICY.rerank_cap
+    assert FAST_POLICY.candidate_k is not None
+    assert DEEP_POLICY.candidate_k is not None
     assert FAST_POLICY.candidate_k < DEEP_POLICY.candidate_k
 
 
@@ -873,27 +882,29 @@ def test_neighbors_time_budget_short_circuits() -> None:
     assert report.get("time_budget_exceeded")
 
 
-class _RecordingGraph:
+class _RecordingGraph(NetworkXKnowledgeGraph):
     """Fake graph capturing the budgets each neighbors() call receives."""
 
     def __init__(self, *, delay: float = 0.0, fan: int = 2) -> None:
-        self.calls: list[dict[str, object]] = []
+        super().__init__()
+        self.calls: list[tuple[int | None, float | None]] = []
         self.delay = delay
         self.fan = fan
 
     def neighbors(
         self,
         paper_id: str,
-        edge_types: object = None,
+        edge_types: Sequence[str] | None = None,
         depth: int = 1,
         *,
-        fan_out: object = None,
+        fan_out: int | None = None,
         node_budget: int | None = None,
         time_budget_s: float | None = None,
         min_edge_confidence: float = 0.0,
         budget_report: dict[str, bool] | None = None,
     ) -> list[str]:
-        self.calls.append({"node_budget": node_budget, "time_budget_s": time_budget_s})
+        del edge_types, depth, fan_out, min_edge_confidence, budget_report
+        self.calls.append((node_budget, time_budget_s))
         if self.delay:
             time.sleep(self.delay)
         return [f"{paper_id}_n{i}" for i in range(self.fan)]
@@ -905,7 +916,7 @@ def _graph_budget_retriever(graph: _RecordingGraph) -> Retriever:
     return Retriever(
         embedder=embedder,
         index_manager=manager,
-        graph=graph,  # type: ignore[arg-type]
+        graph=graph,
         overfetch_factor=1,
         current_year=2026,
     )
@@ -931,7 +942,7 @@ def test_citation_candidates_share_node_budget_across_seeds() -> None:
 
     # One shared budget of 3: first call sees 3, consumes 2, second sees 1, then
     # the loop stops (budget exhausted) rather than giving every seed a fresh 3.
-    assert [call["node_budget"] for call in graph.calls] == [3, 1]
+    assert [node_budget for node_budget, _ in graph.calls] == [3, 1]
     assert "graph_node_budget_reached" in report.degradations
 
 
@@ -956,9 +967,13 @@ def test_citation_candidates_stop_at_query_deadline() -> None:
     # A single 0.07s deadline is shared: the loop stops well before all 4 seeds,
     # and each call receives the (shrinking) remaining time, not a fresh budget.
     assert 1 <= len(graph.calls) < 4
-    budgets = [call["time_budget_s"] for call in graph.calls]
-    assert all(b is not None and b <= 0.07 for b in budgets)
-    assert budgets == sorted(budgets, reverse=True)
+    budgets = [time_budget for _, time_budget in graph.calls]
+    present_budgets: list[float] = []
+    for budget in budgets:
+        assert budget is not None
+        assert budget <= 0.07
+        present_budgets.append(budget)
+    assert present_budgets == sorted(present_budgets, reverse=True)
     assert "graph_time_budget_exceeded" in report.degradations
 
 
@@ -1028,7 +1043,9 @@ def test_search_run_table_persists_timings_and_diagnostics() -> None:
     with factory() as session:
         fetched = session.scalars(select(SearchRun)).one()
         assert fetched.search_run_id == run_id
+        assert fetched.stage_timings_ms is not None
         assert fetched.stage_timings_ms["semantic"] == 1.5
+        assert fetched.diagnostics is not None
         assert fetched.diagnostics["degradations"] == ["reranker_unavailable"]
         assert fetched.embedding_model == "keyword-test-embedder"
 
@@ -1041,8 +1058,10 @@ def test_persist_search_run_helper_hashes_query() -> None:
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
 
-    class _FakeState:
-        session_factory = sessionmaker(bind=engine)
+    state = AppState(
+        settings=Settings(db_url="sqlite://", llm_provider="mock"),
+        session_factory=sessionmaker(bind=engine),
+    )
 
     report = RetrievalReport(
         stage_timings_ms={"semantic": 2.0},
@@ -1050,7 +1069,7 @@ def test_persist_search_run_helper_hashes_query() -> None:
         degradations=["reranker_unavailable"],
     )
     run_id = _persist_search_run(
-        _FakeState(),
+        state,
         query="modern neural retrieval",
         operating_mode="balanced",
         retrieval_mode="hybrid",
@@ -1065,7 +1084,9 @@ def test_persist_search_run_helper_hashes_query() -> None:
     with sessionmaker(bind=engine)() as session:
         row = session.scalars(select(SearchRun)).one()
         assert row.query_hash == expected_hash
+        assert row.stage_timings_ms is not None
         assert row.stage_timings_ms["semantic"] == 2.0
+        assert row.diagnostics is not None
         assert row.diagnostics["candidate_counts"] == {"semantic": 4}
         assert row.index_revision == "rev1"
 
@@ -1187,7 +1208,8 @@ def test_graph_expanded_candidates_respect_filters(world: RetrievalWorld) -> Non
     ids = {item.paper_id for item in results}
     assert "p2" not in ids
     assert "p3" not in ids
-    assert all(int(world.papers[item.paper_id]["year"]) >= 2024 for item in results)
+    years = [world.papers[item.paper_id]["year"] for item in results]
+    assert all(isinstance(year, int) and year >= 2024 for year in years)
 
 
 def test_concurrent_channels_match_sequential(world: RetrievalWorld) -> None:
@@ -1224,6 +1246,36 @@ def test_concurrent_channels_match_sequential(world: RetrievalWorld) -> None:
     assert [(i.paper_id, i.chunk_id, i.score) for i in par] == [
         (i.paper_id, i.chunk_id, i.score) for i in seq
     ]
+
+
+def test_cancellation_after_channels_skips_reranking(
+    world: RetrievalWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cancel_event = Event()
+    original = world.embedder.embed_query
+    reranker_calls: list[str] = []
+
+    def cancelling_embed(query: str) -> np.ndarray:
+        vector = original(query)
+        cancel_event.set()
+        return vector
+
+    def score(query: str, texts: list[str]) -> list[float]:
+        reranker_calls.append(query)
+        return [1.0] * len(texts)
+
+    monkeypatch.setattr(world.embedder, "embed_query", cancelling_embed)
+    world.retriever.reranker = CrossEncoderReranker("test", scorer=score)
+
+    with pytest.raises(RetrievalCancelled):
+        world.retriever.retrieve(
+            "modern neural retrieval",
+            RetrievalMode.hybrid,
+            top_k=4,
+            cancel_event=cancel_event,
+        )
+
+    assert reranker_calls == []
 
 
 def test_concurrent_channels_record_timings_for_both(world: RetrievalWorld) -> None:

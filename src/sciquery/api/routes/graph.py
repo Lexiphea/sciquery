@@ -271,7 +271,7 @@ def _cluster_nodes(
         community_graph.add_edge(
             str(edge["source"]),
             str(edge["target"]),
-            weight=float(edge["confidence"]),
+            weight=_edge_confidence(edge),
         )
 
     connected = [node for node, degree in community_graph.degree if degree > 0]

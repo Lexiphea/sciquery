@@ -92,6 +92,8 @@ def _state(
         session_factory=factory,
         embedder=QueueEmbedder(),
         general_embedder=QueueEmbedder(),
+        bm25=None,
+        tfidf=None,
         reranker=reranker,
         job_runner=IngestionJobRunner(requests_per_second=0, sleep=lambda _: None),
         source_adapters={"arxiv": QueueAdapter()},
@@ -225,6 +227,7 @@ def test_index_rebuild_failure_updates_job_and_delivers_alert(
         assert failed.status == "failed"
         assert failed.failure_code == "index_rebuild_failed"
         assert failed.retry_eligible is True
+        assert failed.error_log is not None
         assert failed.error_log[-1] == "index rebuild failed: index unavailable"
     assert alerts[-1]["job_id"] == job_id
     assert alerts[-1]["failure_code"] == "index_rebuild_failed"
@@ -329,6 +332,7 @@ def test_retry_route_reenqueues_without_resetting_counters(tmp_path: Path) -> No
     assert queue.enqueued[0][1] == ("arxiv", job_id)
     with factory() as session:
         job = session.get(IngestionJob, job_id)
+    assert job is not None
     # Retry preserves progress; the worker increments attempt when it starts.
     assert job.status == "pending"
     assert job.papers_discovered == 3
@@ -405,6 +409,7 @@ def test_retry_cas_blocks_concurrent_retry(tmp_path: Path) -> None:
         # adapter resolution, before this request's compare-and-swap runs.
         with factory() as session:
             other = session.get(IngestionJob, job_id)
+            assert other is not None
             other.status = "pending"
             session.commit()
         return QueueAdapter()
@@ -431,7 +436,9 @@ def test_retry_cas_blocks_concurrent_retry(tmp_path: Path) -> None:
     assert response.json()["code"] == "JOB_NOT_RETRYABLE"
     assert queue.enqueued == []
     with factory() as session:
-        assert session.get(IngestionJob, job_id).status == "pending"
+        job = session.get(IngestionJob, job_id)
+        assert job is not None
+        assert job.status == "pending"
 
 
 def test_worker_main_migrates_before_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

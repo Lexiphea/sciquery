@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi import HTTPException
 from tests.test_api import ApiWorld, _write_pdf, api_world  # noqa: F401, F811
 
 from sciquery.api.container import AppState
@@ -27,6 +29,7 @@ from sciquery.api.routes.ingest import (
 )
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
+from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.expand import EXPANSION_SOURCE, ExpansionAdapter
 from sciquery.models import Base, Citation, IngestionJob, Paper
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
@@ -86,7 +89,7 @@ def test_compose_source_query_rejects_inverted_date_range() -> None:
         date_from=date(2024, 6, 1),
         date_to=date(2024, 1, 1),
     )
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(HTTPException) as excinfo:
         _compose_source_query(request)
     assert excinfo.value.status_code == 422
     assert "date_from must be on or before date_to" in excinfo.value.detail
@@ -94,7 +97,7 @@ def test_compose_source_query_rejects_inverted_date_range() -> None:
 
 def test_compose_source_query_rejects_category_outside_allowlist() -> None:
     request = SourceIngestRequest(source="arxiv", query="rag", categories=["cs.ZZ"])
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(HTTPException) as excinfo:
         _compose_source_query(request)
     assert excinfo.value.status_code == 422
     assert "outside the reviewed allowlist" in excinfo.value.detail
@@ -208,8 +211,10 @@ def test_run_expand_job_records_failure_on_exception(api_world: ApiWorld) -> Non
 
     with api_world.session_factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         assert job.status == "failed"
         assert job.completed_at is not None
+        assert job.error_log is not None
         assert "boom" in job.error_log[-1]
 
 
@@ -238,7 +243,9 @@ def test_run_expand_job_marks_failed_when_post_processing_raises(
 
     with api_world.session_factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         assert job.status == "failed"
+        assert job.error_log is not None
         assert "re-resolution unavailable" in job.error_log[-1]
 
 
@@ -255,20 +262,22 @@ def test_run_source_job_records_failure_on_exception(api_world: ApiWorld) -> Non
         session.commit()
         job_id = job.job_id
 
-    class _ExplodingAdapter:
+    class _ExplodingAdapter(BaseSourceAdapter):
         source_name = "arxiv"
 
-        def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
+        def search(self, query: str, max_results: int) -> list[PaperMetadata]:
             raise RuntimeError("source unavailable")
 
-        def fetch_pdf(self, meta, dest_dir):  # noqa: ANN001
+        def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
             return None
 
     _run_source_job(api_world.state, _ExplodingAdapter(), job_id)
 
     with api_world.session_factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         assert job.status == "failed"
+        assert job.error_log is not None
         assert "source unavailable" in job.error_log[-1]
 
 
@@ -287,10 +296,10 @@ def test_run_source_job_marks_failed_when_post_processing_raises(
         session.commit()
         job_id = job.job_id
 
-    class _OnePaperAdapter:
+    class _OnePaperAdapter(BaseSourceAdapter):
         source_name = "arxiv"
 
-        def search(self, query: str, max_results: int) -> list:  # noqa: ANN001
+        def search(self, query: str, max_results: int) -> list[PaperMetadata]:
             return [
                 PaperMetadata(
                     title="Post-processing failure fixture",
@@ -299,7 +308,7 @@ def test_run_source_job_marks_failed_when_post_processing_raises(
                 )
             ]
 
-        def fetch_pdf(self, meta, dest_dir):  # noqa: ANN001
+        def fetch_pdf(self, meta: PaperMetadata, dest_dir: Path) -> Path | None:
             return None
 
     def _boom(_state):  # noqa: ANN001
@@ -311,7 +320,9 @@ def test_run_source_job_marks_failed_when_post_processing_raises(
 
     with api_world.session_factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         assert job.status == "failed"
+        assert job.error_log is not None
         assert "index rebuild unavailable" in job.error_log[-1]
 
 
@@ -387,6 +398,7 @@ def test_retry_job_restores_status_when_enqueue_fails(api_world: ApiWorld) -> No
 
     with api_world.session_factory() as session:
         job = session.get(IngestionJob, job_id)
+        assert job is not None
         # The failed enqueue restores the prior status rather than stranding
         # the job in "pending".
         assert job.status == "failed"
@@ -439,6 +451,7 @@ def test_retry_job_409_when_status_changes_concurrently(
     def _racing_adapter_for(source: str):  # noqa: ANN001
         with api_world.session_factory() as session:
             row = session.get(IngestionJob, job_id)
+            assert row is not None
             row.status = "completed"
             session.commit()
         return real_adapter_for(source)
@@ -528,7 +541,9 @@ def test_process_ingested_paper_reports_no_chunks_when_paper_produces_none(
     assert result["chunks"] == 0
     # Indexing still runs (the corpus already has other papers' chunks), but the
     # newly-added paper contributed zero chunks of its own.
-    assert result["indexing"]["indexed"] is True
+    indexing = result["indexing"]
+    assert isinstance(indexing, dict)
+    assert indexing["indexed"] is True
 
 
 def test_index_uploaded_chunks_reports_no_chunks_on_empty_corpus(
@@ -614,6 +629,7 @@ def test_context_for_reference_falls_back_to_title_search_in_sentence(
     )
     context = _context_for_reference(contexts, reference)
     assert context is not None
+    assert context.sentence is not None
     assert "Distinctive Neural Approach" in context.sentence
 
 
@@ -704,6 +720,7 @@ def test_build_resolver_corpus_excludes_citing_paper_itself(api_world: ApiWorld)
 def test_resolver_heuristic_resolves_exact_arxiv_id(api_world: ApiWorld) -> None:
     with api_world.session_factory() as session:
         paper = session.get(Paper, "p4")
+        assert paper is not None
         paper.arxiv_id = "2101.00099"
         session.commit()
 
