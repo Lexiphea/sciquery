@@ -1,31 +1,55 @@
 // SciQuery shell: view switching, cross-view navigation, escape handling.
-import { api } from "./api.js";
 import { $, scrim } from "./dom.js";
 import { on } from "./bus.js";
 import * as read from "./read.js";
-import * as ask from "./ask.js";
-import * as graph from "./graph.js";
-import type { PaperSummary } from "./types.js";
+type AskModule = typeof import("./ask.js");
+let askModule: Promise<AskModule> | null = null;
+function loadAskModule(): Promise<AskModule> {
+  askModule ??= import("./ask.js").then((module) => {
+    module.init();
+    return module;
+  });
+  return askModule;
+}
+
+type GraphModule = typeof import("./graph.js");
+let graphModule: Promise<GraphModule> | null = null;
+function loadGraphModule(): Promise<GraphModule> {
+  graphModule ??= import("./graph.js").then((module) => {
+    module.init();
+    return module;
+  });
+  return graphModule;
+}
 
 type ViewName = "read" | "ask" | "graph";
-const VIEWS: Record<ViewName, { el: string; activate: () => void | Promise<void> }> = {
-  read: { el: "view-read", activate: read.activate },
-  ask: { el: "view-ask", activate: ask.activate },
-  graph: { el: "view-graph", activate: graph.activate },
+type View = { el: string; activate: (isCurrent: () => boolean) => void | Promise<void> };
+const VIEWS: Record<ViewName, View> = {
+  read: { el: "view-read", activate: (isCurrent) => { if (isCurrent()) return read.activate(); } },
+  ask: { el: "view-ask", activate: async (isCurrent) => {
+    const ask = await loadAskModule();
+    if (isCurrent()) ask.activate();
+  } },
+  graph: { el: "view-graph", activate: async (isCurrent) => {
+    const graph = await loadGraphModule();
+    if (isCurrent()) graph.activate();
+  } },
 };
 let current: ViewName | null = null;
+let navigationGeneration = 0;
 function isViewName(value: string | undefined): value is ViewName { return !!value && value in VIEWS; }
 
 function showView(name: ViewName): void {
   if (current === name) return;
   current = name;
+  const generation = ++navigationGeneration;
   try { history.replaceState(null, "", "#" + name); } catch { /* sandboxed */ }
   for (const [key, view] of Object.entries(VIEWS) as Array<[ViewName, (typeof VIEWS)[ViewName]]>) $(view.el).hidden = key !== name;
   document.querySelectorAll<HTMLElement>(".nav-link").forEach((button) => {
     if (button.dataset.view === name) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  void VIEWS[name].activate();
+  void VIEWS[name].activate(() => current === name && navigationGeneration === generation);
 }
 
 function wireNav(): void {
@@ -37,15 +61,25 @@ function wireEscape(): void {
   $("scrim").addEventListener("click", () => scrim.closeTop());
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (scrim.closeTop() || graph.suggestOpen()) return;
-    graph.panelOpen();
+    if (scrim.closeTop() || current !== "graph") return;
+    void loadGraphModule().then((graph) => {
+      if (!graph.suggestOpen()) graph.panelOpen();
+    });
   });
 }
 
 async function boot(): Promise<void> {
-  read.init(); ask.init(); graph.init(); wireNav(); wireEscape();
+  read.init(); wireNav(); wireEscape();
   on("open-reader", (paperId) => { showView("read"); read.openPaper(paperId); });
-  on("seed-graph", ({ paperId, title }) => { showView("graph"); graph.seedFrom(paperId, title); });
+  on("seed-graph", ({ paperId, title }) => {
+    showView("graph");
+    const generation = navigationGeneration;
+    void loadGraphModule().then((graph) => {
+      if (current === "graph" && navigationGeneration === generation) {
+        graph.seedFrom(paperId, title);
+      }
+    });
+  });
   on("show-ask-grow", () => {
     showView("ask");
     const fold = $<HTMLDetailsElement>("grow-fold");
@@ -54,9 +88,14 @@ async function boot(): Promise<void> {
   const fromHash = (location.hash || "").slice(1);
   let start: ViewName = isViewName(fromHash) ? fromHash : "read";
   if (!isViewName(fromHash)) {
-    try { if (!(await api<PaperSummary[]>("/papers?limit=1")).length) start = "ask"; }
+    try {
+      if (!(await read.preloadLibrary()).length) {
+        read.forgetPreloadedLibrary();
+        start = "ask";
+      }
+    }
     catch { /* API down: Read shows its own error state */ }
   }
-  showView(start);
+  if (current === null) showView(start);
 }
 void boot();

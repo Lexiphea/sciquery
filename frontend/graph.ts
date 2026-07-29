@@ -13,7 +13,7 @@ import type * as D3 from "d3";
 import { api } from "./api.js";
 import { $, el, esc, num, debounce, authorsLine, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
-import { on, emit } from "./bus.js";
+import { emit } from "./bus.js";
 interface GraphNode extends D3.SimulationNodeDatum {
     paper_id: string;
     title?: string | null;
@@ -1183,6 +1183,7 @@ function toggleEdge(kind: "cites" | "semantic") {
         setStageState(null);
 }
 export function seedFrom(paperId: string, title?: string | null) {
+    initGraph();
     G.pendingTitle = title || null;
     $<HTMLInputElement>("graph-seed-input").value = title || "";
     G.isolateCluster = null;
@@ -1325,13 +1326,6 @@ export function init() {
                 G.sim.alpha(0.3).restart();
         }
     }, 200));
-    on("seed-graph", (payload: unknown) => {
-        if (!payload || typeof payload !== "object" || !("paperId" in payload) || typeof payload.paperId !== "string") return;
-        const { paperId } = payload;
-        const title = "title" in payload && typeof payload.title === "string" ? payload.title : undefined;
-        activate();
-        seedFrom(paperId, title);
-    });
 }
 export function activate() {
     initGraph();

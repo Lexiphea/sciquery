@@ -3695,9 +3695,20 @@ def test_mark_cancelled_missing_job_is_a_noop(api_world: ApiWorld) -> None:
     _mark_cancelled(api_world.state, "does-not-exist")
 
 
-def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:
+def _frontend_chunk(api_world: ApiWorld, name: str) -> str:
     app_js = api_world.client.get("/static/js/app.js").text
-    assert "/synthesize/jobs" in app_js
+    chunk = re.search(rf"chunks/{name}-[A-Za-z0-9_-]+\.js", app_js)
+    assert chunk is not None
+    return api_world.client.get(f"/static/js/{chunk.group()}").text
+
+
+def test_frontend_initial_bundle_stays_below_budget(api_world: ApiWorld) -> None:
+    app_js = api_world.client.get("/static/js/app.js").content
+    assert len(app_js) < 60_000
+
+
+def test_frontend_references_synthesis_jobs(api_world: ApiWorld) -> None:
+    assert "/synthesize/jobs" in _frontend_chunk(api_world, "ask")
 
 
 # ---------------------------------------------------------------------------
@@ -3808,8 +3819,7 @@ def test_graph_explore_unknown_seed_404(api_world: ApiWorld) -> None:
 
 def test_graph_explore_frontend_uses_the_public_bundle(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
-    app_js = api_world.client.get("/static/js/app.js").text
     assert 'data-view="graph"' in shell
     assert 'id="view-graph"' in shell
-    assert "/graph/explore" in app_js
+    assert "/graph/explore" in _frontend_chunk(api_world, "graph")
     assert api_world.client.get("/static/vendor/d3.v7.min.js").status_code == 404
