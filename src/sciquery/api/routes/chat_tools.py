@@ -10,12 +10,26 @@ from sciquery.api.container import AppState
 from sciquery.api.notes import NoteHit, search_notes
 from sciquery.api.routes.deps import get_state
 from sciquery.api.similar import find_similar_papers
+from sciquery.models import Conversation
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.chat import deduplicate_corpus_results
 
 router = APIRouter(prefix="/internal/chat-tools", tags=["internal-chat-tools"])
 StateDep = Annotated[AppState, Depends(get_state)]
 SIMILAR_PAPERS_LIMIT = 8
+
+# An out-of-scope call is answered, not refused: the pi extension turns a non-2xx
+# into a thrown tool error, so a 403 would cost the reader the turn over a
+# recoverable mistake. An empty result with a reason is something the model can
+# act on -- and it carries no passage the answer could cite.
+_OUT_OF_SCOPE_PAPER = (
+    "That paper is outside this comparison's scope. Only the papers named in the "
+    "comparison can be searched."
+)
+_OUT_OF_SCOPE_CORPUS = (
+    "search_corpus is out of scope in a comparison. Use search_paper on each of the "
+    "papers named in the comparison instead."
+)
 
 
 class SearchPaperRequest(BaseModel):
@@ -45,6 +59,9 @@ def search_paper(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
+    roster = _comparison_roster(state)
+    if roster is not None and request.paper_id not in roster:
+        return {"passages": [], "note": _OUT_OF_SCOPE_PAPER}
     metadata = _require_metadata(state, request.paper_id)
     results = state.retriever.retrieve(
         request.query,
@@ -66,6 +83,8 @@ def search_corpus(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
+    if _comparison_roster(state) is not None:
+        return {"papers": [], "note": _OUT_OF_SCOPE_CORPUS}
     results = state.retriever.retrieve(
         request.query,
         mode=RetrievalMode.hybrid,
@@ -87,6 +106,9 @@ def similar_papers(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
+    # Not roster-gated, unlike search_paper/search_corpus: this returns titles and
+    # relations, never passage text, so it cannot put out-of-scope evidence behind
+    # a claim -- and "what else is like this" is a corpus question even mid-comparison.
     # The harness contract names the fused score ``similarity`` and carries no venue.
     papers: list[dict[str, object]] = [
         {
@@ -143,6 +165,28 @@ def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[
         "page_start": result.page_start,
         "page_end": result.page_end,
     }
+
+
+def _comparison_roster(state: AppState) -> list[str] | None:
+    """The papers the open turn is allowed to reach, or None when unrestricted.
+
+    A comparison conversation declares a closed scope, and until now only the
+    system prompt said so -- these tools take any ``paper_id``, so a model that
+    ignored the instruction could pull out-of-scope passages into the answer.
+
+    The turn is recoverable because the per-turn source registry is activated
+    under the pi lock with the conversation's own id as its token (see
+    ``conversation_chat_events``), so the active token *is* the conversation id.
+    Ad-hoc chat activates a random token that matches no conversation, and a
+    focused or corpus conversation has no roster: both come back None.
+    """
+    token = state.chat_source_registry.active_token
+    if token is None:
+        return None
+    with state.session_factory() as session:
+        conversation = session.get(Conversation, token)
+        paper_ids = conversation.paper_ids if conversation is not None else None
+    return list(paper_ids) if paper_ids else None
 
 
 def _require_metadata(state: AppState, paper_id: str) -> dict[str, object]:
