@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 
+from sciquery.accelerator import resolve_device
 from sciquery.retrieval.base import RetrievedItem
 
 Scorer = Callable[[str, list[str]], list[float]]
@@ -60,5 +61,8 @@ class CrossEncoderReranker:
             if self._model is None:
                 from sentence_transformers import CrossEncoder
 
-                self._model = CrossEncoder(self.model_name, device=self.device)
+                self._model = CrossEncoder(
+                    self.model_name,
+                    device=resolve_device(self.device),
+                )
         return self._model

@@ -1,6 +1,8 @@
 x-sciquery-image: &sciquery-image
   image: sciquery:local
-  build: .
+  build:
+    context: .
+    target: runtime-cpu
 
 services:
   api:

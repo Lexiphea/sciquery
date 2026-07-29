@@ -108,7 +108,9 @@ def test_index_cache_fingerprint_changes_with_index_settings(tmp_path: Path) -> 
 def test_evaluation_config_includes_retrieval_models(tmp_path: Path) -> None:
     dataset_dir = tmp_path / "scifact"
     dataset_dir.mkdir()
-    settings = build_isolated_settings("scifact", dataset_dir=dataset_dir)
+    settings = build_isolated_settings("scifact", dataset_dir=dataset_dir).model_copy(
+        update={"model_device": "cpu"}
+    )
 
     retriever = SimpleNamespace(
         fusion_weights={"semantic": 0.5, "bm25": 0.2, "graph": 0.3},
@@ -123,6 +125,9 @@ def test_evaluation_config_includes_retrieval_models(tmp_path: Path) -> None:
 
     assert config["paper_embedding_model"] == settings.paper_embedding_model
     assert config["cross_encoder_model"] == settings.cross_encoder_model
+    assert config["model_device"] == settings.model_device
+    assert config["resolved_model_device"] == "cpu"
+    assert config["resolved_cross_encoder_device"] == "cpu"
     assert config["hnsw_ef_search"] == settings.hnsw_ef_search
     assert config["fusion_weights"] == retriever.fusion_weights
 

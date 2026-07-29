@@ -33,6 +33,29 @@ add the development overlay:
 docker compose -f docker-compose.yml -f compose.dev.yml up --build
 ```
 
+### ML acceleration
+
+SciQuery selects the fastest backend available to its installed PyTorch build:
+NVIDIA CUDA, then Apple MPS, then CPU. `SCIQUERY_MODEL_DEVICE` can force `cuda`,
+`mps`, or `cpu` when needed.
+
+The default container stays CPU-only. On an NVIDIA host with the NVIDIA Container
+Toolkit and an R580-or-newer driver installed, use the CUDA 13.0 build target and
+GPU overlay (the host CUDA Toolkit itself is not required):
+
+```bash
+docker compose -f docker-compose.yml -f compose.cuda.yml up --build
+```
+
+Native macOS installs use PyTorch's MPS backend automatically when it is available;
+MLX is not required. The CUDA image is intentionally separate because its runtime
+libraries add several gigabytes to the image. To verify GPU access:
+
+```bash
+docker compose -f docker-compose.yml -f compose.cuda.yml run --rm api \
+  /app/.venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.get_device_name())"
+```
+
 The compose file sets storage paths in the container environment:
 
 ```yaml

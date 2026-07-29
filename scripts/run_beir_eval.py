@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 from sqlalchemy import func, select
 
+from sciquery.accelerator import resolve_device
 from sciquery.api.container import AppState
 from sciquery.config import Settings
 from sciquery.db import init_db
@@ -259,7 +260,14 @@ def _evaluation_config(
         "paper_embedding_model": settings.paper_embedding_model,
         "embedding_target_dim": settings.embedding_target_dim,
         "cross_encoder_model": settings.cross_encoder_model,
+        "model_device": settings.model_device,
+        "resolved_model_device": resolve_device(settings.model_device),
         "cross_encoder_device": settings.cross_encoder_device,
+        "resolved_cross_encoder_device": resolve_device(
+            settings.cross_encoder_device
+            if settings.cross_encoder_device is not None
+            else settings.model_device
+        ),
         "hnsw_m": settings.hnsw_m,
         "hnsw_ef_construction": settings.hnsw_ef_construction,
         "hnsw_ef_search": settings.hnsw_ef_search,

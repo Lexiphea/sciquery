@@ -1,0 +1,28 @@
+# NVIDIA GPU overlay. Start with:
+# docker compose -f docker-compose.yml -f compose.cuda.yml up --build
+services:
+  api:
+    image: sciquery:local-cuda
+    build:
+      context: .
+      target: runtime-cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  worker:
+    image: sciquery:local-cuda
+    build:
+      context: .
+      target: runtime-cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
