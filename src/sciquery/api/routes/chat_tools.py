@@ -64,10 +64,11 @@ def search_corpus(
         mode=RetrievalMode.hybrid,
         top_k=max(request.top_k, 10),
     )
-    papers = []
-    for result in deduplicate_corpus_results(results):
-        metadata = state.metadata_lookup(result.paper_id) or {}
-        papers.append(_passage_source(result, metadata))
+    corpus_results = deduplicate_corpus_results(results)
+    metadata = state.metadata_batch_lookup([result.paper_id for result in corpus_results])
+    papers = [
+        _passage_source(result, metadata.get(result.paper_id, {})) for result in corpus_results
+    ]
     papers = state.chat_source_registry.register_active(papers)
     return {"papers": papers}
 
@@ -115,15 +116,18 @@ def similar_papers(
             str(item.get("paper_id")),
         ),
     )[:8]
+    metadata = state.metadata_batch_lookup(
+        [str(candidate["paper_id"]) for candidate in ranked]
+    )
     papers = []
     for candidate in ranked:
-        metadata = state.metadata_lookup(str(candidate["paper_id"])) or {}
+        paper = metadata.get(str(candidate["paper_id"]), {})
         papers.append(
             {
                 **candidate,
-                "title": metadata.get("title"),
-                "authors": list(metadata.get("authors") or []),
-                "year": metadata.get("year"),
+                "title": paper.get("title"),
+                "authors": list(paper.get("authors") or []),
+                "year": paper.get("year"),
             }
         )
     papers = state.chat_source_registry.register_active(papers)

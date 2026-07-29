@@ -159,5 +159,6 @@ class BaseRetriever(ABC):
         top_k: int = 10,
         filters: dict | None = None,
         max_hops: int = 2,
+        policy: ModePolicy | None = None,
     ) -> list[RetrievedItem]:
         """Return up to ``top_k`` ranked :class:`RetrievedItem` for ``query``."""

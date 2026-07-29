@@ -36,6 +36,7 @@ MetadataLookup = Callable[[str], dict[str, Any] | None]
 ChunkLookup = Callable[[str], dict[str, Any] | None]
 CitationContextLookup = Callable[[str], dict[str, Any] | None]
 BatchLookup = Callable[[Sequence[str]], Mapping[str, dict[str, Any]]]
+AllowedIdsLookup = Callable[[dict[str, Any]], set[str]]
 
 # RRF channel weights (ADR-008): raw scores are uncalibrated, so weights bias
 # reciprocal ranks rather than raw scores. Default to 1.0-equivalent bias.
@@ -62,6 +63,8 @@ class Retriever(BaseRetriever):
         metadata_batch_lookup: BatchLookup | None = None,
         chunk_batch_lookup: BatchLookup | None = None,
         citation_context_batch_lookup: BatchLookup | None = None,
+        allowed_paper_ids_lookup: AllowedIdsLookup | None = None,
+        allowed_chunk_ids_lookup: AllowedIdsLookup | None = None,
         reranker: Any | None = None,
         fusion_weights: Mapping[str, float] | None = None,
         overfetch_factor: int = 4,
@@ -81,6 +84,8 @@ class Retriever(BaseRetriever):
         self.metadata_batch_lookup = metadata_batch_lookup
         self.chunk_batch_lookup = chunk_batch_lookup
         self.citation_context_batch_lookup = citation_context_batch_lookup
+        self.allowed_paper_ids_lookup = allowed_paper_ids_lookup
+        self.allowed_chunk_ids_lookup = allowed_chunk_ids_lookup
         self.reranker = reranker
         self.fusion_weights = dict(fusion_weights or DEFAULT_FUSION_WEIGHTS)
         self.overfetch_factor = max(1, overfetch_factor)
@@ -489,11 +494,17 @@ class Retriever(BaseRetriever):
     def _paper_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
         if not filters:
             return None
+        if self.allowed_paper_ids_lookup is not None:
+            allowed = self.allowed_paper_ids_lookup(filters)
+            return allowed.__contains__
         return lambda paper_id: self._matches_filters(paper_id, filters)
 
     def _chunk_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
         if not filters:
             return None
+        if self.allowed_chunk_ids_lookup is not None:
+            allowed = self.allowed_chunk_ids_lookup(filters)
+            return allowed.__contains__
 
         def predicate(chunk_id: str) -> bool:
             chunk = self._lookup_chunk(chunk_id)
@@ -645,14 +656,17 @@ class Retriever(BaseRetriever):
         return diversify(deduped, self.max_per_paper)[:top_k]
 
     def _dedupe(self, items: list[RetrievedItem]) -> list[RetrievedItem]:
-        seen: set[tuple[str, str | None]] = set()
+        positions: dict[tuple[str, str | None], int] = {}
         deduped: list[RetrievedItem] = []
-        for item in sorted(items, key=lambda result: result.score, reverse=True):
+        for item in items:
             key = (item.paper_id, item.chunk_id)
-            if key in seen:
+            if key not in positions:
+                positions[key] = len(deduped)
+                deduped.append(item)
                 continue
-            seen.add(key)
-            deduped.append(item)
+            position = positions[key]
+            if item.score > deduped[position].score:
+                deduped[position] = item
         return deduped
 
     def _chunk_item(

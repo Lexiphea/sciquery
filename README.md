@@ -115,6 +115,10 @@ Retrieval modes accepted by `/search`, `/retrieve`, `/synthesize`, and
 `baseline_tfidf`, `baseline_dense_general`, `ablation_no_graph`,
 `ablation_no_reranker`.
 
+`/search` defaults to the bounded `balanced` operating mode. `/retrieve` and
+`/synthesize` preserve the legacy ranking unless `mode=fast`, `mode=balanced`, or
+`mode=deep` is requested explicitly.
+
 `/search`, `/retrieve`, and `/synthesize` default `expand_citations` to `true`.
 Set `expand_citations=false` to run the default `hybrid` mode without citation
 graph expansion (`ablation_no_graph`). Explicit non-default retrieval modes such

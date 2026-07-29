@@ -13,6 +13,7 @@ from sciquery.api.routes.deps import get_state
 from sciquery.errors import ComponentUnavailable, SciQueryError
 from sciquery.models import EvidencePackageRecord, SearchRun, SynthesisJob
 from sciquery.retrieval.base import (
+    ModePolicy,
     OperatingMode,
     RetrievalMode,
     RetrievalReport,
@@ -70,6 +71,7 @@ class SearchApiRequest(SearchRequest):
 class RetrieveRequest(BaseModel):
     query: str
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
+    mode: OperatingMode | None = None
     top_k: int = Field(default=10, ge=1, le=100)
     expand_citations: bool = True
     max_hops: int = Field(default=2, ge=0, le=5)
@@ -447,6 +449,7 @@ def _retrieve_items(
             categories=getattr(request, "categories", None),
         ),
         max_hops=request.max_hops,
+        **_policy_kwargs(request.mode),
     )
 
 
@@ -468,6 +471,7 @@ def _retrieve_items_with_diagnostics(
             year_max=request.year_max,
         ),
         max_hops=request.max_hops,
+        **_policy_kwargs(request.mode),
     )
 
 
@@ -480,7 +484,7 @@ def _persist_synthesis_search_run(
     return _persist_search_run(
         state,
         query=request.query,
-        operating_mode=str(OperatingMode.balanced),
+        operating_mode=str(request.mode) if request.mode is not None else "legacy",
         retrieval_mode=str(_mode(request.retrieval_mode, request.expand_citations)),
         top_k=request.top_k,
         report=report,
@@ -525,6 +529,10 @@ def _link_evidence_to_search_run(
             session.commit()
     except Exception:  # noqa: BLE001 - never fail synthesis on provenance linkage
         return
+
+
+def _policy_kwargs(mode: OperatingMode | None) -> dict[str, ModePolicy]:
+    return {"policy": policy_for(mode)} if mode is not None else {}
 
 
 def _mode(mode: RetrievalMode, expand_citations: bool) -> RetrievalMode:

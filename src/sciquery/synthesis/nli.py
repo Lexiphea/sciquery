@@ -11,6 +11,7 @@ NLI path therefore pays the one-time model load; later calls reuse it. A plain
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable, Sequence
 
 # Injected per-pair scorer used by tests: (premise, hypothesis) -> P(entailment).
@@ -28,21 +29,30 @@ class NliScorer:
         self.model_name = model_name
         self._scorer = scorer
         self._model: object | None = None
+        self._model_lock = threading.Lock()
 
     def score(self, premise: str, hypothesis: str) -> float:
         """Return P(premise entails hypothesis) in ``[0, 1]``."""
 
+        return self.score_many([(premise, hypothesis)])[0]
+
+    def score_many(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        if not pairs:
+            return []
         if self._scorer is not None:
-            return float(self._scorer(premise, hypothesis))
+            return [float(self._scorer(premise, hypothesis)) for premise, hypothesis in pairs]
         model = self._load_model()
-        logits = model.predict([(premise, hypothesis)])[0]  # type: ignore[attr-defined]
-        return _entailment_probability(logits)
+        logits = model.predict(list(pairs))  # type: ignore[attr-defined]
+        return [_entailment_probability(values) for values in logits]
 
     def _load_model(self) -> object:
-        if self._model is None:
-            from sentence_transformers import CrossEncoder
+        if self._model is not None:
+            return self._model
+        with self._model_lock:
+            if self._model is None:
+                from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(self.model_name)
+                self._model = CrossEncoder(self.model_name)
         return self._model
 
 

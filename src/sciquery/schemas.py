@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from sciquery.retrieval.base import RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import OperatingMode, RetrievalMode, RetrievedItem
 from sciquery.synthesis.base import SynthesisResult
 
 
@@ -94,6 +94,7 @@ class SearchResponse(BaseModel):
 class SynthesizeRequest(BaseModel):
     query: str
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
+    mode: OperatingMode | None = None
     top_k: int = 10
     expand_citations: bool = True
     max_hops: int = 2

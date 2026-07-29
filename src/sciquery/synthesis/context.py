@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,8 +22,13 @@ class ContextAssembler:
         self,
         metadata_lookup: Callable[[str], dict[str, Any] | None],
         token_budget: int = 8000,
+        metadata_batch_lookup: Callable[
+            [Sequence[str]], Mapping[str, dict[str, Any]]
+        ]
+        | None = None,
     ) -> None:
         self.metadata_lookup = metadata_lookup
+        self.metadata_batch_lookup = metadata_batch_lookup
         self.token_budget = token_budget
 
     def prepare(self, items: list[RetrievedItem]) -> list[_SourceGroup]:
@@ -64,11 +69,19 @@ class ContextAssembler:
             best_score = max(item.score for item in chunks)
             ranked.append((best_rank, best_score, paper_id, chunks))
 
+        ordered = sorted(ranked, key=lambda entry: entry[0])
+        metadata_by_paper = (
+            self.metadata_batch_lookup([paper_id for _rank, _score, paper_id, _chunks in ordered])
+            if self.metadata_batch_lookup is not None
+            else {}
+        )
         groups: list[_SourceGroup] = []
-        for index, (rank, _score, paper_id, chunks) in enumerate(
-            sorted(ranked, key=lambda entry: entry[0]), start=1
-        ):
-            metadata = self.metadata_lookup(paper_id) or {}
+        for index, (rank, _score, paper_id, chunks) in enumerate(ordered, start=1):
+            metadata = (
+                metadata_by_paper.get(paper_id)
+                if self.metadata_batch_lookup is not None
+                else self.metadata_lookup(paper_id)
+            ) or {}
             citation_id = f"S{index}"
             groups.append(
                 _SourceGroup(

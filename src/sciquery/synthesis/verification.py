@@ -107,15 +107,45 @@ class NliSupport:
         self.degraded = False
 
     def classify(self, claim_text: str, span_texts: list[str]) -> str:
-        if not span_texts:
-            return self._lexical.classify(claim_text, span_texts)
+        return self.classify_many([(claim_text, span_texts)])[0]
+
+    def classify_many(self, claims: list[tuple[str, list[str]]]) -> list[str]:
         try:
-            best = max(self.scorer.score(span_text, claim_text) for span_text in span_texts)
-        except Exception:  # noqa: BLE001 - never crash synthesis; degrade to lexical.
+            return self._classify_batch(claims)
+        except Exception:  # noqa: BLE001 - retry claims separately before degrading.
             if not self.degraded:
-                _logger.warning("NLI scoring failed; degrading to lexical support", exc_info=True)
+                _logger.warning("NLI batch scoring failed; retrying per claim", exc_info=True)
             self.degraded = True
-            return self._lexical.classify(claim_text, span_texts)
+        classified = []
+        for claim, spans in claims:
+            try:
+                classified.append(self._classify_batch([(claim, spans)])[0])
+            except Exception:  # noqa: BLE001 - never crash synthesis; degrade this claim.
+                classified.append(self._lexical.classify(claim, spans))
+        return classified
+
+    def _classify_batch(self, claims: list[tuple[str, list[str]]]) -> list[str]:
+        pairs = [
+            (span_text, claim_text)
+            for claim_text, span_texts in claims
+            for span_text in span_texts
+        ]
+        raw_scores = self.scorer.score_many(pairs)
+        if len(raw_scores) != len(pairs):
+            raise ValueError("NLI scorer returned the wrong number of scores")
+        scores = iter(raw_scores)
+        best_scores = [
+            max((next(scores) for _span in span_texts), default=None)
+            for _claim, span_texts in claims
+        ]
+        return [
+            self._classify_score(best, claim, spans)
+            for (claim, spans), best in zip(claims, best_scores, strict=True)
+        ]
+
+    def _classify_score(self, best: float | None, claim: str, spans: list[str]) -> str:
+        if best is None:
+            return self._lexical.classify(claim, spans)
         if best >= self.entailment_threshold:
             return _DIRECT
         if best >= self.partial_threshold:
@@ -181,11 +211,8 @@ def verify_document(
     if support is None:
         support = LexicalSupport()
     valid_spans = package.valid_span_ids()
-    claims: list[Claim] = []
     unknown_ids: list[str] = []
-    unsupported = 0
-    unverified = 0
-
+    prepared: list[tuple[str, list[str], bool, bool, list[str]]] = []
     for claim in document.claims:
         source_ids: list[str] = []
         claim_unknown = False
@@ -205,25 +232,40 @@ def verify_document(
                     claim_unknown = True
                     if span_id not in unknown_ids:
                         unknown_ids.append(span_id)
-
-        if claim_unknown or not supported_pairs:
-            status = _UNSUPPORTED
-        else:
-            span_texts = [
-                text
-                for source_id, span_id in supported_pairs
-                if (text := package.span_text(source_id, span_id))
-            ]
-            status = support.classify(claim.text, span_texts)
-
-        if status == _UNSUPPORTED:
-            unsupported += 1
-        elif status == _CITED_UNVERIFIED:
-            unverified += 1
-
-        claims.append(
-            Claim(claim=claim.text, source_ids=sorted(set(source_ids)), support_status=status)
+        span_texts = [
+            text
+            for source_id, span_id in supported_pairs
+            if (text := package.span_text(source_id, span_id))
+        ]
+        prepared.append(
+            (claim.text, source_ids, claim_unknown, bool(supported_pairs), span_texts)
         )
+
+    statuses = [_UNSUPPORTED] * len(prepared)
+    eligible = [
+        (index, claim_text, span_texts)
+        for index, (claim_text, _source_ids, unknown, has_valid_span, span_texts) in enumerate(
+            prepared
+        )
+        if not unknown and has_valid_span
+    ]
+    if isinstance(support, NliSupport):
+        classified = support.classify_many(
+            [(claim_text, span_texts) for _index, claim_text, span_texts in eligible]
+        )
+    else:
+        classified = [support.classify(claim_text, spans) for _index, claim_text, spans in eligible]
+    for (index, _claim_text, _span_texts), status in zip(eligible, classified, strict=True):
+        statuses[index] = status
+
+    unsupported = statuses.count(_UNSUPPORTED)
+    unverified = statuses.count(_CITED_UNVERIFIED)
+    claims = [
+        Claim(claim=text, source_ids=sorted(set(source_ids)), support_status=status)
+        for (text, source_ids, _unknown, _valid, _spans), status in zip(
+            prepared, statuses, strict=True
+        )
+    ]
 
     total = len(claims)
     overall = classify_overall(

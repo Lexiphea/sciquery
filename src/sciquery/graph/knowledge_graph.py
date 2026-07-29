@@ -183,9 +183,8 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         graph = nx.Graph()
         graph.add_nodes_from(self.graph.nodes)
         for source, target, key, attrs in self.graph.edges(keys=True, data=True):
-            if allowed is not None and key not in allowed:
-                continue
-            graph.add_edge(source, target, **attrs)
+            if allowed is None or key in allowed:
+                graph.add_edge(source, target, **attrs)
         return graph
 
     def _merge_edge_attrs(
