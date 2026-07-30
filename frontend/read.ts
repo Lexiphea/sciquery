@@ -345,7 +345,7 @@ function changeLibrarySort(sortBy: LibrarySort): void {
     libraryDirection = defaultSortDirections[sortBy];
   }
   updateSortButtons();
-  loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+  loadLibrary(libraryQuery());
 }
 async function loadLibrary(query?: string): Promise<void> {
   libraryLoaded = true;
@@ -555,7 +555,7 @@ async function savePaperDetails(): Promise<void> {
       $("reader-title").textContent = updated.title;
     }
     if (token === paperEditToken) closePaperEditor();
-    await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    await loadLibrary(libraryQuery());
     toast("Paper details saved.");
   } catch (error) {
     if (token === paperEditToken) statusLine($("paper-edit-status"), errorMessage(error), "error");
@@ -563,35 +563,83 @@ async function savePaperDetails(): Promise<void> {
     if (token === paperEditToken) save.disabled = false;
   }
 }
-async function deletePaper(paper: PaperSummary): Promise<void> {
-  const title = paper.title || paper.paper_id;
-  if (!window.confirm("Delete “" + title + "” and its stored PDF? This cannot be undone.")) return;
-  const item = Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item")).find(
-    (candidate) => candidate.dataset.paperId === paper.paper_id,
+// ---------- deferred delete ----------
+// Deleting a paper takes effect immediately in the list but only reaches the
+// API once the undo window closes. Nothing is confirmed up front; the toast
+// itself is the confirmation, and Undo simply never fires the request.
+const UNDO_MS = 6000;
+const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
+function libraryQuery(): string {
+  return $<HTMLInputElement>("lib-search").value.trim();
+}
+function libraryRow(paperId: string): HTMLElement | null {
+  return (
+    Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item"))
+      .find((candidate) => candidate.dataset.paperId === paperId)
+      ?.closest(".lib-item-wrap") ?? null
   );
-  item?.closest(".lib-item-wrap")?.remove();
+}
+function deletePaper(paper: PaperSummary): void {
+  // One pending delete at a time: a second gesture commits the first, so the
+  // list never disagrees with the corpus about more than the newest row.
+  flushPendingDeletes();
+  libraryRow(paper.paper_id)?.remove();
+  pendingDeletes.set(
+    paper.paper_id,
+    setTimeout(() => void commitDelete(paper.paper_id), UNDO_MS),
+  );
+  toast(
+    "Deleted “" + (paper.title || paper.paper_id) + "”.",
+    { label: "Undo", run: () => undoDelete(paper.paper_id) },
+    UNDO_MS,
+  );
+}
+function undoDelete(paperId: string): void {
+  const timer = pendingDeletes.get(paperId);
+  if (timer === undefined) return; // already committed — nothing left to undo
+  clearTimeout(timer);
+  pendingDeletes.delete(paperId);
+  void loadLibrary(libraryQuery()); // the paper was never deleted server-side
+}
+// Fire the real DELETE. The focused paper keeps its reader until this point —
+// clearing it on the optimistic removal would make Undo the jarring gesture.
+async function commitDelete(paperId: string): Promise<void> {
+  const timer = pendingDeletes.get(paperId);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  pendingDeletes.delete(paperId);
   try {
-    await api("/papers/" + encodeURIComponent(paper.paper_id), { method: "DELETE" });
-    chats.delete(paper.paper_id);
-    if (focusedId === paper.paper_id) {
-      focusedId = null;
-      try {
-        localStorage.removeItem("sciquery.read.paper");
-      } catch {
-        /* private mode */
-      }
-      clearViewer();
-      const readerTitle = $("reader-title");
-      readerTitle.textContent = "No paper focused";
-      readerTitle.classList.remove("focused");
-      readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
-    }
-    toast("Paper deleted.");
+    await api("/papers/" + encodeURIComponent(paperId), { method: "DELETE" });
   } catch (error) {
     toast("Could not delete the paper: " + errorMessage(error));
-  } finally {
-    await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    await loadLibrary(libraryQuery());
+    return;
   }
+  chats.delete(paperId);
+  if (focusedId !== paperId) return;
+  focusedId = null;
+  try {
+    localStorage.removeItem("sciquery.read.paper");
+  } catch {
+    /* private mode */
+  }
+  clearViewer();
+  const readerTitle = $("reader-title");
+  readerTitle.textContent = "No paper focused";
+  readerTitle.classList.remove("focused");
+  readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
+}
+function flushPendingDeletes(): void {
+  for (const paperId of Array.from(pendingDeletes.keys())) void commitDelete(paperId);
+}
+// The undo window cannot survive the page, so a hidden or unloading document
+// commits everything still pending with a request that outlives it.
+function flushPendingDeletesOnUnload(): void {
+  for (const [paperId, timer] of pendingDeletes) {
+    clearTimeout(timer);
+    void fetch("/papers/" + encodeURIComponent(paperId), { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+  pendingDeletes.clear();
 }
 function requestFocus(paperId: string, meta?: PaperSummary): void {
   if (paperId === focusedId) {
@@ -610,6 +658,7 @@ function requestFocus(paperId: string, meta?: PaperSummary): void {
   focusPaper(paperId, meta);
 }
 async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
+  flushPendingDeletes(); // navigating away supersedes the undo window
   focusedId = paperId;
   try {
     localStorage.setItem("sciquery.read.paper", paperId);
@@ -799,6 +848,28 @@ function onIntersect(entries: IntersectionObserverEntry[]): void {
     if (entry.isIntersecting && entry.target instanceof HTMLDivElement) renderPage(entry.target as PageWrapper);
   }
 }
+// A cancelled render is zoom churn, not a failure — only a real one earns the
+// inline retry state.
+function renderCancelled(error: unknown): boolean {
+  const name = record(error)?.name;
+  return name === "RenderingCancelledException" || name === "AbortError";
+}
+// Quiet, in-place failure: the page keeps its slot in the scroll and offers to
+// try again, rather than sitting blank with no explanation.
+function pageFailed(wrapper: PageWrapper): void {
+  wrapper.__rendered = false;
+  wrapper.querySelector(".page-fail")?.remove();
+  const box = el(
+    '<div class="page-fail"><span class="mono">page ' +
+      wrapper.__page +
+      ' failed to render</span><button type="button" class="retry">retry</button></div>',
+  );
+  box.querySelector<HTMLButtonElement>(".retry")?.addEventListener("click", () => {
+    box.remove();
+    void renderPage(wrapper);
+  });
+  wrapper.appendChild(box);
+}
 async function renderPage(wrapper: PageWrapper): Promise<void> {
   if (wrapper.__rendered || !pdfDoc) return;
   wrapper.__rendered = true;
@@ -807,7 +878,8 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
   let page: PdfPage;
   try {
     page = await pdfDoc.getPage(n);
-  } catch {
+  } catch (error) {
+    if (seq === renderSeq && !renderCancelled(error)) pageFailed(wrapper);
     return;
   }
   if (seq !== renderSeq) return;
@@ -831,13 +903,20 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
   renderTasks.add(task);
   try {
     await task.promise;
-  } catch {
-    return; // cancelled (zoom churn) or failed — either way, drop this page
+  } catch (error) {
+    if (seq === renderSeq && !renderCancelled(error)) pageFailed(wrapper);
+    return;
   } finally {
     renderTasks.delete(task);
   }
   if (seq !== renderSeq) return;
+  // Swap: the stale, CSS-stretched canvas a zoom left behind only disappears
+  // once its sharp replacement is in the DOM, so the page never goes blank.
+  const stale = wrapper.querySelector("canvas");
   wrapper.appendChild(canvas);
+  stale?.remove();
+  wrapper.querySelector(".page-fail")?.remove();
+  wrapper.classList.remove("layer-failed");
   // Link annotations: citations, cross-references, external URLs. Rebuilt with
   // the page, so zoom and resize never leave a stale hitbox behind.
   const doc = pdfDoc;
@@ -847,7 +926,8 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
       if (seq !== renderSeq) return;
       if (links) wrapper.appendChild(links);
     } catch {
-      /* links unavailable; the page still renders */
+      // Links unavailable; the page image still reads. Marked, not surfaced.
+      wrapper.classList.add("layer-failed");
     }
   }
   // Text layer for selection.
@@ -864,18 +944,71 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
     if (seq !== renderSeq) return;
     wrapper.appendChild(textDiv);
   } catch {
-    /* selection unavailable; the page still renders */
+    // Selection unavailable; the page image still reads. Marked, not surfaced.
+    wrapper.classList.add("layer-failed");
   }
+}
+// Zoom in two beats. First every wrapper — and whatever canvas it already
+// holds — is restyled to the new size, so the pages resize under the cursor
+// with no repaint at all. Then the visible ones re-render sharp and swap in.
+// Blurry-then-sharp; never blank-then-sharp.
+function stretchPages(ratio: number): void {
+  for (const wrapper of pageWrappers) {
+    const width = Math.round(Number.parseFloat(wrapper.style.width) * ratio);
+    const height = Math.round(Number.parseFloat(wrapper.style.height) * ratio);
+    wrapper.style.width = width + "px";
+    wrapper.style.height = height + "px";
+    const canvas = wrapper.querySelector("canvas");
+    if (canvas) {
+      canvas.style.width = width + "px";
+      canvas.style.height = height + "px";
+    }
+    // Hitboxes and selection rects do not survive a stretch, so drop them
+    // now; renderPage rebuilds both at the new scale.
+    wrapper.querySelector(".linkLayer")?.remove();
+    wrapper.querySelector(".textLayer")?.remove();
+  }
+}
+// Re-observing the same wrappers replays an initial intersection entry for
+// each, which is what puts the visible pages at the front of the render queue.
+function requeuePages(): void {
+  const seq = ++renderSeq;
+  cancelRenderTasks();
+  const scrollEl = $("pdf-scroll");
+  // Same 600px lookahead the observer uses, so "worth keeping" and "about to
+  // be re-rendered" describe the same set of pages.
+  const top = scrollEl.scrollTop - 600;
+  const bottom = scrollEl.scrollTop + scrollEl.clientHeight + 600;
+  // Only the pages near the viewport are worth keeping a stale bitmap for; the
+  // rest go back to being plain placeholders. Collected first, removed after,
+  // so measuring hundreds of pages never interleaves reads with writes.
+  const drop: Element[] = [];
+  for (const wrapper of pageWrappers) {
+    wrapper.__rendered = false;
+    wrapper.__seq = seq;
+    if (wrapper.offsetTop + wrapper.offsetHeight < top || wrapper.offsetTop > bottom) {
+      const canvas = wrapper.querySelector("canvas");
+      if (canvas) drop.push(canvas);
+    }
+  }
+  for (const canvas of drop) canvas.remove();
+  if (!observer) return;
+  observer.disconnect();
+  for (const wrapper of pageWrappers) observer.observe(wrapper);
 }
 function rescale(newScale: number, keepFit: boolean): void {
   if (!pdfDoc) return;
-  currentScale = Math.min(3, Math.max(0.3, newScale));
   fitMode = !!keepFit;
+  const scale = Math.min(3, Math.max(0.3, newScale));
+  const ratio = scale / currentScale;
+  if (Math.abs(ratio - 1) < 0.001) return; // a fit that changes nothing
+  currentScale = scale;
   const scrollEl = $("pdf-scroll");
   const anchor = currentPage();
-  buildPages();
+  stretchPages(ratio);
   const target = pageWrappers[anchor - 1];
   if (target) scrollEl.scrollTop = target.offsetTop - 18;
+  requeuePages();
 }
 function currentPage(): number {
   const scrollEl = $("pdf-scroll");
@@ -1549,7 +1682,7 @@ export function openPaper(paperId: string): void {
 export function init() {
   $<HTMLInputElement>("lib-search").addEventListener(
     "input",
-    debounce(() => loadLibrary($<HTMLInputElement>("lib-search").value.trim()), 220),
+    debounce(() => loadLibrary(libraryQuery()), 220),
   );
   document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
     button.addEventListener("click", () => {
@@ -1561,7 +1694,7 @@ export function init() {
   wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
     forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
     libraryLoaded = true;
-    loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    loadLibrary(libraryQuery());
     // Route through requestFocus so an in-flight chat stream is confirmed or
     // aborted, never orphaned. Same-paper uploads just reload the fresh PDF.
     if (data.paper_id === focusedId) loadPdf(data.paper_id);
@@ -1638,6 +1771,10 @@ export function init() {
   syncLibToggle();
   narrowMq.addEventListener("change", syncLibToggle);
   $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
+  window.addEventListener("pagehide", flushPendingDeletesOnUnload);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushPendingDeletesOnUnload();
+  });
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
 export function preloadLibrary(): Promise<PaperSummary[]> {
