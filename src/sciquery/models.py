@@ -88,6 +88,10 @@ class Conversation(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     paper_id: Mapped[str | None] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    # Multi-paper comparison scope: the 2-3 papers a comparison conversation is
+    # pinned to. Mutually exclusive with paper_id — a comparison is corpus-wide
+    # in the sense that no single paper owns it, with a declared focus instead.
+    paper_ids: Mapped[list | None] = mapped_column(JSON)
     title: Mapped[str] = mapped_column(String(80), default="New conversation")
     pi_session_id: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())

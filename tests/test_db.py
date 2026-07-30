@@ -274,6 +274,20 @@ def test_add_missing_sqlite_columns_marks_legacy_papers_unread(tmp_path: Path) -
     assert row == ("unread", None)
 
 
+def test_add_missing_sqlite_columns_leaves_legacy_conversations_unscoped(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-conversations.db"
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE conversations (id VARCHAR PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO conversations (id) VALUES ('c1')"))
+
+    db_module._add_missing_sqlite_columns(engine)
+
+    # A pre-existing conversation is not a comparison, which a NULL already says.
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT paper_ids FROM conversations")).one() == (None,)
+
+
 def test_init_db_is_idempotent_across_calls(fresh_db: Settings) -> None:
     engine1 = db_module.init_db(fresh_db)
     engine2 = db_module.init_db(fresh_db)

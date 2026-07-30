@@ -134,8 +134,10 @@
 
         <section class="ask-chat" id="ask-chat" aria-label="Chat across the corpus">
           <div class="chat-head">
-            <span class="pane-label">Across the corpus</span>
+            <span class="pane-label" id="ask-chat-scope">Across the corpus</span>
             <div class="chat-head-tools">
+              <button type="button" class="tool-btn" id="ask-compare-toggle"
+                      title="Chat about 2–3 chosen papers side by side">Compare papers</button>
               <div class="chat-history" id="ask-chat-history-wrap">
                 <button type="button" class="tool-btn" id="ask-chat-history"
                         aria-haspopup="true" aria-expanded="false" hidden>History</button>
@@ -144,6 +146,18 @@
               <button type="button" class="tool-btn" id="ask-chat-clear"
                       title="Start a new conversation" hidden>New</button>
             </div>
+          </div>
+          <!-- Comparison scope: pick 2–3 papers, and the conversation is pinned to them. -->
+          <div class="compare-bar" id="ask-compare-bar" hidden>
+            <span class="compare-chips" id="ask-compare-chips"></span>
+            <div class="paper-pick compare-pick" id="ask-compare-pick">
+              <input id="ask-compare-input" type="search" placeholder="Add a paper…"
+                     aria-label="Add a paper to the comparison" autocomplete="off">
+              <div class="suggest" id="ask-compare-suggest" hidden></div>
+            </div>
+            <button type="button" class="btn primary" id="ask-compare-start" disabled>Compare</button>
+            <button type="button" class="tool-btn" id="ask-compare-cancel">Cancel</button>
+            <span class="compare-note" id="ask-compare-note"></span>
           </div>
           <div class="chat-log" id="ask-chat-log" aria-live="polite"></div>
           <form class="chat-form" id="ask-chat-form">

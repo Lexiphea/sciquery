@@ -48,9 +48,11 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
 }
-interface Conversation {
+export interface Conversation {
   id: string;
   paper_id: string | null;
+  // The 2-3 papers a comparison conversation is pinned to; null otherwise.
+  paper_ids: string[] | null;
   title: string | null;
   updated_at: string;
 }
@@ -94,9 +96,16 @@ export interface ChatPanelIds {
 export interface ChatPanelConfig {
   ids: ChatPanelIds;
   // Inner markup of the .chat-empty state — the panel's one line of scope copy.
-  emptyHtml: string;
+  // A function where the copy names the scope (a comparison names its papers).
+  emptyHtml: string | ((key: string) => string);
   // The conversation scope for a panel key. null means corpus-wide.
   paperIdFor: (key: string) => string | null;
+  // The papers a comparison scope is pinned to, if this key is one. Returning
+  // 2-3 ids makes the scope's conversations comparisons rather than corpus-wide.
+  paperIdsFor?: (key: string) => string[] | null;
+  // "New" pressed in this scope. Return true to take it over — a comparison
+  // scope leaves the comparison instead of starting another one.
+  onNew?: (key: string) => boolean;
   // Older backends (and non-pi providers) can still answer the stateless
   // {paper_id, messages[]} form. Corpus-wide chat has no such form.
   statelessFallback: boolean;
@@ -133,6 +142,9 @@ function parseConversation(value: unknown): Conversation | null {
     ? {
         id: item.id,
         paper_id: typeof item.paper_id === "string" ? item.paper_id : null,
+        paper_ids: Array.isArray(item.paper_ids)
+          ? item.paper_ids.filter((id): id is string => typeof id === "string")
+          : null,
         title: typeof item.title === "string" ? item.title : null,
         updated_at: typeof item.updated_at === "string" ? item.updated_at : "",
       }
@@ -357,15 +369,16 @@ export class ChatPanel {
     return $<T>(this.config.ids[name]);
   }
 
-  private emptyState(): HTMLDivElement {
-    return el<HTMLDivElement>('<div class="chat-empty">' + this.config.emptyHtml + "</div>");
+  private emptyState(key: string): HTMLDivElement {
+    const html = typeof this.config.emptyHtml === "function" ? this.config.emptyHtml(key) : this.config.emptyHtml;
+    return el<HTMLDivElement>('<div class="chat-empty">' + html + "</div>");
   }
 
   private state(key: string): ChatState {
     let st = this.chats.get(key);
     if (!st) {
       const dom = el<HTMLDivElement>('<div class="chat-turns"></div>');
-      dom.appendChild(this.emptyState());
+      dom.appendChild(this.emptyState(key));
       st = {
         messages: [], // only maintained on the stateless code path
         dom,
@@ -381,8 +394,8 @@ export class ChatPanel {
     return st;
   }
 
-  private resetDom(st: ChatState): void {
-    st.dom.replaceChildren(this.emptyState());
+  private resetDom(key: string, st: ChatState): void {
+    st.dom.replaceChildren(this.emptyState(key));
   }
 
   // Put a scope's transcript on screen. Idempotent, so a view can call it on
@@ -517,7 +530,7 @@ export class ChatPanel {
     const st = this.state(key);
     st.dom.innerHTML = "";
     if (!messages || !messages.length) {
-      st.dom.appendChild(this.emptyState());
+      st.dom.appendChild(this.emptyState(key));
       return;
     }
     let turn: ChatTurn | null = null;
@@ -609,14 +622,26 @@ export class ChatPanel {
   // errors rethrow for the caller.
   private async createConversation(key: string, st: ChatState): Promise<string | null> {
     const paperId = this.config.paperIdFor(key);
+    // A comparison declares its papers instead of a focused one; the server
+    // rejects a body that names both.
+    const paperIds = this.config.paperIdsFor?.(key) || null;
     try {
       const conv = parseCreatedConversation(
-        await api<unknown>("/conversations", { method: "POST", body: { paper_id: paperId } }),
+        await api<unknown>("/conversations", {
+          method: "POST",
+          body: paperIds ? { paper_ids: paperIds } : { paper_id: paperId },
+        }),
       );
       persistent = true;
       st.conversationId = conv.id;
       st.conversations = [
-        { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
+        {
+          id: conv.id,
+          paper_id: paperIds ? null : paperId,
+          paper_ids: paperIds,
+          title: null,
+          updated_at: new Date().toISOString(),
+        },
         ...(st.conversations || []),
       ];
       return st.conversationId;
@@ -647,6 +672,27 @@ export class ChatPanel {
     } catch {
       return null; // transient error — the stateless form still works on a pi backend
     }
+  }
+
+  // Open a scope on a conversation of its own, rather than letting it adopt
+  // whichever conversation the scope's list already holds. A comparison scope is
+  // opened this way: the conversation *is* the scope, so hydration must not
+  // reach for the newest corpus one instead. Returns null when the server has no
+  // persistent conversations to give.
+  async startConversation(key: string): Promise<string | null> {
+    const st = this.state(key);
+    st.hydrated = true;
+    st.conversationId = null;
+    st.messages = [];
+    this.resetDom(key, st);
+    let convId: string | null = null;
+    try {
+      convId = await this.createConversation(key, st);
+    } catch {
+      convId = null;
+    }
+    if (this.active === key) this.updateHeader(key);
+    return convId;
   }
 
   private async loadConversation(key: string, convId: string): Promise<void> {
@@ -687,7 +733,7 @@ export class ChatPanel {
       else {
         st.conversationId = null;
         st.messages = [];
-        this.resetDom(st);
+        this.resetDom(key, st);
       }
     }
     this.renderHistoryMenu(key);
@@ -760,10 +806,13 @@ export class ChatPanel {
       toast("Wait for the current answer to finish.");
       return;
     }
+    // A comparison scope has nowhere to put a second conversation: "New" there
+    // means leaving the comparison, which is the caller's business.
+    if (this.config.onNew?.(key)) return;
     if (persistent === false) {
       st.messages = [];
       st.conversationId = null;
-      this.resetDom(st);
+      this.resetDom(key, st);
       this.updateHeader(key);
       return;
     }
@@ -776,7 +825,7 @@ export class ChatPanel {
     st.messages = [];
     if (!persistent) st.conversationId = null;
     if (this.active !== key) return;
-    this.resetDom(st);
+    this.resetDom(key, st);
     this.updateHeader(key);
   }
 

@@ -102,6 +102,13 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
             raise HTTPException(status_code=404, detail="Conversation not found")
         paper = session.get(Paper, conversation.paper_id) if conversation.paper_id else None
         focused_paper = _paper_dict(paper) if paper is not None else None
+        # A comparison conversation names its papers up front. One since deleted
+        # simply drops out of the roster; the rest still compare.
+        compared_papers = [
+            _paper_dict(compared)
+            for paper_id in conversation.paper_ids or []
+            if (compared := session.get(Paper, paper_id)) is not None
+        ]
     if not _pi_chat_enabled(state.settings):
         raise HTTPException(status_code=400, detail="Persistent conversations require pi chat")
 
@@ -113,6 +120,7 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
         pi_chat=state.pi_rpc_chat,
         source_registry=state.chat_source_registry,
         session_factory=state.session_factory,
+        compared_papers=compared_papers or None,
     )
     return StreamingResponse(
         (sse_event(event, payload) async for event, payload in events),
