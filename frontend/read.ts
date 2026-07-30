@@ -1081,6 +1081,13 @@ function renderStoredSteps(turn: ChatTurn, steps: StoredStep[] = []): void {
   wrap.appendChild(det);
   turn.appendChild(wrap);
 }
+// A stored question whose assistant reply is missing or empty — the model
+// returned nothing, and the turn was persisted anyway. Give it the same inline
+// error affordance the live path uses rather than letting it dangle silently.
+function unansweredTurn(paperId: string, turn: ChatTurn): void {
+  turn.__conv = chatState(paperId).conversationId;
+  chatError(turn, "No answer was recorded for this question.", () => runChatTurn(paperId, turn));
+}
 // Rebuild the panel from a stored transcript (ordered user/assistant messages).
 function renderTranscript(paperId: string, messages: StoredMessage[]): void {
   const st = chatState(paperId);
@@ -1092,7 +1099,9 @@ function renderTranscript(paperId: string, messages: StoredMessage[]): void {
   let turn: ChatTurn | null = null;
   for (const m of messages) {
     if (m.role === "user") {
+      if (turn) unansweredTurn(paperId, turn); // the previous question never got a reply
       turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
+      turn.__msg = m.text;
       st.dom.appendChild(turn);
     } else if (m.role === "assistant") {
       if (!turn) {
@@ -1100,17 +1109,21 @@ function renderTranscript(paperId: string, messages: StoredMessage[]): void {
         st.dom.appendChild(turn);
       }
       if (Array.isArray(m.steps_summary) && m.steps_summary.length) renderStoredSteps(turn, m.steps_summary);
-      renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
+      if (m.text.trim()) renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
+      else unansweredTurn(paperId, turn);
       turn = null;
     }
   }
+  if (turn) unansweredTurn(paperId, turn);
   if (focusedId === paperId) {
     const log = $("chat-log");
     log.scrollTop = log.scrollHeight;
   }
 }
+// Empty stored messages (a turn the model never answered) are dropped: the
+// stateless endpoint rejects blank content, so replaying them would 422.
 function statelessFrom(messages: StoredMessage[]): ChatMessage[] {
-  return (messages || []).map((m) => ({ role: m.role, content: m.text }));
+  return (messages || []).filter((m) => m.text.trim()).map((m) => ({ role: m.role, content: m.text }));
 }
 // On focus, load the paper's most recent conversation and render its
 // transcript. Runs once per paper; silently disables persistence if the
@@ -1326,13 +1339,29 @@ async function startNewConversation() {
   resetChatDom(st);
   updateChatHeader(paperId);
 }
+// The ask button doubles as the stop control: a dead, disabled button through
+// the one stretch where the reader might want to interrupt is the wrong
+// affordance. Streaming turns it into a red-outlined "Stop".
+function setChatSendMode(streaming: boolean): void {
+  const btn = $<HTMLButtonElement>("chat-send");
+  btn.disabled = false;
+  btn.textContent = streaming ? "Stop" : "Ask";
+  btn.classList.toggle("primary", !streaming);
+  btn.classList.toggle("stop", streaming);
+  btn.title = streaming ? "Stop generating" : "";
+}
+// Abort the live stream; runChatTurn settles whatever text already arrived.
+function stopChat(): void {
+  const st = focusedId ? chats.get(focusedId) : null;
+  st?.controller?.abort();
+}
 async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
   const st = chatState(paperId);
   const log = $("chat-log");
   const wl = new Worklog(turn);
   st.streaming = true;
   st.controller = new AbortController();
-  $<HTMLButtonElement>("chat-send").disabled = true;
+  setChatSendMode(true);
   let answered = false;
   let streamError: unknown = null;
   let streamingAnswer: HTMLDivElement | null = null;
@@ -1403,18 +1432,24 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
             streamingAnswer = null;
             streamError = new Error("The server sent a malformed answer payload.");
           } else {
-            answered = true;
-            if (!convId) st.messages.push({ role: "assistant", content: data.text });
-            const follow = atBottom();
-            // Settle the streamed text in place: same element, now re-rendered
-            // with the citations resolved and its chips wired up.
-            renderChatAnswer(
-              turn,
-              { text: data.text, citations: data.citations, sources: data.sources },
-              streamingAnswer,
-            );
-            streamingAnswer = null;
-            if (follow) log.scrollTop = log.scrollHeight;
+            // A final answer can arrive empty even though the stream closed
+            // cleanly. Keep whatever the deltas already put on screen; if there
+            // is nothing at all, leave `answered` false so the turn settles into
+            // the inline error state below instead of an invisible bubble.
+            const text = data.text.trim() ? data.text : answerText;
+            if (!text.trim()) {
+              streamingAnswer?.remove();
+              streamingAnswer = null;
+            } else {
+              answered = true;
+              if (!convId) st.messages.push({ role: "assistant", content: text });
+              const follow = atBottom();
+              // Settle the streamed text in place: same element, now re-rendered
+              // with the citations resolved and its chips wired up.
+              renderChatAnswer(turn, { text, citations: data.citations, sources: data.sources }, streamingAnswer);
+              streamingAnswer = null;
+              if (follow) log.scrollTop = log.scrollHeight;
+            }
           }
         } else if (event === "error") {
           streamingAnswer?.remove();
@@ -1433,7 +1468,7 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
   // live class so its unresolved citation chips stop inviting a click.
   turn.querySelector(".turn-a.streaming")?.classList.remove("streaming");
   const followEnd = atBottom();
-  $<HTMLButtonElement>("chat-send").disabled = false;
+  setChatSendMode(false);
   if (answered && !streamError) {
     wl.done();
   } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError && streamError.status === 404) {
@@ -1461,8 +1496,12 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
     return runChatTurn(paperId, turn);
   } else {
     wl.fail();
-    const msg = streamError ? friendlyStreamError(streamError) : "The stream ended without an answer.";
-    if (!(streamError instanceof DOMException && streamError.name === "AbortError")) {
+    // A stop that landed after some prose needs no notice — the text is the
+    // receipt. Every other ending, including a stop that beat the first token,
+    // must leave the question with a visible state and a way to retry.
+    const aborted = streamError instanceof DOMException && streamError.name === "AbortError";
+    if (!aborted || !turn.querySelector(".turn-a")) {
+      const msg = streamError ? friendlyStreamError(streamError) : "The model returned no answer.";
       chatError(turn, msg, () => runChatTurn(paperId, turn));
     }
   }
@@ -1498,7 +1537,7 @@ async function sendChat() {
   } finally {
     if (!st.controller) {
       st.streaming = false;
-      $<HTMLButtonElement>("chat-send").disabled = false;
+      setChatSendMode(false);
     }
   }
 }
@@ -1571,7 +1610,20 @@ export function init() {
     e.preventDefault();
     sendChat();
   });
+  // In stop mode the click must not reach the form, or the submit handler would
+  // toast "still streaming" at the very reader who just asked it to stop.
+  $("chat-send").addEventListener("click", (e) => {
+    const st = focusedId ? chats.get(focusedId) : null;
+    if (!st?.controller) return;
+    e.preventDefault();
+    stopChat();
+  });
   $("chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && focusedId && chats.get(focusedId)?.controller) {
+      e.preventDefault();
+      stopChat();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendChat();

@@ -165,6 +165,13 @@ main { flex: 1; min-height: 0; display: flex; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.ghost { border-color: var(--hair-strong); color: var(--ink); background: transparent; }
 .btn.ghost:hover { border-color: var(--faint); background: var(--well); }
+/* Interrupt, not a primary action: the accent outlines it instead of filling it,
+   so the button reads as a way out of the stream rather than deeper into it. */
+.btn.stop {
+  border-color: var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.btn.stop:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .btn:disabled { opacity: 0.45; cursor: default; filter: none; }
 
 .tool-btn {
@@ -306,6 +313,19 @@ button.xref:hover, button.jumplink:hover, .xref.linky:hover { text-decoration: u
 @keyframes worklog-ellipsis {
   0% { width: 0; }
   100% { width: 1.4em; }
+}
+/* Flavour text, a rank below the real stage line above it: the marginal hand
+   in the gutter, never the status itself. */
+.worklog-whim {
+  padding-left: 12px;
+  font-family: var(--serif); font-size: 11.5px; font-style: italic; line-height: 1.6;
+  color: var(--faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  animation: whim-in 0.5s ease-out;
+}
+@keyframes whim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 details.marginalia { margin: 4px 0; }
@@ -1063,6 +1083,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   .gnode, .gnode circle, .gnode text, .glink, .cluster-hull, .hull-labels .hlab,
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }
   .worklog-line .cursor::after { animation: none; width: auto; }
+  .worklog-whim { animation: none; }
   .spinner { animation-duration: 1.6s; }
   .progress-fill { background-image: none; animation: none; transition: none; }
   .pdf-page.flash, .source-row.flash { animation: none; }
