@@ -100,6 +100,8 @@ class SynthesizeRequest(BaseModel):
     max_hops: int = 2
     year_min: int | None = None
     year_max: int | None = None
+    venue: str | None = None
+    categories: list[str] | None = None
     include_citation_contexts: bool = True
     output_format: str = "markdown"
 

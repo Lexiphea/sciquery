@@ -483,6 +483,8 @@ def _retrieve_items_with_diagnostics(
             source=None,
             year_min=request.year_min,
             year_max=request.year_max,
+            venue=request.venue,
+            categories=request.categories,
         ),
         max_hops=request.max_hops,
         **_policy_kwargs(request.mode),

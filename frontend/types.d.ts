@@ -9,6 +9,7 @@ export interface PaperSummary {
   venue?: string | null;
   source?: string | null;
   doi?: string | null;
+  arxiv_id?: string | null;
 }
 
 export interface UploadResult {
