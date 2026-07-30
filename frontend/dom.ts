@@ -62,19 +62,41 @@ export function debounce<TArgs extends unknown[]>(fn: (...args: TArgs) => void, 
   };
 }
 
+// A toast may carry one action — the undo affordance that lets a destructive
+// gesture skip its confirm dialog. Showing a new toast retires the old one, so
+// the action must be idempotent from the caller's side.
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-export function toast(msg: string): void {
+export function dismissToast(): void {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = null;
   const node = $("toast");
-  node.textContent = msg;
+  node.classList.remove("show");
+  setTimeout(() => {
+    if (!node.classList.contains("show")) node.hidden = true;
+  }, 200);
+}
+export function toast(msg: string, action?: ToastAction, ms = 3400): void {
+  const node = $("toast");
+  node.replaceChildren(el('<span class="toast-msg">' + esc(msg) + "</span>"));
+  node.classList.toggle("has-action", !!action);
+  if (action) {
+    const button = el<HTMLButtonElement>(
+      '<button type="button" class="toast-action">' + esc(action.label) + "</button>",
+    );
+    button.addEventListener("click", () => {
+      dismissToast();
+      action.run();
+    });
+    node.appendChild(button);
+  }
   node.hidden = false;
   requestAnimationFrame(() => node.classList.add("show"));
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    node.classList.remove("show");
-    setTimeout(() => {
-      node.hidden = true;
-    }, 200);
-  }, 3400);
+  toastTimer = setTimeout(dismissToast, ms);
 }
 
 // One scrim shared by the drawer and the narrow-width overlays. The most
