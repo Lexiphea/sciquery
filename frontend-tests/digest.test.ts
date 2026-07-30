@@ -122,11 +122,65 @@ it("accepting a candidate keeps the row and marks it added to the library", asyn
 
   const row = $('.dg-row[data-id="d1"]');
   expect(row.classList.contains("accepted")).toBe(true);
-  expect(row.querySelector(".dg-added")?.textContent).toBe("added to library");
+  expect(row.querySelector(".dg-added > span")?.textContent).toBe("added to library");
   expect(row.querySelector(".dg-actions")).toBeNull();
   // The row stays; only the review count drops.
   expect(all(".dg-row").length).toBe(2);
   expect($("#digest-badge").textContent).toBe("1");
+});
+
+it("an accepted row jumps into the reader and gets out of the way", async () => {
+  routes({
+    [PENDING_PATH]: () => json(queue()),
+    "POST /digest/d1/accept": () => json({ ...ITEMS[0], status: "accepted", paper_id: "p9" }),
+  });
+  const { on } = await import("../frontend/bus.js");
+  const { scrim } = await import("../frontend/dom.js");
+  const opened: string[] = [];
+  on("open-reader", (paperId) => opened.push(paperId));
+  await openDigest();
+
+  $<HTMLButtonElement>('.dg-row[data-id="d1"] .dg-accept').click();
+  await flush();
+
+  const open = $<HTMLButtonElement>('.dg-row[data-id="d1"] .dg-open');
+  expect(open.textContent).toBe("open in reader");
+  open.click();
+  expect(opened).toEqual(["p9"]);
+  // The panel sits on the shared scrim, so it has to step aside for the reader.
+  expect(scrim.depth).toBe(0);
+  expect($("#digest-open").getAttribute("aria-expanded")).toBe("false");
+});
+
+it("a queue read back with a decided item offers the same way in", async () => {
+  const already = { ...ITEMS[0], id: "d3", status: "accepted", paper_id: "p7" };
+  routes({ [PENDING_PATH]: () => json(queue([already, ITEMS[1]])) });
+  const { on } = await import("../frontend/bus.js");
+  const opened: string[] = [];
+  on("open-reader", (paperId) => opened.push(paperId));
+  await openDigest();
+
+  const row = $('.dg-row[data-id="d3"]');
+  expect(row.classList.contains("accepted")).toBe(true);
+  expect(row.querySelector(".dg-actions")).toBeNull();
+  $<HTMLButtonElement>('.dg-row[data-id="d3"] .dg-open').click();
+  expect(opened).toEqual(["p7"]);
+  // A pending row is untouched by any of this.
+  expect(document.querySelector('.dg-row[data-id="d2"] .dg-accept')).not.toBeNull();
+});
+
+it("an accepted row without a paper id stays a note and nothing more", async () => {
+  routes({
+    [PENDING_PATH]: () => json(queue()),
+    "POST /digest/d1/accept": () => json({ ...ITEMS[0], status: "accepted", paper_id: null }),
+  });
+  await openDigest();
+
+  $<HTMLButtonElement>('.dg-row[data-id="d1"] .dg-accept').click();
+  await flush();
+
+  expect($('.dg-row[data-id="d1"] .dg-added')).not.toBeNull();
+  expect(document.querySelector('.dg-row[data-id="d1"] .dg-open')).toBeNull();
 });
 
 it("dismissing a candidate removes its row and leaves the rest reviewable", async () => {
