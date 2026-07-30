@@ -1,7 +1,13 @@
 /* SciQuery — "the interactive preprint"
-   Palette: paper white + ink, arXiv red accent, hyperref-style semantic links
-   (green = jump inside the focused document, blue = elsewhere in the corpus,
-   red = external). Serif = STIX Two Text; chrome = system sans; data = mono. */
+   Palette anchors: #EAEAEA alabaster, #CBC5EA periwinkle, #73628A vintage
+   lavender, #313D5A twilight indigo, #183642 jet (a deep teal-navy). Light =
+   alabaster surfaces under jet ink with a lavender accent; dark = a jet desk
+   with indigo elevations, alabaster ink and a periwinkle accent. Everything
+   else here is a tint or shade of those five.
+   Hyperref-style semantic links keep their three-way distinction, restated in
+   the new hues: teal = jump inside the focused document, indigo = elsewhere in
+   the corpus, lavender = external / actions.
+   Serif = STIX Two Text; chrome = system sans; data = mono. */
 
 @font-face {
   font-family: "STIX Two Text";
@@ -21,71 +27,101 @@
 :root {
   color-scheme: light dark;
 
-  --paper: #fcfbf8;
-  --well: #f2f0e8;          /* inset surfaces: pdf desk, inputs, code */
+  --paper: #f7f8fa;         /* alabaster lifted toward white, indigo-tinted */
+  --well: #eaeaea;          /* the alabaster anchor: pdf desk, inputs, code */
   --card: #ffffff;
-  --hair: #e4e1d8;
-  --hair-strong: #cfcbbe;
-  --ink: #1a1916;
-  --muted: #6b675f;
-  --faint: #98937f;
+  --hair: #dddce2;          /* alabaster shaded toward indigo */
+  --hair-strong: #c6c4d1;
+  /* Periwinkle wash. --well is material (an inset made of alabaster); --tint is
+     behaviour (a surface responding to the pointer or holding a selection), so
+     the two never have to fight over the same job. */
+  --tint: #efeff7;
+  --tint-strong: #e9e8f5;
+  --ink: #183642;           /* jet */
+  --muted: #313d5a;         /* twilight indigo */
+  --faint: #6d6480;         /* lavender desaturated — still AA on paper & well */
 
-  --accent: #b31b1b;        /* arXiv red: primary actions, active nav, external links */
-  --accent-ink: #fdfcf9;
-  --jump: #0e7a5f;          /* internal jumps within the focused PDF */
-  --link: #1b4fb3;          /* corpus links: other papers in SciQuery */
+  --accent: #73628a;        /* vintage lavender: primary actions, active nav, external */
+  --accent-ink: #f7f8fa;
+  --jump: #0b706a;          /* jet's teal pushed green: jumps inside the PDF */
+  --link: #3c57b3;          /* twilight indigo brightened: papers in the corpus */
 
   --ok: var(--jump);
-  --warn: #9a6a14;
-  --bad: var(--accent);
+  --warn: #826426;          /* the palette's saturation register, gold side */
+  --bad: #9d324d;           /* ditto, rose side — plum-red, not signal red */
 
-  --cluster-0: #4f7396;
-  --cluster-1: #7a8748;
-  --cluster-2: #ad841f;
-  --cluster-3: #ab5d3e;
-  --cluster-4: #3f8d80;
-  --cluster-5: #9a6580;
-  --cluster-6: #857462;
-  --cluster-7: #a34d5e;
+  /* Categorical cluster ramp: eight steps around the cool arc from the jet's
+     teal through indigo, periwinkle and lavender out to rose, plus one gold to
+     break the loop. Lightness alternates dark/light so the set survives
+     desaturation as far as a single-family palette allows. */
+  --cluster-0: #1c5c69;
+  --cluster-1: #7b98b5;
+  --cluster-2: #545faa;
+  --cluster-3: #aba0c7;
+  --cluster-4: #82579b;
+  --cluster-5: #b78bb2;
+  --cluster-6: #9e4163;
+  --cluster-7: #a78747;
+
+  /* Halo painted behind graph label glyphs so they survive crossing a node or
+     an edge bundle. On paper it is just the paper. */
+  --graph-halo: var(--paper);
 
   --serif: "STIX Two Text", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 
-  --shadow-page: 0 1px 2px rgba(26, 25, 22, 0.12), 0 4px 14px rgba(26, 25, 22, 0.08);
-  --shadow-float: 0 10px 34px rgba(26, 25, 22, 0.16);
+  --shadow-page: 0 1px 2px rgba(24, 54, 66, 0.14), 0 4px 14px rgba(24, 54, 66, 0.10);
+  --shadow-float: 0 10px 34px rgba(24, 54, 66, 0.18);
+
+  /* Motion: paper settling onto a desk. Short, decelerating, never springy.
+     Everything that moves uses these two durations; see the motion section. */
+  --dur-1: 120ms;           /* acknowledgements: menus, scrim, hovers */
+  --dur-2: 180ms;           /* surfaces arriving: drawer, panels, cards, views */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* reading lamp */
-    --paper: #191713;
-    --well: #211f1a;
-    --card: #211f1a;
-    --hair: #322e26;
-    --hair-strong: #48432f;
-    --ink: #e9e4d8;
-    --muted: #a49c8a;
-    --faint: #776f5e;
+    /* Night: the jet anchor becomes the material. The desk is jet deepened, the
+       inset well is the anchor itself, and anything that lifts off the desk
+       (menus, cards, dialogs) lifts into twilight indigo. */
+    --paper: #12262f;
+    --well: #183642;
+    --card: #2d3655;
+    /* Halfway between the jet desk and the indigo elevations, so one hairline
+       hue reads correctly on both. */
+    --hair: #2f4356;
+    --hair-strong: #445a72;
+    --tint: #1b2e38;
+    --tint-strong: #263744;
+    --ink: #eaeaea;           /* alabaster */
+    --muted: #a9afc3;
+    --faint: #9ba1b2;
 
-    --accent: #e0604f;
-    --accent-ink: #191713;
-    --jump: #45b592;
-    --link: #82a7ec;
+    --accent: #cbc5ea;        /* periwinkle: lavender has no contrast down here */
+    --accent-ink: #16303c;
+    --jump: #58cfb7;
+    --link: #8ba3e6;
 
-    --warn: #d1a04a;
+    --warn: #dfb656;
+    --bad: #e48d9e;
 
-    --cluster-0: #7d9dc0;
-    --cluster-1: #a3b077;
-    --cluster-2: #d0a94e;
-    --cluster-3: #cd8666;
-    --cluster-4: #6cb3a6;
-    --cluster-5: #bd8fa8;
-    --cluster-6: #a8977f;
-    --cluster-7: #c97e8d;
+    --cluster-0: #2f94a6;
+    --cluster-1: #9cc2e4;
+    --cluster-2: #6e80d4;
+    --cluster-3: #bfafea;
+    --cluster-4: #a470c4;
+    --cluster-5: #dda8d6;
+    --cluster-6: #ce6e8c;
+    --cluster-7: #d9ba82;
 
-    --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
-    --shadow-float: 0 12px 38px rgba(0, 0, 0, 0.55);
+    /* Darker than the canvas: a halo the colour of --paper leaves label ink
+       muddy where it crosses a node fill under lamplight. */
+    --graph-halo: #0d1b23;
+
+    --shadow-page: 0 1px 3px rgba(3, 10, 13, 0.55), 0 6px 20px rgba(3, 10, 13, 0.4);
+    --shadow-float: 0 12px 38px rgba(3, 10, 13, 0.6);
   }
 }
 
@@ -113,7 +149,11 @@ a.ext { color: var(--accent); }
 .mono { font-family: var(--mono); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-::selection { background: color-mix(in srgb, var(--link) 25%, transparent); }
+/* Selection: the corpus-link indigo (already brightened for the dark theme) at
+   just over a quarter strength — 1.52:1 against --paper in light, 1.69:1 in
+   dark, with --ink still ~8:1 on top of the wash in both. A tint-strength wash
+   composited to 1.11:1 / 1.20:1 and read as nothing. */
+::selection { background: color-mix(in srgb, var(--link) 28%, transparent); }
 
 /* ---------- topbar ---------- */
 
@@ -164,8 +204,30 @@ main { flex: 1; min-height: 0; display: flex; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.ghost { border-color: var(--hair-strong); color: var(--ink); background: transparent; }
-.btn.ghost:hover { border-color: var(--faint); background: var(--well); }
+.btn.ghost:hover { border-color: var(--faint); background: var(--tint); }
+.btn.danger { background: var(--bad); color: var(--accent-ink); }
+.btn.danger:hover { filter: brightness(1.08); }
+/* Interrupt, not a primary action: the accent outlines it instead of filling it,
+   so the button reads as a way out of the stream rather than deeper into it. */
+.btn.stop {
+  border-color: var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.btn.stop:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+/* Ask and Search each show their own busy state, so one running flow never
+   makes the other look unavailable. */
+.btn.busy { opacity: 0.7; }
+.btn.busy::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px;
+  border: 1.5px solid color-mix(in srgb, currentcolor 30%, transparent); border-top-color: currentcolor;
+  border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+.quiet-cancel {
+  margin-left: 10px; font-family: var(--mono); font-size: 11px; color: var(--faint);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.quiet-cancel:hover { color: var(--accent); }
 
 .tool-btn {
   display: inline-flex; align-items: center; justify-content: center;
@@ -180,7 +242,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .seg button { padding: 5px 12px; font-size: 12.5px; color: var(--muted); border-left: 1px solid var(--hair); }
 .seg button:first-child { border-left: 0; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
-.seg button:not([aria-pressed="true"]):hover { background: var(--well); color: var(--ink); }
+.seg button:not([aria-pressed="true"]):hover { background: var(--tint); color: var(--ink); }
 
 input[type="search"], input[type="text"], input[type="number"], select, textarea {
   background: var(--well);
@@ -213,19 +275,29 @@ select { cursor: pointer; }
 .dropzone.dragging strong, .dropzone:hover strong { color: var(--accent); }
 .dropzone.uploading { cursor: wait; opacity: 0.6; }
 
-/* Ingestion progress: the fill width is driven per stage from upload.ts. */
-.progress {
-  margin-top: 6px; height: 3px; overflow: hidden;
-  background: var(--hair); border-radius: 2px;
+/* Ingestion progress: one line per real SSE stage from upload.ts. States change
+   only on a server event — the shimmer on the active stage says "working", it
+   does not stand in for a percentage. */
+.stage-list { margin-top: 7px; display: flex; flex-direction: column; gap: 1px; }
+.stage {
+  display: flex; align-items: baseline; gap: 6px;
+  font-family: var(--mono); font-size: 11px; line-height: 1.55; color: var(--faint);
 }
-.progress-fill {
-  display: block; width: 5%; height: 100%; border-radius: 2px;
-  background-color: var(--accent);
-  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-ink) 55%, transparent), transparent);
-  background-size: 45% 100%; background-repeat: no-repeat;
-  animation: progress-sheen 1.5s ease-in-out infinite;
+.stage .stage-mark { flex: none; width: 8px; text-align: center; }
+.stage[data-state="active"] { color: var(--ink); }
+.stage[data-state="active"] .stage-mark { color: var(--accent); }
+.stage[data-state="active"] .stage-name {
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 18%, transparent), transparent);
+  background-size: 55% 100%; background-repeat: no-repeat;
+  animation: stage-shimmer 1.6s ease-in-out infinite;
 }
-@keyframes progress-sheen { from { background-position: -45% 0; } to { background-position: 145% 0; } }
+.stage[data-state="done"] { color: var(--muted); }
+.stage[data-state="done"] .stage-mark { color: var(--ok); }
+.stage[data-state="skipped"] .stage-name { text-decoration: line-through; }
+.stage[data-state="failed"] { color: var(--bad); }
+.stage .stage-detail { color: var(--muted); }
+.stage .stage-detail::before { content: "— "; }
+@keyframes stage-shimmer { from { background-position: -55% 0; } to { background-position: 155% 0; } }
 
 details.fold { margin-top: 12px; }
 details.fold > summary {
@@ -250,7 +322,7 @@ details.fold[open] > summary::before { transform: rotate(90deg); }
   border-bottom: 1px solid var(--hair);
 }
 .suggest button:last-child { border-bottom: 0; }
-.suggest button:hover, .suggest button.active { background: var(--well); }
+.suggest button:hover, .suggest button.active { background: var(--tint); }
 .suggest .sg-title { font-family: var(--serif); font-size: 13px; }
 .suggest .sg-sub { display: block; color: var(--faint); font-size: 11px; margin-top: 1px; }
 .suggest .sg-empty { padding: 10px 12px; font-size: 12px; color: var(--faint); }
@@ -261,6 +333,18 @@ details.fold[open] > summary::before { transform: rotate(90deg); }
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Loading idiom 1 of 2 — the only spinner line in the app. One size, one voice,
+   used for stage-like waits whose result has no shape yet (a pdf opening, a
+   graph building, a search ranking). Idiom 2 is .skeleton-block.
+   No justify-content: the host decides — reader-state and graph-state already
+   centre their children, the ask result region reads left-aligned. */
+.busy-line {
+  display: flex; align-items: center; gap: 7px;
+  font-family: var(--mono); font-size: 12px; color: var(--muted);
+}
+.busy-line .spinner { flex: none; margin-right: 0; }
+.busy-line .quiet-cancel { margin-left: 3px; }
 
 /* ---------- semantic links & citation chips ---------- */
 
@@ -307,6 +391,19 @@ button.xref:hover, button.jumplink:hover, .xref.linky:hover { text-decoration: u
   0% { width: 0; }
   100% { width: 1.4em; }
 }
+/* Flavour text, a rank below the real stage line above it: the marginal hand
+   in the gutter, never the status itself. */
+.worklog-whim {
+  padding-left: 12px;
+  font-family: var(--serif); font-size: 11.5px; font-style: italic; line-height: 1.6;
+  color: var(--faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  animation: whim-in 0.5s ease-out;
+}
+@keyframes whim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 details.marginalia { margin: 4px 0; }
 details.marginalia > summary {
@@ -326,7 +423,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   font-family: var(--sans); font-size: 11.5px; color: var(--faint);
 }
 
-/* passages returned by search_paper: green internal jumps */
+/* passages returned by search_paper: teal internal jumps */
 .passage-row {
   display: block; width: 100%; text-align: left;
   margin-top: 4px; padding: 4px 6px 4px 8px;
@@ -336,7 +433,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .passage-row:hover { background: color-mix(in srgb, var(--jump) 7%, transparent); }
 .passage-row .p-loc { font-family: var(--mono); color: var(--jump); margin-right: 6px; }
 
-/* papers returned by search_corpus: blue corpus cards */
+/* papers returned by search_corpus: indigo corpus cards */
 .corpus-card {
   display: block;
   margin-top: 5px; padding: 6px 8px;
@@ -375,14 +472,46 @@ details.marginalia > summary:hover { color: var(--muted); }
 .lib-sort button[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
 .lib-sort button span { font-family: var(--mono); }
 .lib-sort button[aria-pressed="false"] span { display: none; }
+/* Filters and the count line are marginalia in the library head: mono, quiet,
+   and never wider than the search box they sit under. */
+.lib-filters { margin-top: 7px; }
+.lib-filters > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: inline-flex; align-items: baseline; gap: 5px;
+  font-size: 10.5px; color: var(--muted);
+}
+.lib-filters > summary::-webkit-details-marker { display: none; }
+.lib-filters > summary::before { content: "›"; color: var(--faint); font-size: 13px; line-height: 1; transition: transform 0.12s ease; }
+.lib-filters[open] > summary::before { transform: rotate(90deg); }
+.lib-filters > summary:hover { color: var(--ink); }
+.lib-filters-active { font-size: 10px; color: var(--accent); }
+.lib-filter-row { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
+.lib-filter-label {
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint);
+}
+.lib-filter-row input { width: 58px; padding: 3px 5px; font-family: var(--mono); font-size: 11px; }
+.lib-filter-row .dash { color: var(--faint); font-size: 11px; }
+.lib-count { margin-top: 7px; font-size: 11px; color: var(--faint); }
+.lib-count:empty { display: none; }
+
 .lib-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 8px; }
+/* The end of the list, not a control bar: it sits in the scroll where a reader
+   who has run out of rows is already looking. */
+.lib-more-row { display: flex; flex-direction: column; gap: 5px; padding: 10px 14px 4px; }
+.lib-more {
+  align-self: flex-start;
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  border: 1px solid var(--hair); border-radius: 4px; padding: 4px 9px; background: transparent;
+}
+.lib-more:hover { color: var(--accent); border-color: var(--hair-strong); background: var(--paper); }
+.lib-more-err { font-size: 11px; color: var(--bad); }
 .lib-item-wrap { position: relative; border-bottom: 1px solid var(--hair); }
 .lib-item {
   display: block; width: 100%; text-align: left;
   padding: 9px 42px 8px 14px;
 }
-.lib-item:hover { background: var(--well); }
-.lib-item[aria-current="true"] { background: var(--well); box-shadow: inset 2px 0 0 var(--accent); }
+.lib-item:hover { background: var(--tint); }
+.lib-item[aria-current="true"] { background: var(--tint-strong); box-shadow: inset 2px 0 0 var(--accent); }
 .lib-item-menu-button {
   position: absolute; top: 8px; right: 8px; z-index: 2;
   width: 26px; height: 26px; padding: 0; font-size: 20px; font-weight: 700; line-height: 22px;
@@ -422,15 +551,20 @@ details.marginalia > summary:hover { color: var(--muted); }
   text-decoration: none; cursor: pointer;
 }
 .paper-menu :is(button, a):last-child { border-bottom: 0; }
-.paper-menu :is(button, a):hover { background: var(--well); }
+.paper-menu :is(button, a):hover { background: var(--tint); }
+.paper-menu :is(button, a):disabled { color: var(--faint); background: transparent; cursor: default; }
+/* A re-fetch waits inside the menu that asked for it, so the gesture keeps a
+   visible home instead of vanishing into a background request. */
+.paper-menu .busy-line { padding: 7px 11px; font-size: 11px; border-top: 1px solid var(--hair); }
+.paper-menu .busy-line .spinner { width: 10px; height: 10px; }
 .paper-menu .paper-delete { color: var(--bad); }
 .paper-menu .paper-delete:hover { background: color-mix(in srgb, var(--bad) 8%, var(--paper)); }
 .paper-edit-dialog {
   width: min(520px, calc(100vw - 32px)); padding: 0;
-  color: var(--ink); background: var(--paper); border: 1px solid var(--hair-strong); border-radius: 8px;
+  color: var(--ink); background: var(--card); border: 1px solid var(--hair-strong); border-radius: 8px;
   box-shadow: var(--shadow-float);
 }
-.paper-edit-dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
+.paper-edit-dialog::backdrop { background: rgba(18, 38, 47, 0.55); }
 .paper-edit-dialog form { display: grid; gap: 14px; padding: 18px; }
 .paper-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .paper-edit-head h2 { margin: 0; font-family: var(--serif); font-size: 19px; }
@@ -438,8 +572,16 @@ details.marginalia > summary:hover { color: var(--muted); }
 .paper-edit-dialog label span { color: var(--faint); font-size: 10.5px; font-weight: 400; }
 .paper-edit-dialog input { width: 100%; }
 .paper-edit-row { display: grid; grid-template-columns: 140px 1fr; gap: 12px; }
+/* Two identifiers of equal weight, so neither field gets the narrow track. */
+.paper-edit-row.even { grid-template-columns: 1fr 1fr; }
+.paper-edit-dialog #paper-edit-arxiv { font-family: var(--mono); }
+/* One note for the pair, rather than the same hint twice. */
+.paper-edit-note { margin: -6px 0 0; font-size: 10.5px; color: var(--faint); }
 .paper-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
-@media (max-width: 520px) { .paper-edit-row { grid-template-columns: 1fr; } }
+/* The one confirmation surface, wearing the paper editor's chrome. */
+.confirm-dialog { width: min(420px, calc(100vw - 32px)); }
+.confirm-body { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+@media (max-width: 520px) { .paper-edit-row, .paper-edit-row.even { grid-template-columns: 1fr; } }
 .reader-tools { flex: none; display: flex; align-items: center; gap: 10px; }
 .page-ind { font-size: 11px; color: var(--muted); }
 
@@ -448,6 +590,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .pdf-page {
   position: relative;
   margin: 0 auto 18px;
+  /* Not a theme surface: this is the author's paper, and it is white. */
   background: #fff;
   box-shadow: var(--shadow-page);
 }
@@ -461,6 +604,19 @@ details.marginalia > summary:hover { color: var(--muted); }
   position: absolute; top: 4px; left: calc(100% + 5px);
   font-family: var(--mono); font-size: 10px; color: var(--faint);
 }
+/* A page that would not render says so where the page would have been. */
+.pdf-page .page-fail {
+  position: absolute; inset: 0; z-index: 4;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px;
+  padding: 16px; text-align: center;
+  background: var(--paper); border: 1px solid var(--hair);
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+}
+.pdf-page .page-fail .retry { font-size: 11.5px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+/* Text- and link-layer failures leave the page readable, so they stay silent.
+   The marker is for diagnosis: `document.querySelectorAll('.layer-failed')`,
+   or flip [data-debug] on <html> to see them. */
+:root[data-debug] .pdf-page.layer-failed { outline: 1px dashed var(--warn); outline-offset: 2px; }
 .pdf-page.flash { animation: page-flash 1.2s ease; }
 @keyframes page-flash {
   0%, 25% { outline: 3px solid color-mix(in srgb, var(--jump) 65%, transparent); outline-offset: 2px; }
@@ -477,11 +633,13 @@ details.marginalia > summary:hover { color: var(--muted); }
   color: transparent; position: absolute; white-space: pre;
   cursor: text; transform-origin: 0% 0%;
 }
-.textLayer ::selection { background: rgba(27, 79, 179, 0.3); }
+/* Fixed rather than themed: the rendered page under this layer is white in both
+   themes, so a selection wash tracking dark-mode --link would wash out on it. */
+.textLayer ::selection { background: rgba(60, 87, 179, 0.28); }
 
 /* PDF link annotations. Invisible until hovered — the typeset "[64]" is the
-   affordance — then the same wash the rest of the app uses for links: green
-   for a jump inside this document, red for one that leaves it. Above the text
+   affordance — then the same wash the rest of the app uses for links: teal
+   for a jump inside this document, lavender for one that leaves it. Above the text
    layer, so a citation click wins over starting a selection. */
 .linkLayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .linkLayer a {
@@ -573,7 +731,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .chat-history-menu .chat-hist-row:last-child { border-bottom: 0; }
 .chat-history-menu button { border-bottom: 0; }
 .chat-history-menu .chat-hist-open { flex: 1; min-width: 0; width: auto; }
-.chat-history-menu .chat-hist-open.active { background: var(--well); box-shadow: inset 2px 0 0 var(--accent); }
+.chat-history-menu .chat-hist-open.active { background: var(--tint-strong); box-shadow: inset 2px 0 0 var(--accent); }
 .chat-history-menu .chat-hist-open .sg-title {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -581,15 +739,82 @@ details.marginalia > summary:hover { color: var(--muted); }
   flex: none; width: 32px; padding: 0; text-align: center;
   font-size: 15px; line-height: 1; color: var(--faint);
 }
-.chat-history-menu .chat-hist-del:hover { color: var(--bad); background: var(--well); }
+.chat-history-menu .chat-hist-del:hover { color: var(--bad); background: var(--tint); }
 .chat-history-menu .empty { padding: 10px 12px; font-size: 12px; color: var(--faint); }
+
+/* ---------- READ · reading state ---------- */
+
+/* Marginalia, not a badge wall. Three states, one 5px slot in the row's left
+   gutter: filled for a paper never opened, hollow for one in progress, empty
+   for one finished — whose title steps back to faint instead. */
+.lib-item[data-reading] { position: relative; }
+.lib-item[data-reading="unread"]::before,
+.lib-item[data-reading="reading"]::before {
+  content: ""; position: absolute; left: 5px; top: 14px;
+  width: 5px; height: 5px; border-radius: 50%;
+  border: 1px solid var(--accent);
+}
+.lib-item[data-reading="unread"]::before { background: var(--accent); }
+.lib-item[data-reading="unread"] .li-title { font-weight: 600; }
+.lib-item[data-reading="read"] .li-title { color: var(--faint); }
+/* The years row sizes its inputs; the status row needs its own width so the
+   select does not stretch the fold. */
+.lib-filter-row select { padding: 3px 5px; font-size: 11px; }
+
+/* ---------- READ · section outline ---------- */
+
+/* In flow rather than over the page: the outline narrows the viewer and the
+   fitted page refits, so nothing the reader was looking at is covered up. */
+.reader-body { flex: 1; min-height: 0; display: flex; }
+.reader-body .pdf-scroll { min-width: 0; }
+.outline {
+  flex: none; width: 218px; min-width: 0;
+  display: flex; flex-direction: column;
+  background: var(--paper); border-right: 1px solid var(--hair);
+}
+.outline-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 8px 7px 12px; border-bottom: 1px solid var(--hair);
+}
+.outline-head .tool-btn { min-width: 22px; height: 22px; padding: 0 6px; font-size: 14px; line-height: 1; }
+.outline-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 10px; }
+.outline-row {
+  display: flex; align-items: baseline; gap: 8px; width: 100%;
+  padding: 5px 10px 5px 12px; text-align: left;
+  font-size: 12.5px; line-height: 1.35; color: var(--ink);
+}
+.outline-row .ol-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-row .ol-page { flex: none; font-size: 10.5px; color: var(--faint); }
+.outline-row:hover { background: var(--tint); color: var(--accent); }
+/* A section the detector could not name is still a landmark, but it is not a
+   heading — it reads as an aside. */
+.outline-row[data-unlabeled="true"] { color: var(--faint); font-style: italic; }
+.outline-row:disabled { color: var(--faint); cursor: default; background: none; }
+.outline-body .state-quiet { padding: 16px 12px; font-size: 12px; }
+.outline-body .busy-line { padding: 14px 12px; font-size: 11px; }
+@media (max-width: 860px) { .outline { width: 168px; } }
 
 /* ---------- ASK ---------- */
 
 .view-ask { overflow-y: auto; }
 .ask-col { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; }
 .ask-title { margin: 0 0 6px; font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: -0.005em; }
-.ask-lede { margin: 0 0 22px; font-size: 13.5px; color: var(--muted); max-width: 58ch; }
+.ask-lede { margin: 0 0 18px; font-size: 13.5px; color: var(--muted); max-width: 58ch; }
+.ask-mode-seg { margin: 0 0 20px; }
+
+/* The corpus conversation gets a bounded, framed surface rather than growing
+   the page: the composer stays put while the transcript scrolls, the same
+   bargain the reader's chat pane makes. Everything inside it is the shared
+   chat panel's own furniture. */
+.ask-chat {
+  display: flex; flex-direction: column;
+  height: min(64vh, 620px);
+  background: var(--card);
+  border: 1px solid var(--hair); border-radius: 8px;
+  overflow: hidden;
+}
+.ask-chat .chat-log { padding: 16px 18px 12px; }
+.ask-chat .chat-empty { padding: 14px 2px; }
 
 .ask-box { display: flex; gap: 8px; }
 .ask-box input {
@@ -611,6 +836,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .adv-grid .field > label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
 .adv-grid select, .adv-grid input { font-size: 12.5px; }
 .adv-grid input { width: 80px; }
+.adv-grid input.wide { width: 190px; }
 
 .grow-body { display: flex; flex-direction: column; gap: 16px; }
 .grow-card h3 { margin: 0 0 7px; font-family: var(--serif); font-size: 14px; font-weight: 600; }
@@ -724,8 +950,51 @@ details.marginalia > summary:hover { color: var(--muted); }
 .result-row .r-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .result-row .r-title { font-family: var(--serif); font-size: 15px; line-height: 1.35; color: var(--link); cursor: pointer; text-align: left; }
 .result-row .r-title:hover { text-decoration: underline; }
+/* A paper id standing in for a title the server could not give us. Mono, so it
+   never reads as the paper's real title. */
+.result-row .r-title.raw-id { font-family: var(--mono); font-size: 12.5px; }
 .result-row .r-score { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); }
 .result-row .r-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.result-row .r-sub .r-note { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+/* Loading idiom 2 of 2 — a placeholder for content whose shape is already
+   known, so the layout does not jump when the real thing lands. Callers stack
+   .skeleton-line into a .skeleton-block with widths echoing the real rows. */
+.skeleton-line {
+  display: block; width: 16em; max-width: 100%; height: 0.72em; border-radius: 2px;
+  background: var(--tint-strong);
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--paper) 75%, transparent), transparent);
+  background-size: 45% 100%; background-repeat: no-repeat;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer { from { background-position: -45% 0; } to { background-position: 145% 0; } }
+.skeleton-block { display: grid; gap: 7px; }
+/* Library rows: one block per pending row, wearing .lib-item's own metrics. */
+.lib-list > .skeleton-block { padding: 11px 14px 10px; border-bottom: 1px solid var(--hair); }
+/* The drawer head is a flex row shared with the close button. */
+.drawer-top > .skeleton-block { flex: 1; padding-top: 4px; }
+.gp-body > .skeleton-block { gap: 14px; }
+
+/* Retrieval receipt: why a row ranked where it did. Quieter than the Advanced
+   fold it borrows its chevron from — this is marginalia on a single row, not a
+   section of the page. */
+.retr-fold { margin-top: 6px; }
+.retr-fold > summary { font-family: var(--mono); font-size: 10.5px; font-weight: 400; color: var(--faint); }
+.retr-fold > summary:hover { color: var(--muted); }
+.retr-fold > summary::before { font-size: 13px; }
+.retr-body { margin-top: 6px; padding: 9px 11px; display: grid; gap: 8px; max-width: 620px; }
+.retr-why { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.retr-loc { font-size: 10.5px; color: var(--faint); }
+/* Hairline bars, no chart: a label, a rule, a number. */
+.chan-bars { display: grid; gap: 4px; }
+.chan-row { display: grid; grid-template-columns: 92px minmax(40px, 220px) 46px; gap: 8px; align-items: center; }
+.chan-lbl { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chan-bar { height: 3px; background: var(--hair); border-radius: 2px; overflow: hidden; }
+.chan-fill { display: block; height: 100%; background: var(--jump); }
+.chan-fill.neg { background: var(--faint); }
+.chan-val { font-size: 10px; color: var(--faint); text-align: right; }
+
+.degrade-note { margin: 2px 0 8px; font-size: 11px; color: var(--warn); }
 .result-row .r-snippet {
   margin: 6px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -765,7 +1034,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   /* --ls = 1/k (set by graph.js on zoom) counter-scales the zoom transform so
      labels + halos hold constant screen size at every altitude. */
   font-size: calc(10.5px * var(--ls, 1));
-  paint-order: stroke; stroke: var(--paper); stroke-width: calc(3.5px * var(--ls, 1)); stroke-linejoin: round;
+  paint-order: stroke; stroke: var(--graph-halo); stroke-width: calc(3.5px * var(--ls, 1)); stroke-linejoin: round;
   opacity: 0; transition: opacity 0.2s ease;
 }
 .gnode.lab-on text { opacity: 1; }
@@ -789,7 +1058,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hull-labels { pointer-events: none; }
 .hull-labels .hlab { transition: opacity 0.2s ease; }
 .hull-label { text-anchor: middle; font-family: var(--serif); fill: var(--muted);
-  paint-order: stroke; stroke: var(--paper); stroke-width: calc(3.5px * var(--ls, 1)); stroke-linejoin: round; }
+  paint-order: stroke; stroke: var(--graph-halo); stroke-width: calc(4.5px * var(--ls, 1)); stroke-linejoin: round; }
 .hull-label.terms { font-weight: 600; }
 .hull-label.count { fill: var(--faint); }
 /* Sizes are constant SCREEN px (counter-scaled by --ls): overview is the hull
@@ -803,6 +1072,27 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hull-labels.k-high .hull-label.terms { font-size: calc(9.5px * var(--ls, 1)); font-weight: 500; }
 .hull-labels.k-high .hull-label.count { display: none; }
 .hull-labels.k-high .hlab { opacity: 0.4; }
+
+/* Dark mode: the graph is the one place where the muted print palette stops
+   carrying. Label ink has to clear both the jet canvas and the node fills it
+   crosses, and a dense bundle of indigo edges washes into grey mush at the
+   alphas that read as "faint pencil" on paper. Node fills are deliberately
+   left alone — the cluster ramp already has its own dark set. */
+@media (prefers-color-scheme: dark) {
+  .gnode text { stroke-width: calc(4px * var(--ls, 1)); }
+  /* Hull labels borrow their cluster's hue (--hl, set per hull by graph.js),
+     mixed well toward the ink so they read as tinted paper ink rather than
+     signage — and so they never read as another node label. */
+  .hull-label.terms { fill: color-mix(in srgb, var(--hl, var(--ink)) 55%, var(--ink)); }
+  .hull-label.count { fill: var(--muted); }
+  .cluster-hull { fill-opacity: 0.085; }
+  /* Lower alpha, so overlap accumulates into visible structure instead of a
+     flat wash; emphasis still lifts an edge clear of the bundle. */
+  .glink.citation { stroke-opacity: 0.3; }
+  .glink.semantic { stroke-opacity: 0.22; }
+  .glink.focus-edge { stroke-opacity: 0.9; }
+  .graph-arrowhead { fill-opacity: 0.4; }
+}
 
 .graph-toolbar {
   position: absolute; top: 12px; left: 12px; right: 12px; z-index: 20;
@@ -899,12 +1189,15 @@ details.marginalia > summary:hover { color: var(--muted); }
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .cl-chip:hover { color: var(--ink); border-color: var(--hair-strong); }
-.cl-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--well); }
+.cl-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--tint); }
 .cl-chip .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
 .cl-chip .cl-count { color: var(--faint); font-size: 10px; }
 
+/* Hangs below the toolbar — which wraps to two or three rows on a narrow
+   stage, so the offset comes from the toolbar's measured height (--gt-h,
+   published by graph.js) rather than a single-row guess. */
 .graph-note {
-  position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 16;
+  position: absolute; top: calc(22px + var(--gt-h, 34px)); left: 50%; transform: translateX(-50%); z-index: 16;
   padding: 4px 12px; font-size: 11px; color: var(--warn);
   background: color-mix(in srgb, var(--warn) 8%, var(--paper));
   border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 999px;
@@ -918,7 +1211,6 @@ details.marginalia > summary:hover { color: var(--muted); }
 .graph-state .big { font-family: var(--serif); font-size: 17px; color: var(--ink); }
 .graph-state p { margin: 0; max-width: 46ch; font-size: 13px; color: var(--muted); }
 .graph-state .actions { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-.graph-state .whimsy { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 
 .graph-panel {
   display: flex; flex-direction: column; min-height: 0;
@@ -965,29 +1257,92 @@ details.marginalia > summary:hover { color: var(--muted); }
 .gp-card-ctx::before { content: "\201C"; }
 .gp-card-ctx::after { content: "\201D"; }
 .gp-none { font-size: 12px; color: var(--faint); padding: 4px 0; }
+/* A list whose fetch failed, told apart from a list that is genuinely empty. */
+.gp-fail { font-size: 11.5px; color: var(--muted); padding: 4px 0; }
+.gp-fail button { color: var(--link); text-decoration: underline; }
+.gp-fail button:hover { color: var(--accent); }
 .gp-close { flex: none; }
+
+/* Narrow stage: the toolbar wraps to three rows, so the floating clusters stop
+   assuming a one-row toolbar and a wide canvas. */
+@media (max-width: 640px) {
+  .graph-toolbar { gap: 6px 8px; }
+  .graph-seed { flex: 1 1 100%; }
+  /* Full-width row of its own under the wrapped toolbar (--gt-h), centred
+     text, wrapping rather than running off the stage. */
+  .graph-note { left: 12px; right: 12px; transform: none; text-align: center; }
+  /* Clear of the zoom cluster, and never more than a third of the stage. */
+  .graph-legend { right: 54px; max-width: none; max-height: 34vh; overflow-y: auto; }
+  .cl-chips { max-width: none; }
+  /* Hull labels are sized in constant screen px, which on a phone-width stage
+     means a cluster name wider than the cluster — and than the stage. */
+  .hull-labels.k-low .hull-label.terms { font-size: calc(12px * var(--ls, 1)); }
+  .hull-labels.k-mid .hull-label.terms { font-size: calc(11px * var(--ls, 1)); }
+  .hull-labels.k-low .hull-label.count,
+  .hull-labels.k-mid .hull-label.count { font-size: calc(9px * var(--ls, 1)); }
+  .hull-label { stroke-width: calc(3.5px * var(--ls, 1)); }
+}
 
 /* ---------- drawer / scrim / toast ---------- */
 
-.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(20, 18, 14, 0.4); opacity: 0; transition: opacity 0.16s ease; }
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(18, 38, 47, 0.45); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .scrim.show { opacity: 1; }
+/* The scrim, drawer and toast are unhidden and given .show in the same style
+   recalc, so the pre-change style is display:none and a plain transition has
+   nothing to start from. @starting-style supplies that first frame. */
+@starting-style { .scrim.show { opacity: 0; } }
 
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 41;
   width: min(540px, 100%);
   display: flex; flex-direction: column;
-  background: var(--paper); border-left: 1px solid var(--hair-strong);
+  background: var(--card); border-left: 1px solid var(--hair-strong);
   box-shadow: var(--shadow-float);
-  transform: translateX(100%); transition: transform 0.2s ease;
+  transform: translateX(100%); transition: transform var(--dur-2) var(--ease-out);
 }
 .drawer.show { transform: translateX(0); }
+@starting-style { .drawer.show { transform: translateX(100%); } }
 .drawer-head { flex: none; padding: 18px 20px 12px; border-bottom: 1px solid var(--hair); }
 .drawer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .drawer-title { margin: 0 0 5px; font-family: var(--serif); font-size: 18px; font-weight: 600; line-height: 1.3; }
 .drawer-sub { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+/* Collected metadata rides the meta line as data, not prose: mono, faint, and
+   separated by the same middot the line already uses. */
+.drawer-stat { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.drawer-stat[data-sep]::before { content: "·"; margin: 0 6px; }
+/* Contested: the word is the signal and the colour only seconds it, so this
+   still reads as a warning with no colour vision at all. */
+.contested-mark {
+  margin-top: 7px; display: block; text-align: left;
+  font-size: 11.5px; color: var(--bad);
+}
+.contested-mark::before { content: "▲"; font-size: 8px; vertical-align: 1px; margin-right: 5px; }
+.contested-mark:hover { text-decoration: underline; text-underline-offset: 2px; }
 .drawer-ids { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 11.5px; }
 .drawer-ids a { font-family: var(--mono); font-size: 11px; }
 .drawer-ids .plain-id { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+/* Sits among the identifier links, but it goes nowhere: the semantic link
+   colours are reserved for things that navigate, so this stays plain ink. */
+.drawer-ids .id-action { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.drawer-ids .id-action:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+/* Lineage: quiet enough to skip, precise enough to cite. */
+.drawer-record { margin-top: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+/* The clipboard fallback is read and copied by hand, so every line has to be
+   visible: wrap rather than scroll sideways. */
+.bibtex-out {
+  margin: 8px 0 0; padding: 8px 10px; max-height: 190px; overflow-y: auto;
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.55;
+  background: var(--well); border: 1px solid var(--hair); border-radius: 4px;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+/* Keywords are labels, not controls — no hover, no press. The tail is. */
+.drawer-kw { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px; }
+.drawer-kw .kw {
+  padding: 1px 7px; font-size: 10.5px; color: var(--muted);
+  background: var(--tint); border-radius: 999px;
+}
+.drawer-kw .kw-more { color: var(--faint); background: none; border: 1px solid var(--hair); }
+.drawer-kw .kw-more:hover { color: var(--ink); border-color: var(--hair-strong); }
 .drawer-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
 .drawer-abstract { margin-top: 12px; font-family: var(--serif); font-size: 13.5px; line-height: 1.6; }
 .drawer-tabs { flex: none; display: flex; gap: 2px; padding: 0 14px; border-bottom: 1px solid var(--hair); }
@@ -995,6 +1350,24 @@ details.marginalia > summary:hover { color: var(--muted); }
 .drawer-tab .count { font-family: var(--mono); font-size: 10.5px; color: var(--faint); margin-left: 4px; }
 .drawer-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px 28px; }
+
+/* Intent filter: same multi-toggle grammar as the graph's cluster chips. Only
+   the two adversarial intents are painted; the routine four stay grey so the
+   colour keeps meaning something, and the chip text is always the label. */
+.intent-filter { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 13px; }
+.intent-chip {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 2px 9px; font-size: 11px; color: var(--muted);
+  background: var(--paper); border: 1px solid var(--hair); border-radius: 999px;
+  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.intent-chip .i-count { font-family: var(--mono); font-size: 10px; color: var(--faint); }
+.intent-chip:hover { color: var(--ink); border-color: var(--hair-strong); }
+.intent-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--tint); }
+.intent-chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 32%, transparent); }
+.intent-chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 32%, transparent); }
+.intent-chip.warn[aria-pressed="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--paper)); }
+.intent-chip.bad[aria-pressed="true"] { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--paper)); }
 
 .ref-list { display: flex; flex-direction: column; gap: 12px; }
 .ref { padding-left: 11px; border-left: 2px solid var(--hair-strong); }
@@ -1004,12 +1377,33 @@ details.marginalia > summary:hover { color: var(--muted); }
 .ref-tags { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 5px; }
 .tag { font-family: var(--mono); font-size: 10px; padding: 0 6px; border: 1px solid var(--hair); border-radius: 3px; color: var(--faint); }
 .tag.resolved { color: var(--link); border-color: color-mix(in srgb, var(--link) 35%, transparent); }
+/* Intent leads a row's tags and matches its chip, so scanning the list and
+   scanning the filter row use the same vocabulary. */
+.tag.intent.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.tag.intent.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
 .ref-ctx { margin-top: 5px; font-family: var(--serif); font-style: italic; font-size: 12.5px; color: var(--muted); padding-left: 9px; border-left: 2px solid var(--hair); }
 .ref-ctx::before { content: "\201C"; }
 .ref-ctx::after { content: "\201D"; }
 .empty-tab { padding: 24px 12px; text-align: center; }
 .empty-tab .big { display: block; font-family: var(--serif); font-size: 14.5px; margin-bottom: 5px; }
 .empty-tab p { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+
+/* Papers like this — one line of title, one of provenance, and the signal that
+   surfaced it. No card: this is a list of doors, not a set of objects. */
+.sim-list { display: flex; flex-direction: column; }
+.sim-row {
+  display: block; text-align: left; padding: 9px 2px;
+  border-bottom: 1px solid var(--hair);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.sim-list .sim-row:last-child { border-bottom: 0; }
+.sim-row:hover { background: var(--tint); }
+.sim-title { display: block; font-family: var(--serif); font-size: 13.5px; line-height: 1.4; color: var(--link); }
+.sim-row:hover .sim-title { text-decoration: underline; text-underline-offset: 2px; }
+.sim-meta { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+.sim-why { display: block; margin-top: 3px; font-family: var(--mono); font-size: 10px; color: var(--faint); }
+/* Failures that have a home on screen say so where they happened, quietly. */
+.quiet-fail { padding: 4px 2px; font-size: 12px; color: var(--muted); }
 
 .toast {
   position: fixed; left: 50%; bottom: 22px; z-index: 60;
@@ -1020,9 +1414,61 @@ details.marginalia > summary:hover { color: var(--muted); }
   border-radius: 6px; font-size: 12.5px;
   box-shadow: var(--shadow-float);
   opacity: 0; pointer-events: none;
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+/* An actionable toast has to be clickable, so it stops being decoration. */
+.toast.has-action { display: flex; align-items: baseline; gap: 14px; pointer-events: auto; padding-right: 12px; }
+.toast .toast-msg { min-width: 0; }
+.toast .toast-action {
+  flex: none; font-weight: 600; font-size: 12.5px;
+  color: color-mix(in srgb, var(--accent) 55%, var(--paper));
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.toast .toast-action:hover { color: var(--paper); }
+@starting-style { .toast.show { opacity: 0; transform: translateX(-50%) translateY(10px); } }
+
+/* ---------- motion ---------- */
+
+/* Two techniques, and which one applies is decided by how the view shows the
+   element:
+   - `hidden` toggles (menus, graph panel) and freshly inserted nodes (chat
+     turns, answer cards) use @keyframes — an animation runs whenever an
+     element enters the render tree, which is exactly the entrance we want.
+   - `.show` class toggles (drawer, scrim, toast) use a transition plus
+     @starting-style, so they can also animate back out symmetrically.
+   Everything here is off under prefers-reduced-motion, at the end of the file. */
+
+@keyframes settle-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes menu-in { from { opacity: 0; transform: scale(0.97) translateY(-3px); } }
+@keyframes panel-in { from { opacity: 0; transform: translateX(12px); } }
+
+/* Chat turns. The .turn element is inserted once; streaming deltas only rewrite
+   .turn-a inside it, so this never re-runs on the hot path. `.settled` is added
+   by app.ts when a view is hidden and by read.ts when a per-paper transcript is
+   (re)attached, so neither returning to a view nor switching back to a paper
+   replays the entrance of content that was already there. */
+.turn:not(.settled) { animation: settle-in var(--dur-2) var(--ease-out); }
+
+/* Ask results: the answer, the honest no-answer, and error cards. */
+.ask-result :is(.answer-block, .no-answer, .error-state):not(.settled) {
+  animation: settle-in var(--dur-2) var(--ease-out);
+}
+
+/* Menus scale up out of the corner they are anchored to. */
+.suggest { transform-origin: top center; }
+.paper-menu, .chat-history-menu { transform-origin: top right; }
+.suggest:not([hidden]) { animation: menu-in var(--dur-1) var(--ease-out); }
+
+/* Graph node detail panel (entrance only — graph.ts owns the close). */
+.graph-panel:not([hidden]) { animation: panel-in var(--dur-2) var(--ease-out); }
+
+/* View switching: a quiet crossfade. app.ts wraps the swap in
+   document.startViewTransition() where it exists. */
+::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: var(--dur-2);
+  animation-timing-function: var(--ease-out);
+}
 
 /* ---------- responsive ---------- */
 
@@ -1035,7 +1481,7 @@ details.marginalia > summary:hover { color: var(--muted); }
     position: fixed; top: 0; bottom: 0; z-index: 45;
     width: min(340px, 88vw);
     box-shadow: var(--shadow-float);
-    transition: transform 0.2s ease;
+    transition: transform var(--dur-2) var(--ease-out);
   }
   .view-read .library { left: 0; transform: translateX(-100%); }
   .view-read .chat { right: 0; transform: translateX(100%); width: min(400px, 92vw); }
@@ -1059,11 +1505,455 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer, .scrim, .toast, .view-read .library, .view-read .chat,
-  .dropzone, details.fold > summary::before, .linkLayer a { transition: none; }
+  .dropzone, details.fold > summary::before, .lib-filters > summary::before, .linkLayer a,
+  .intent-chip, .sim-row { transition: none; }
   .gnode, .gnode circle, .gnode text, .glink, .cluster-hull, .hull-labels .hlab,
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }
   .worklog-line .cursor::after { animation: none; width: auto; }
-  .spinner { animation-duration: 1.6s; }
-  .progress-fill { background-image: none; animation: none; transition: none; }
+  .worklog-whim { animation: none; }
+  .spinner, .btn.busy::before { animation-duration: 1.6s; }
+  /* No shimmer: the active stage stays legible through its mark and colour, and
+     a still skeleton still reads as "not here yet". */
+  .stage[data-state="active"] .stage-name, .skeleton-line { background-image: none; animation: none; }
   .pdf-page.flash, .source-row.flash { animation: none; }
+  .turn:not(.settled), .ask-result :is(.answer-block, .no-answer, .error-state):not(.settled),
+  .suggest:not([hidden]), .graph-panel:not([hidden]) { animation: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* ==================================================================
+   QUOTE-LEVEL PASSAGE SEARCH (Ask → Search)
+   Appended as one block. Search returns a ranking of chunks, so a row
+   quotes the chunk and attributes it; several hits from one paper sit
+   under a single header instead of repeating as near-identical rows.
+   ================================================================== */
+
+/* The "in one paper" filter wears the graph seed box's typeahead chrome. */
+.paper-pick { position: relative; flex: 0 1 210px; min-width: 140px; }
+.paper-pick input { width: 100%; font-size: 12.5px; padding: 4px 8px; }
+
+.filter-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
+  padding: 3px 4px 3px 10px; border: 1px solid var(--hair-strong); border-radius: 999px;
+  background: var(--tint); font-size: 12px; color: var(--ink);
+}
+.filter-chip .fc-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-chip .fc-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; border-radius: 50%;
+  font-size: 13px; line-height: 1; color: var(--faint);
+}
+.filter-chip .fc-x:hover { color: var(--ink); background: var(--tint-strong); }
+
+/* One header per paper; everything under it is that paper's evidence. */
+.result-row .r-meta { flex: none; display: inline-flex; align-items: baseline; gap: 10px; }
+.result-row .r-count { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.passages { display: grid; gap: 11px; margin-top: 8px; }
+.passage { min-width: 0; }
+
+/* The retrieved chunk, quoted — the drawer's serif-and-hairline citation
+   context, sized for a paragraph rather than a sentence. Clamped so one long
+   chunk cannot swallow the ranking; the clamp shows its own ellipsis. */
+.p-quote {
+  margin: 0; padding-left: 11px; border-left: 2px solid var(--hair);
+  font-family: var(--serif); font-size: 13.5px; line-height: 1.55; color: var(--ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.p-quote::before { content: "\201C"; }
+.p-quote::after { content: "\201D"; }
+
+/* A chunk with nothing readable in it: say so, rather than draw an empty quote
+   that would read as evidence. */
+.p-void {
+  padding-left: 11px; border-left: 2px solid var(--hair);
+  font-size: 12px; font-style: italic; color: var(--faint);
+}
+
+.p-loc { margin-top: 4px; padding-left: 13px; display: flex; gap: 12px; font-size: 10.5px; color: var(--faint); }
+.passage .retr-fold { margin-left: 13px; }
+
+/* ==================================================================
+   CLAIM TRACING (Graph → Trace)
+   Appended as one block. Two endpoints in the graph toolbar, and a rail
+   that answers with the chain itself: papers as cards down a vertical
+   spine, every link between them a hop that quotes the sentence which
+   did the citing. The spine carries the direction — a solid rule for a
+   citation running with the chain, a dashed one for a citation pointing
+   back against it — so the shape of the provenance reads before any of
+   the words do.
+   ================================================================== */
+
+/* ---------- the trace bar (its own row inside .graph-toolbar) ---------- */
+
+.trace-toggle[aria-expanded="true"] { color: var(--ink); border-color: var(--faint); background: var(--tint); }
+.trace-bar { flex: 1 1 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.trace-field { position: relative; flex: 1 1 200px; min-width: 140px; }
+.trace-field input {
+  width: 100%; font-size: 12.5px;
+  background: var(--paper); border-color: var(--hair-strong);
+}
+.trace-to-arrow { flex: none; font-size: 13px; color: var(--faint); }
+.trace-go { flex: none; }
+.trace-go:disabled { opacity: 0.45; cursor: default; }
+.trace-go:disabled:hover { color: var(--muted); border-color: var(--hair); }
+
+/* ---------- the chain rail ---------- */
+
+/* Mutually exclusive with .panel-open: the rail holds the paper or the chain,
+   never both, so the stage never drops to a third of the window. */
+.view-graph.trace-open { grid-template-columns: minmax(0, 1fr) 400px; }
+.trace-panel {
+  display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--hair); background: var(--paper);
+}
+/* Arrives the way the detail panel does — the same surface, a different tenant. */
+.trace-panel:not([hidden]) { animation: panel-in var(--dur-2) var(--ease-out); }
+.trace-head { flex: none; padding: 14px 16px 12px; border-bottom: 1px solid var(--hair); }
+.trace-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.trace-title { margin: 0 0 4px; font-family: var(--serif); font-size: 16px; font-weight: 600; line-height: 1.32; }
+.trace-close { flex: none; }
+.trace-sub { font-size: 12px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.trace-sub .ts-arrow { color: var(--faint); }
+.trace-sub .ts-count { margin-top: 4px; font-size: 11px; color: var(--faint); }
+.trace-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 28px; }
+
+/* ---------- papers on the chain ---------- */
+
+.chain { list-style: none; margin: 0; padding: 0; }
+.cn-card {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px;
+  padding: 8px 11px;
+  background: var(--card); border: 1px solid var(--hair); border-radius: 6px;
+}
+/* The two ends are what was asked for; the cards between them are what the
+   corpus had to say about it. */
+.chain-node.from .cn-card, .chain-node.to .cn-card { border-color: var(--hair-strong); }
+.cn-role {
+  flex: none; font-size: 9.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint);
+}
+.cn-title {
+  flex: 1 1 auto; min-width: 0; text-align: left;
+  font-family: var(--serif); font-size: 13.5px; line-height: 1.4; color: var(--link);
+  overflow-wrap: anywhere;
+}
+.cn-title:hover { text-decoration: underline; text-underline-offset: 2px; }
+.cn-year { flex: none; font-size: 10.5px; color: var(--faint); }
+
+/* ---------- one hop: the evidence between two cards ---------- */
+
+.hop {
+  position: relative; margin-left: 15px; padding: 9px 0 11px 16px;
+  border-left: 2px solid var(--hair-strong);
+}
+/* A citation pointing back up the chain is a different fact about the
+   literature than one pointing down it, so the spine breaks for it. */
+.hop.reverse { border-left-style: dashed; }
+.hop-dir { display: flex; align-items: baseline; gap: 6px; }
+.hop-arrow {
+  position: absolute; left: -9px; top: 8px;
+  display: flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; font-size: 10px; line-height: 1; color: var(--accent);
+  background: var(--paper); border: 1px solid var(--hair-strong); border-radius: 50%;
+}
+.hop-rel { font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); }
+
+/* The sentence is the centrepiece — the drawer's serif citation quote, given
+   the ink of a primary reading rather than a footnote's. */
+.hop-quote {
+  margin: 6px 0 0;
+  font-family: var(--serif); font-style: italic; font-size: 13.5px; line-height: 1.55;
+  color: var(--ink); overflow-wrap: anywhere;
+}
+.hop-quote::before { content: "\201C"; }
+.hop-quote::after { content: "\201D"; }
+/* Whose sentence it is — load-bearing on a reverse hop, where the citing paper
+   is the card below rather than the one above. */
+.hop-attr { margin-top: 4px; font-size: 10.5px; color: var(--faint); overflow-wrap: anywhere; }
+/* The edge is real and only the sentence is missing. Muted, never an error. */
+.hop-void { margin: 6px 0 0; font-size: 12px; font-style: italic; line-height: 1.5; color: var(--faint); }
+
+.hop-meta { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
+.hop-sec { font-size: 10.5px; color: var(--muted); }
+.hop-conf { font-size: 10px; color: var(--faint); }
+.hop-conf:not(:first-child)::before { content: "· "; }
+.hop-more { margin-top: 7px; font-size: 11px; color: var(--link); }
+.hop-more:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* No path is an answer, so it gets the quiet state plus the one control that
+   could change it. */
+.trace-deeper { margin-top: 14px; }
+.trace-deeper label { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); }
+.trace-deeper select { padding: 3px 6px; font-size: 12px; }
+
+/* ---------- the chain on the canvas ---------- */
+
+/* Only the part of the chain the current slice holds is drawn — a hop needs both
+   its papers on screen (see derivePath in graph.ts) — so an accented run of edges
+   always means the path that was traced. */
+.gnode.path-node circle { stroke: var(--accent); stroke-width: 2.5px; }
+.glink.path-edge { stroke: var(--accent); stroke-opacity: 0.95; stroke-width: 2px; }
+
+@media (prefers-color-scheme: dark) {
+  .glink.path-edge { stroke-opacity: 0.9; }
+}
+
+@media (max-width: 1099px) {
+  .view-graph.trace-open { grid-template-columns: minmax(0, 1fr); }
+  .view-graph .trace-panel {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 45;
+    width: min(400px, 92vw); box-shadow: var(--shadow-float);
+  }
+}
+@media (max-width: 640px) {
+  .trace-field { flex: 1 1 100%; }
+  .trace-to-arrow { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-panel:not([hidden]) { animation: none; }
+}
+
+/* ==================================================================
+   MULTI-PAPER COMPARISON (F16) — Ask · Chat
+   The comparison bar sits between the chat header and the transcript: the
+   papers under comparison, and the picker while they are still being chosen.
+   It borrows the Search filter's chip and typeahead chrome wholesale so a
+   declared scope looks the same wherever it is declared.
+   ================================================================== */
+.compare-bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px 14px; border-bottom: 1px solid var(--hair); background: var(--tint);
+}
+.compare-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.compare-bar .filter-chip { background: var(--paper); }
+.compare-pick { flex: 0 1 200px; }
+.compare-bar .btn { padding: 4px 12px; font-size: 12px; }
+/* The bar's one line of guidance: how many papers to pick, or why a comparison
+   could not start. Quiet — it explains, it does not warn. */
+.compare-note { flex: 1 1 100%; font-size: 11.5px; font-style: italic; color: var(--faint); }
+.compare-note:empty { display: none; }
+
+/* ==================================================================
+   ARXIV DIGEST REVIEW QUEUE (F15) — Read · library
+   The panel borrows the drawer wholesale (same slide-in, same shared scrim):
+   it is the same kind of surface, one thing at a time over the whole app. What
+   is new here is the row — a candidate, its closeness to the corpus as a quiet
+   meter in the retrieval bars' grammar, and two verdicts. Nothing is styled to
+   look like a paper the library already holds, because it does not hold it yet.
+   ================================================================== */
+
+/* The affordance sits under the library's count, on the same baseline. */
+.lib-head-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lib-head-foot .lib-count { margin-top: 0; }
+.lib-digest { flex: none; gap: 5px; }
+/* The badge is a count, not an alert: mono and quiet, like every other number. */
+.digest-badge {
+  min-width: 15px; padding: 0 3px; border-radius: 999px;
+  font-size: 9.5px; line-height: 14px; text-align: center;
+  color: var(--accent-ink); background: var(--accent);
+}
+
+.digest-panel .drawer-head { padding-bottom: 14px; }
+.digest-bar { margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.digest-bar .btn { height: 30px; padding: 0 13px; font-size: 12.5px; }
+/* Which categories the last fetch actually looked at — provenance, not a control. */
+.digest-scope { font-size: 10.5px; color: var(--faint); }
+.digest-scope:empty { display: none; }
+#digest-status:empty { display: none; }
+.digest-body { padding-top: 4px; }
+
+.dg-list { display: flex; flex-direction: column; }
+.dg-row { padding: 14px 0 15px; border-bottom: 1px solid var(--hair); }
+.dg-row:first-child { padding-top: 6px; }
+.dg-title {
+  display: block; font-family: var(--serif); font-size: 14.5px; font-weight: 600;
+  line-height: 1.35; color: var(--ink); text-decoration: none;
+}
+.dg-title:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.dg-sub { margin-top: 3px; font-size: 11.5px; color: var(--faint); }
+
+/* Closeness, in the retrieval bars' grammar: label, quiet fill, number. */
+.dg-meter { margin-top: 9px; display: grid; grid-template-columns: 76px minmax(40px, 1fr) 44px; gap: 8px; align-items: center; }
+.dg-meter-lbl { font-size: 10px; color: var(--muted); }
+.dg-bar { height: 3px; background: var(--hair); border-radius: 2px; overflow: hidden; }
+.dg-fill { display: block; height: 100%; background: var(--jump); }
+.dg-val { font-size: 10px; color: var(--faint); text-align: right; }
+/* No index to be near: say it in words rather than draw an empty bar. */
+.dg-meter.unscored { display: block; font-size: 10px; color: var(--faint); }
+
+.dg-abstract { margin-top: 9px; }
+.dg-abstract > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint);
+}
+.dg-abstract > summary::-webkit-details-marker { display: none; }
+.dg-abstract > summary::before { content: "›"; font-size: 13px; line-height: 1; transition: transform 0.12s ease; }
+.dg-abstract[open] > summary::before { transform: rotate(90deg); }
+.dg-abstract > summary:hover { color: var(--ink); }
+.dg-abstract p { margin: 7px 0 0; font-family: var(--serif); font-size: 13px; line-height: 1.6; color: var(--muted); }
+
+.dg-actions { margin-top: 11px; display: flex; gap: 8px; }
+.dg-actions .btn { height: 30px; padding: 0 14px; font-size: 12.5px; }
+/* Accepted: the row stays put so the queue does not jump under the reader, and
+   loses its emphasis so what is left to review still reads first. */
+.dg-row.accepted .dg-title { color: var(--muted); font-weight: 500; }
+.dg-row.accepted .dg-meter { opacity: 0.5; }
+.dg-added { margin-top: 11px; font-size: 11.5px; color: var(--ok); }
+.dg-added::before { content: "✓"; font-size: 10px; margin-right: 6px; }
+
+.dg-empty { padding: 30px 4px; text-align: center; }
+.dg-empty .big { display: block; font-family: var(--serif); font-size: 14.5px; margin-bottom: 5px; }
+.dg-empty p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .dg-meter { grid-template-columns: minmax(40px, 1fr) 44px; }
+  .dg-meter-lbl { display: none; }
+}
+
+/* ==================================================================
+   HIGHLIGHTS (F13) — Read · marks, selection toolbar, pane
+   Annotations live beside the PDF, so nothing here draws on the page image:
+   the marks are a translucent layer under the text layer, above the canvas.
+   Each tag borrows one hue from the palette — lavender/periwinkle for a claim,
+   teal for a method, indigo for a result, gold for a question, plum-red for a
+   to-do — carried on a single --hl-hue so the mark, the chip and the toolbar
+   button all agree without repeating the mapping three times.
+   ================================================================== */
+.hl-mark, .hl-chip, .hl-tag { --hl-hue: var(--accent); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="method"] { --hl-hue: var(--jump); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="result"] { --hl-hue: var(--link); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="question"] { --hl-hue: var(--warn); }
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="todo"] { --hl-hue: var(--bad); }
+
+/* Under the text layer (z-index 2) so the glyphs stay legible, above the
+   canvas so the wash reads as ink on the page. Never a click target: the text
+   underneath still has to be selectable. */
+.highlightLayer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.hl-rect {
+  position: absolute;
+  border-radius: 2px;
+  /* The rendered page stays white in both themes, so the wash is mixed against
+     the hue itself rather than a theme surface. Light enough to read through. */
+  background: color-mix(in srgb, var(--hl-hue) 26%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--hl-hue) 55%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  /* Dark-mode inks are lighter, so they need more of themselves on white. */
+  .hl-rect { background: color-mix(in srgb, var(--hl-hue) 34%, transparent); }
+}
+
+/* Floating over everything, pinned to viewport coordinates — it retires on
+   scroll rather than trying to follow the page. */
+.hl-bar {
+  position: fixed; z-index: 60;
+  display: flex; gap: 4px; padding: 5px;
+  border: 1px solid var(--hair-strong); border-radius: 999px;
+  background: var(--card); box-shadow: var(--shadow-float);
+}
+.hl-tag {
+  padding: 3px 10px; border-radius: 999px;
+  font-size: 11.5px; letter-spacing: 0.01em; color: var(--ink);
+  background: color-mix(in srgb, var(--hl-hue) 14%, transparent);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.hl-tag:hover { background: color-mix(in srgb, var(--hl-hue) 30%, transparent); }
+
+/* The pane is the outline's twin — same column, same chrome — so a reader who
+   knows one knows the other. */
+.highlights .outline-body { padding: 6px 0 10px; }
+.hl-item-wrap { position: relative; display: flex; align-items: flex-start; }
+.hl-row {
+  flex: 1; min-width: 0;
+  display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 7px;
+  padding: 6px 4px 6px 12px; text-align: left;
+  font-size: 12px; line-height: 1.4; color: var(--ink);
+}
+.hl-row:hover { background: var(--tint); }
+.hl-chip {
+  padding: 1px 7px; border-radius: 999px;
+  font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--ink); background: color-mix(in srgb, var(--hl-hue) 22%, transparent);
+}
+/* Two lines of the passage: enough to recognise it, never enough to retype the
+   paragraph into the sidebar. */
+.hl-quote {
+  min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+.hl-page { font-size: 10.5px; color: var(--faint); }
+/* Cheap to remake, so the delete is one quiet click with a toast after it —
+   no confirm, no undo window. Visible on hover, and always to the keyboard. */
+.hl-del {
+  flex: none; align-self: center; width: 20px; height: 20px; margin-right: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 13px; line-height: 1; color: var(--faint);
+  opacity: 0;
+}
+.hl-item-wrap:hover .hl-del, .hl-del:focus-visible { opacity: 1; }
+.hl-del:hover { color: var(--bad); background: var(--tint-strong); }
+/* A quote the page no longer contains. The row still jumps to the page it was
+   made on — it just cannot be shown there. */
+.hl-item-wrap[data-orphan="true"] .hl-quote { color: var(--faint); font-style: italic; }
+.hl-item-wrap[data-orphan="true"] .hl-chip { background: var(--well); color: var(--faint); }
+@media (prefers-reduced-motion: reduce) {
+  .hl-tag { transition: none; }
+}
+
+/* =====================================================================
+   Notes (F14)
+   =====================================================================
+   The reader's own writing, in the pane that already holds their highlights.
+   Notes are set in the serif at a muted weight so a glance separates what the
+   reader wrote from what the paper says — the quotes above stay in the sans.
+   Everything here is additive: the highlight row gains an inner .hl-item-main
+   so a note can sit beneath the quote instead of beside it. */
+.hl-item-wrap { display: block; }
+.hl-item-main { display: flex; align-items: flex-start; }
+.note-list { padding: 2px 0 6px; border-bottom: 1px solid var(--hair); margin-bottom: 4px; }
+.note-item { position: relative; display: flex; align-items: flex-start; }
+.note-item:hover .hl-del, .note-item .hl-del:focus-visible { opacity: 1; }
+
+/* A saved note. Quiet enough to read past, warm enough to be recognisably a
+   human sentence rather than another field of metadata. */
+.hl-note {
+  flex: 1; min-width: 0; display: block; text-align: left;
+  margin: 0 4px 4px 12px; padding: 2px 6px 2px 8px;
+  border-left: 2px solid var(--hair-strong);
+  font-family: var(--serif); font-size: 12.5px; line-height: 1.5;
+  color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
+  cursor: text; border-radius: 0 3px 3px 0;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.hl-item-wrap > .hl-note { width: calc(100% - 16px); }
+.hl-note:hover { background: var(--tint); }
+
+/* The editor, and the composer that holds one for a note on the paper itself.
+   Deliberately unadorned until focused: an empty note affordance should read as
+   an invitation, not as a form to fill in. */
+.note-new { padding: 6px 12px 8px; border-bottom: 1px solid var(--hair); }
+.note-input {
+  display: block; width: 100%; min-height: 30px; resize: none; overflow: hidden;
+  font-family: var(--serif); font-size: 12.5px; line-height: 1.5;
+  color: var(--ink); background: transparent; border-color: transparent;
+}
+/* An editor opened on a row sits where the note line or the affordance was,
+   indented under the quote rather than spanning the pane. */
+.hl-item-wrap > .note-input, .note-item .note-input { margin: 0 4px 4px 12px; width: auto; }
+.note-input::placeholder { color: var(--faint); font-style: italic; }
+.note-input:hover { border-color: var(--hair); }
+.note-input:focus { background: var(--well); border-color: var(--faint); }
+
+/* "Add a note" on a highlight row: present to the keyboard always, to the
+   pointer only once the row is reached for. */
+.hl-note-add {
+  margin: 0 0 4px 12px; padding: 1px 6px;
+  font-size: 10.5px; letter-spacing: 0.03em; color: var(--faint);
+  border-radius: 3px; opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.hl-item-wrap:hover .hl-note-add, .hl-note-add:focus-visible { opacity: 1; }
+.hl-note-add:hover { color: var(--ink); background: var(--tint); }
+@media (prefers-reduced-motion: reduce) {
+  .hl-note, .hl-note-add { transition: none; }
 }

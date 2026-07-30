@@ -7,13 +7,29 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from sciquery.api.container import AppState
+from sciquery.api.notes import NoteHit, search_notes
 from sciquery.api.routes.deps import get_state
-from sciquery.graph.knowledge_graph import CITES, SEMANTICALLY_SIMILAR_TO
+from sciquery.api.similar import find_similar_papers
+from sciquery.models import Conversation
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.chat import deduplicate_corpus_results
 
 router = APIRouter(prefix="/internal/chat-tools", tags=["internal-chat-tools"])
 StateDep = Annotated[AppState, Depends(get_state)]
+SIMILAR_PAPERS_LIMIT = 8
+
+# An out-of-scope call is answered, not refused: the pi extension turns a non-2xx
+# into a thrown tool error, so a 403 would cost the reader the turn over a
+# recoverable mistake. An empty result with a reason is something the model can
+# act on -- and it carries no passage the answer could cite.
+_OUT_OF_SCOPE_PAPER = (
+    "That paper is outside this comparison's scope. Only the papers named in the "
+    "comparison can be searched."
+)
+_OUT_OF_SCOPE_CORPUS = (
+    "search_corpus is out of scope in a comparison. Use search_paper on each of the "
+    "papers named in the comparison instead."
+)
 
 
 class SearchPaperRequest(BaseModel):
@@ -31,6 +47,11 @@ class SimilarPapersRequest(BaseModel):
     paper_id: str
 
 
+class SearchMyNotesRequest(BaseModel):
+    query: str
+    top_k: int = Field(default=6, ge=1, le=50)
+
+
 @router.post("/search-paper")
 def search_paper(
     request: SearchPaperRequest,
@@ -38,6 +59,9 @@ def search_paper(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
+    roster = _comparison_roster(state)
+    if roster is not None and request.paper_id not in roster:
+        return {"passages": [], "note": _OUT_OF_SCOPE_PAPER}
     metadata = _require_metadata(state, request.paper_id)
     results = state.retriever.retrieve(
         request.query,
@@ -59,6 +83,8 @@ def search_corpus(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
+    if _comparison_roster(state) is not None:
+        return {"papers": [], "note": _OUT_OF_SCOPE_CORPUS}
     results = state.retriever.retrieve(
         request.query,
         mode=RetrievalMode.hybrid,
@@ -80,57 +106,50 @@ def similar_papers(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
-    _require_metadata(state, request.paper_id)
-    candidates: dict[str, dict[str, object]] = {}
-    vector = state.index_manager.get_vector("papers", request.paper_id)
-    if vector is not None:
-        for paper_id, similarity in state.index_manager.search_papers(vector, 11):
-            if paper_id == request.paper_id:
-                continue
-            candidates[paper_id] = {
-                "paper_id": paper_id,
-                "similarity": round(float(similarity), 6),
-                "relation": "vector",
-            }
+    # Not roster-gated, unlike search_paper/search_corpus: this returns titles and
+    # relations, never passage text, so it cannot put out-of-scope evidence behind
+    # a claim -- and "what else is like this" is a corpus question even mid-comparison.
+    # The harness contract names the fused score ``similarity`` and carries no venue.
+    papers: list[dict[str, object]] = [
+        {
+            "paper_id": item.paper_id,
+            "similarity": item.score,
+            "relation": item.relation,
+            "title": item.title,
+            "authors": item.authors,
+            "year": item.year,
+        }
+        for item in find_similar_papers(state, request.paper_id, SIMILAR_PAPERS_LIMIT)
+    ]
+    return {"papers": state.chat_source_registry.register_active(papers)}
 
-    graph = state.active_graph
-    if graph is not None and request.paper_id in graph.graph:
-        incident_edges = [
-            *graph.graph.out_edges(request.paper_id, keys=True, data=True),
-            *graph.graph.in_edges(request.paper_id, keys=True, data=True),
-        ]
-        for source, target, edge_type, attrs in incident_edges:
-            neighbor = target if source == request.paper_id else source
-            if neighbor == request.paper_id:
-                continue
-            if edge_type == SEMANTICALLY_SIMILAR_TO:
-                _merge_candidate(candidates, neighbor, "semantic", _edge_score(attrs))
-            elif edge_type == CITES:
-                relation = "cites" if source == request.paper_id else "cited_by"
-                _merge_candidate(candidates, neighbor, relation, None)
 
-    ranked = sorted(
-        candidates.values(),
-        key=lambda item: (
-            -_rank_score(item),
-            str(item.get("paper_id")),
-        ),
-    )[:8]
-    metadata = state.metadata_batch_lookup([str(candidate["paper_id"]) for candidate in ranked])
-    papers = []
-    for candidate in ranked:
-        paper = metadata.get(str(candidate["paper_id"]), {})
-        authors = paper.get("authors")
-        papers.append(
-            {
-                **candidate,
-                "title": paper.get("title"),
-                "authors": list(authors) if isinstance(authors, list) else [],
-                "year": paper.get("year"),
-            }
-        )
-    papers = state.chat_source_registry.register_active(papers)
-    return {"papers": papers}
+@router.post("/search-notes")
+def search_my_notes(
+    request: SearchMyNotesRequest,
+    state: StateDep,
+    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+) -> dict[str, object]:
+    """The reader's own notes, from the namespace only chat can reach.
+
+    Registered in the same [S#] registry as passages and papers, so a cited note
+    resolves like any other source -- carrying ``source_type: "note"`` rather than
+    a fabricated ``chunk_id``, because a note is not a passage of a paper.
+    """
+    _require_internal_token(state, internal_token)
+    notes = [_note_source(hit) for hit in search_notes(state, request.query, request.top_k)]
+    return {"notes": state.chat_source_registry.register_active(notes)}
+
+
+def _note_source(hit: NoteHit) -> dict[str, object]:
+    return {
+        "source_type": "note",
+        "note_id": hit.note_id,
+        "paper_id": hit.paper_id,
+        "title": hit.title,
+        "text": hit.text,
+        "score": hit.score,
+    }
 
 
 def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[str, object]:
@@ -148,6 +167,28 @@ def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[
     }
 
 
+def _comparison_roster(state: AppState) -> list[str] | None:
+    """The papers the open turn is allowed to reach, or None when unrestricted.
+
+    A comparison conversation declares a closed scope, and the system prompt
+    alone cannot hold it: these tools take any ``paper_id``, so a model that
+    ignored the instruction could pull out-of-scope passages into the answer.
+
+    The conversation is recoverable because the per-turn source registry is
+    activated under the pi lock with the conversation's own id as its token (see
+    ``conversation_chat_events``), so the active token *is* the conversation id.
+    Ad-hoc chat activates a random token that matches no conversation, and a
+    focused or corpus conversation has no roster: both come back None.
+    """
+    token = state.chat_source_registry.active_token
+    if token is None:
+        return None
+    with state.session_factory() as session:
+        conversation = session.get(Conversation, token)
+        paper_ids = conversation.paper_ids if conversation is not None else None
+    return list(paper_ids) if paper_ids else None
+
+
 def _require_metadata(state: AppState, paper_id: str) -> dict[str, object]:
     metadata = state.metadata_lookup(paper_id)
     if metadata is None:
@@ -158,39 +199,3 @@ def _require_metadata(state: AppState, paper_id: str) -> dict[str, object]:
 def _require_internal_token(state: AppState, supplied: str | None) -> None:
     if supplied is None or not secrets.compare_digest(supplied, state.internal_token):
         raise HTTPException(status_code=403, detail="Forbidden")
-
-
-def _merge_candidate(
-    candidates: dict[str, dict[str, object]],
-    paper_id: str,
-    relation: str,
-    similarity: float | None,
-) -> None:
-    existing = candidates.get(paper_id, {})
-    vector_similarity = existing.get("similarity")
-    if isinstance(vector_similarity, int | float):
-        similarity = max(float(vector_similarity), similarity or float("-inf"))
-    existing_relation = str(existing.get("relation") or "")
-    relation_priority = {"vector": 0, "cites": 1, "cited_by": 1, "semantic": 2}
-    if relation_priority.get(existing_relation, -1) > relation_priority.get(relation, -1):
-        relation = existing_relation
-    candidates[paper_id] = {
-        "paper_id": paper_id,
-        "similarity": round(similarity, 6) if similarity is not None else None,
-        "relation": relation,
-    }
-
-
-def _edge_score(attrs: dict[str, object]) -> float | None:
-    for key in ("score", "weight", "confidence"):
-        value = attrs.get(key)
-        if isinstance(value, int | float):
-            return float(value)
-    return None
-
-
-def _rank_score(item: dict[str, object]) -> float:
-    similarity = item.get("similarity")
-    if isinstance(similarity, int | float):
-        return float(similarity)
-    return 0.9 if item.get("relation") in {"cites", "cited_by"} else 0.0

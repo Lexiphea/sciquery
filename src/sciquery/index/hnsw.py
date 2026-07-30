@@ -75,7 +75,10 @@ class HnswVectorIndex(BaseVectorIndex):
             vector_by_id[item_id] = vectors[offset]
 
         new_ids = {item_id for item_id in deduped_ids if item_id not in self._ids}
-        self._ensure_capacity(self._count + len(new_ids))
+        # Capacity is measured against the slots hnswlib actually holds, not
+        # ``_count``: a removed node is marked deleted rather than freed, so it
+        # still occupies its slot even though it no longer counts as an element.
+        self._ensure_capacity(self._require_index().get_current_count() + len(new_ids))
         deduped_vectors = np.vstack([vector_by_id[item_id] for item_id in deduped_ids])
         self._require_index().add_items(
             _normalize(deduped_vectors),
@@ -83,6 +86,23 @@ class HnswVectorIndex(BaseVectorIndex):
         )
         self._ids.update(deduped_ids)
         self._count += len(new_ids)
+
+    def remove(self, ids: list[int]) -> None:
+        """Retire ``ids`` from the graph so queries stop returning them.
+
+        hnswlib cannot free a node, only mark it deleted -- which is enough: a
+        marked node is skipped during traversal, so it no longer consumes one of
+        the caller's ``k`` slots. Ids the index never held are ignored, which
+        makes removal idempotent.
+        """
+        present = [item_id for item_id in ids if item_id in self._ids]
+        if not present:
+            return
+        index = self._require_index()
+        for item_id in present:
+            index.mark_deleted(item_id)
+        self._ids.difference_update(present)
+        self._count -= len(present)
 
     def search(
         self,

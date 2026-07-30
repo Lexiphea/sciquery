@@ -5,7 +5,7 @@ import csv
 import hashlib
 import json
 import re
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -60,6 +60,7 @@ from sciquery.models import (
     Paper,
     ParserRun,
     SearchRun,
+    SourceRecord,
     SynthesisJob,
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
@@ -69,6 +70,7 @@ from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider, OpenAICompatibleProvider
 from sciquery.synthesis.base import SynthesisResult
 from sciquery.synthesis.chat import conversation_chat_events
+from sciquery.synthesis.chat_sources import ChatSourceRegistry
 
 TERMS = ("neural", "retrieval", "citation", "graph", "bayesian", "statistics", "search")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -301,6 +303,95 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/missing").status_code == 404
 
 
+def test_similar_papers_fuses_vector_and_graph_signals(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        _required(session.get(Paper, "p2")).venue = "SIGIR"
+        session.commit()
+
+    items = api_world.client.get("/papers/p1/similar").json()
+
+    assert {item["paper_id"] for item in items} >= {"p2", "p3"}
+    assert "p1" not in {item["paper_id"] for item in items}
+    by_id = {item["paper_id"]: item for item in items}
+    assert set(by_id["p2"]) == {
+        "paper_id",
+        "title",
+        "authors",
+        "year",
+        "venue",
+        "relation",
+        "score",
+    }
+    assert by_id["p2"]["title"] == "Citation Graphs"
+    assert by_id["p2"]["authors"] == ["Grace"]
+    assert by_id["p2"]["year"] == 2022
+    assert by_id["p2"]["venue"] == "SIGIR"
+    # p2 is cited by p1; p3 is both a citing paper and a semantic neighbour, and
+    # the more specific semantic relation wins.
+    assert by_id["p2"]["relation"] == "cites"
+    assert by_id["p3"]["relation"] == "semantic"
+    scores = [item["score"] for item in items]
+    assert scores == sorted(scores, key=lambda score: -(score or 0.0))
+    assert len(api_world.client.get("/papers/p1/similar", params={"limit": 1}).json()) == 1
+    assert api_world.client.get("/papers/missing/similar").status_code == 404
+
+
+def test_similar_papers_rank_by_relation_without_vectors(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # With no ANN vector the ranking falls back to the relation: an unscored
+    # citation edge outranks a weak semantic edge, and a neighbour reached over
+    # both edge types still reports the more specific ``semantic`` relation.
+    graph = NetworkXKnowledgeGraph()
+    for paper_id in ("p1", "p2", "p3", "p4"):
+        graph.add_paper_node(paper_id)
+    graph.add_citation_edge("p1", "p3")
+    graph.add_semantic_edge("p1", "p2", 0.5)
+    graph.add_citation_edge("p4", "p1")
+    graph.add_semantic_edge("p1", "p4", 0.4)
+    api_world.state.set_graph(graph)
+    monkeypatch.setattr(api_world.state.index_manager, "get_vector", lambda *_: None)
+
+    items = api_world.client.get("/papers/p1/similar").json()
+
+    assert [item["paper_id"] for item in items] == ["p3", "p2", "p4"]
+    assert [item["relation"] for item in items] == ["cites", "semantic", "semantic"]
+    assert [item["score"] for item in items] == [None, 0.5, 0.4]
+
+
+def test_paper_detail_exposes_source_lineage_and_citation_count(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p3"))
+        paper.source_url = "https://openalex.org/W1"
+        paper.pdf_url = "https://example.org/p3.pdf"
+        paper.license = "cc-by"
+        paper.arxiv_version = "v2"
+        paper.version_history = [
+            {"version": "v1", "seen_at": "2026-01-01T00:00:00+00:00", "source_updated_at": None}
+        ]
+        session.add(
+            SourceRecord(paper_id="p3", source="openalex", raw_payload={"cited_by_count": 42})
+        )
+        session.commit()
+
+    detail = api_world.client.get("/papers/p3").json()
+    listed = {item["paper_id"]: item for item in api_world.client.get("/papers").json()}
+
+    assert detail["source_url"] == "https://openalex.org/W1"
+    assert detail["pdf_url"] == "https://example.org/p3.pdf"
+    assert detail["license"] == "cc-by"
+    assert detail["arxiv_version"] == "v2"
+    assert detail["version_history"] == [
+        {"version": "v1", "seen_at": "2026-01-01T00:00:00+00:00", "source_updated_at": None}
+    ]
+    assert detail["cited_by_count"] == 42
+    # No source payload at all, and list rows never fan out over payloads.
+    assert api_world.client.get("/papers/p1").json()["cited_by_count"] is None
+    assert listed["p3"]["license"] == "cc-by"
+    assert listed["p3"]["cited_by_count"] is None
+
+
 def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
     response = api_world.client.patch(
         "/papers/p1",
@@ -332,6 +423,89 @@ def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
     assert api_world.client.patch("/papers/p1", json={"title": "   "}).status_code == 422
     assert api_world.client.patch("/papers/p1", json={}).status_code == 422
     assert api_world.client.patch("/papers/missing", json={"title": "Title"}).status_code == 404
+
+
+def test_reading_state_defaults_updates_and_filters(api_world: ApiWorld) -> None:
+    detail = api_world.client.get("/papers/p1").json()
+    assert detail["reading_status"] == "unread"
+    assert detail["last_page"] is None
+    listed = api_world.client.get("/papers").json()
+    assert {paper["reading_status"] for paper in listed} == {"unread"}
+
+    patched = api_world.client.patch(
+        "/papers/p1", json={"reading_status": "reading", "last_page": 7}
+    )
+    assert patched.status_code == 200
+    assert patched.json()["reading_status"] == "reading"
+    assert patched.json()["last_page"] == 7
+    assert api_world.client.get("/papers/p1").json()["last_page"] == 7
+
+    reading = api_world.client.get("/papers", params={"reading_status": "reading"}).json()
+    assert [paper["paper_id"] for paper in reading] == ["p1"]
+    unread = api_world.client.get("/papers", params={"reading_status": "unread"}).json()
+    assert "p1" not in {paper["paper_id"] for paper in unread}
+
+    # Finishing a paper clears the bookmark by sending an explicit null.
+    finished = api_world.client.patch(
+        "/papers/p1", json={"reading_status": "read", "last_page": None}
+    )
+    assert finished.json()["reading_status"] == "read"
+    assert finished.json()["last_page"] is None
+
+    assert api_world.client.patch("/papers/p1", json={"reading_status": "skimmed"}).status_code == (
+        422
+    )
+    assert api_world.client.patch("/papers/p1", json={"last_page": 0}).status_code == 422
+    assert api_world.client.get("/papers", params={"reading_status": "skimmed"}).status_code == 422
+
+
+def test_reading_state_edit_never_enriches(api_world: ApiWorld) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("reading state must not trigger a metadata lookup")
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    api_world.state.source_adapters["crossref"] = CrossrefAdapter(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p1"))
+        paper.doi = "10.1000/existing"
+        paper.doi_key = "10.1000/existing"
+        session.commit()
+
+    response = api_world.client.patch("/papers/p1", json={"reading_status": "reading"})
+
+    assert response.status_code == 200
+    assert response.json()["reading_status"] == "reading"
+
+
+def test_reading_fields_are_kept_out_of_enrichment_protection(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    protected: list[Collection[str]] = []
+
+    def fake_enrich(
+        metadata: PaperMetadata,
+        adapter_for: object,
+        *,
+        protected_fields: Collection[str] = (),
+    ) -> PaperMetadata:
+        del adapter_for
+        protected.append(set(protected_fields))
+        return metadata
+
+    api_world.state.settings.enrich_metadata_on_upload = True
+    monkeypatch.setattr(papers_module, "enrich_metadata", fake_enrich)
+
+    response = api_world.client.patch(
+        "/papers/p1",
+        json={"doi": "10.1000/fresh", "year": 2026, "reading_status": "reading", "last_page": 3},
+    )
+
+    assert response.status_code == 200
+    assert protected == [{"doi", "year"}]
+    assert response.json()["reading_status"] == "reading"
+    assert response.json()["last_page"] == 3
 
 
 def test_paper_edit_reports_doi_conflict(api_world: ApiWorld) -> None:
@@ -685,6 +859,78 @@ def test_paper_can_be_deleted_with_related_data(api_world: ApiWorld) -> None:
     assert api_world.client.delete("/papers/p1").status_code == 204
 
 
+def test_deleting_a_paper_deletes_the_comparisons_that_named_it(api_world: ApiWorld) -> None:
+    """A comparison was validated against every paper it names.
+
+    Leaving the deleted id in its roster would answer a narrower comparison than
+    the one the reader opened -- and a roster emptied down to nothing reads
+    downstream as corpus scope. Comparisons go the way paper-scoped conversations
+    already do; ones that never named the paper stay.
+    """
+    doomed = api_world.client.post("/conversations", json={"paper_ids": ["p1", "p2"]}).json()["id"]
+    kept = api_world.client.post("/conversations", json={"paper_ids": ["p2", "p3"]}).json()["id"]
+    corpus = api_world.client.post("/conversations", json={}).json()["id"]
+    with api_world.session_factory() as session:
+        session.add(
+            ConversationMessage(conversation_id=doomed, role="user", text="How do they differ?")
+        )
+        session.commit()
+
+    assert api_world.client.delete("/papers/p1").status_code == 204
+
+    with api_world.session_factory() as session:
+        assert session.get(Conversation, doomed) is None
+        assert (
+            session.scalars(
+                select(ConversationMessage).where(ConversationMessage.conversation_id == doomed)
+            ).all()
+            == []
+        )
+        assert session.get(Conversation, kept) is not None
+        assert session.get(Conversation, corpus) is not None
+
+
+def test_a_comparison_missing_a_paper_errors_rather_than_narrowing_itself(
+    api_world: ApiWorld,
+) -> None:
+    """Belt and braces for rows written before the delete sweep above existed.
+
+    Such a roster cannot be honoured: answering the papers that remain is a
+    different comparison, and an empty roster falls through to corpus scope. The
+    turn ends in the error event the panel already renders with a retry -- not a
+    404, which the panel reads as "open a fresh conversation" and would satisfy by
+    silently replacing the closed scope.
+    """
+
+    class UnreachablePiChat:
+        async def stream(self, *args: object, **kwargs: object) -> AsyncGenerator[dict[str, str]]:
+            del args, kwargs
+            pytest.fail("an unsatisfiable comparison must never reach the model")
+            yield {}
+
+        async def close(self) -> None:
+            return None
+
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+    with api_world.session_factory() as session:
+        _required(session.get(Conversation, conversation_id)).paper_ids = ["p1", "swept-away"]
+        session.commit()
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = UnreachablePiChat()  # noqa: SLF001
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "How do their methods differ?"},
+    )
+    events = _read_sse(response.iter_lines())
+
+    assert response.status_code == 200
+    assert [name for name, _payload in events] == ["error", "done"]
+    assert "no longer in the library" in str(events[0][1]["message"])
+
+
 def test_deleting_paper_keeps_shared_pdf_blob(api_world: ApiWorld) -> None:
     content = b"%PDF-1.4\nshared\n%%EOF"
     pdf_hash = api_world.state.blob_store.put(content)
@@ -1008,6 +1254,52 @@ def test_internal_chat_tools_register_sources(
     assert metadata_batch_lookup.call_count == 2
 
 
+def test_comparison_scope_is_enforced_at_the_tool_and_not_only_in_the_prompt(
+    api_world: ApiWorld,
+) -> None:
+    """A closed comparison has to be closed even when the model ignores the prompt.
+
+    The tools take an arbitrary ``paper_id`` and no conversation id, so the roster
+    is recovered from the registry's active token -- which for a persistent
+    conversation is the conversation's own id. Out-of-scope calls come back empty
+    with a reason rather than 4xx: the pi extension throws on a non-2xx and the
+    reader would lose the turn over a recoverable mistake.
+    """
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+    registry = api_world.state.chat_source_registry
+    registry.create(conversation_id)
+    registry.activate(conversation_id)
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    in_scope = api_world.client.post(
+        "/internal/chat-tools/search-paper",
+        json={"paper_id": "p1", "query": "neural retrieval"},
+        headers=headers,
+    )
+    out_of_scope = api_world.client.post(
+        "/internal/chat-tools/search-paper",
+        json={"paper_id": "p3", "query": "neural retrieval"},
+        headers=headers,
+    )
+    corpus_wide = api_world.client.post(
+        "/internal/chat-tools/search-corpus",
+        json={"query": "citation graph"},
+        headers=headers,
+    )
+
+    assert in_scope.json()["passages"]
+    assert out_of_scope.status_code == 200
+    assert out_of_scope.json()["passages"] == []
+    assert "outside this comparison's scope" in out_of_scope.json()["note"]
+    assert corpus_wide.status_code == 200
+    assert corpus_wide.json()["papers"] == []
+    assert "out of scope in a comparison" in corpus_wide.json()["note"]
+    # The point of the gate: nothing outside the roster became a citable [S#].
+    assert {source["paper_id"] for source in registry.entries[conversation_id]} == {"p1"}
+
+
 def test_internal_chat_tools_require_shared_secret(api_world: ApiWorld) -> None:
     payload = {"paper_id": "p1", "query": "neural retrieval"}
 
@@ -1124,6 +1416,149 @@ def test_conversation_crud_filters_and_archives(api_world: ApiWorld) -> None:
 
     assert api_world.client.delete(f"/conversations/{paper_id}").json() == {"status": "archived"}
     assert paper_id not in {item["id"] for item in api_world.client.get("/conversations").json()}
+
+
+def test_comparison_conversation_round_trips_its_papers(api_world: ApiWorld) -> None:
+    created = api_world.client.post("/conversations", json={"paper_ids": ["p1", "p2"]})
+
+    assert created.status_code == 200
+    assert created.json()["paper_ids"] == ["p1", "p2"]
+    conversation_id = created.json()["id"]
+    # A comparison has no focused paper, so it carries its scope in paper_ids —
+    # named after the papers it compares rather than left as "New conversation".
+    listed = next(
+        item
+        for item in api_world.client.get("/conversations").json()
+        if item["id"] == conversation_id
+    )
+    assert listed["paper_id"] is None
+    assert listed["paper_ids"] == ["p1", "p2"]
+    assert listed["title"] == "Comparing: Neural Retrieval vs Citation Graphs"
+
+
+def test_corpus_listing_excludes_comparison_conversations(api_world: ApiWorld) -> None:
+    """A comparison is pinned to its papers, so the corpus panel must not adopt it.
+
+    Both rows have ``paper_id`` NULL. Listing the corpus scope on that alone would
+    hand the newest comparison to a corpus conversation, whose prompt then forbids
+    the corpus-wide search it exists to do.
+    """
+    corpus_id = api_world.client.post("/conversations", json={}).json()["id"]
+    comparison_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+
+    listed = [
+        item["id"]
+        for item in api_world.client.get("/conversations", params={"paper_id": ""}).json()
+    ]
+
+    assert listed == [corpus_id]
+    assert comparison_id not in listed
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"paper_ids": ["p1"]}, id="one_paper_is_not_a_comparison"),
+        pytest.param({"paper_ids": ["p1", "p2", "p3", "p4"]}, id="four_papers_exceeds_the_bound"),
+        pytest.param({"paper_ids": ["p1", "p1"]}, id="a_paper_cannot_compare_with_itself"),
+        pytest.param({"paper_ids": ["p1", "missing"]}, id="unknown_paper"),
+        pytest.param({"paper_id": "p1", "paper_ids": ["p1", "p2"]}, id="two_scopes_at_once"),
+    ],
+)
+def test_comparison_conversation_rejects_an_unsatisfiable_scope(
+    api_world: ApiWorld, body: dict[str, object]
+) -> None:
+    assert api_world.client.post("/conversations", json=body).status_code == 422
+
+
+def test_comparison_conversation_prompt_frames_the_papers_and_cites_across_them(
+    api_world: ApiWorld,
+) -> None:
+    """The comparison turn: one system prompt naming the papers, and [S#] markers
+    that resolve across all of them exactly as a corpus turn's do."""
+
+    class ComparisonPiChat:
+        def __init__(self, registry: object) -> None:
+            self.registry = registry
+            self.prompts: list[str] = []
+
+        async def stream(
+            self,
+            prompt: PiPrompt,
+            *,
+            session_id: OptionalPiPrompt = None,
+            recovery_prompt: OptionalPiPrompt = None,
+            on_acquired: PiCallback | None = None,
+            on_released: PiCallback | None = None,
+        ) -> AsyncGenerator[dict[str, str], None]:
+            await _run_pi_callback(on_acquired)
+            self.prompts.append(_resolve_prompt(prompt))
+            try:
+                yield {"type": "session", "session_id": "pi-session-cmp"}
+                # What the pi extension's search_paper tool does per paper: hand
+                # the passages to the active registry, which assigns the markers.
+                for paper_id, chunk_id in (("p1", "p1-c1"), ("p2", "p2-c1")):
+                    yield {
+                        "type": "tool_start",
+                        "tool": "search_paper",
+                        "args_summary": json.dumps({"paper_id": paper_id, "query": "method"}),
+                    }
+                    cast(ChatSourceRegistry, self.registry).register_active(
+                        [{"paper_id": paper_id, "chunk_id": chunk_id, "text": f"{paper_id} method"}]
+                    )
+                    yield {"type": "tool_result", "tool": "search_paper"}
+                answer = "p1 embeds [S1]; p2 walks the graph [S2]."
+                yield {"type": "text_delta", "text": answer}
+                yield {"type": "done", "text": answer}
+            finally:
+                await _run_pi_callback(on_released)
+
+        async def close(self) -> None:
+            return None
+
+    pi_chat = ComparisonPiChat(api_world.state.chat_source_registry)
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "How do their methods differ?"},
+    )
+    events = _read_sse(response.iter_lines())
+
+    prompt = pi_chat.prompts[0]
+    assert "comparing exactly these 2 papers" in prompt
+    for fragment in (
+        "p1 — “Neural Retrieval” (Ada; 2024)",
+        "p2 — “Citation Graphs” (Grace; 2022)",
+        "Call search_paper once per paper",
+        "Do not use search_corpus",
+    ):
+        assert fragment in prompt
+    # A comparison declares its scope; it never preloads a focused paper.
+    assert "Preloaded excerpts from the current paper" not in prompt
+
+    answer = next(payload for name, payload in events if name == "answer")
+    citations = cast(list[dict[str, object]], answer["citations"])
+    assert [(item["marker"], item["paper_id"]) for item in citations] == [
+        ("S1", "p1"),
+        ("S2", "p2"),
+    ]
+    assert not api_world.state.chat_source_registry.entries
+
+    # The stored transcript keeps those markers, and the comparison keeps its
+    # name — the question does not rewrite the title of a named scope.
+    messages = api_world.client.get(f"/conversations/{conversation_id}/messages").json()
+    assert [source["source_id"] for source in messages[1]["sources"]] == ["S1", "S2"]
+    with api_world.session_factory() as session:
+        conversation = _required(session.get(Conversation, conversation_id))
+        assert conversation.title == "Comparing: Neural Retrieval vs Citation Graphs"
+        assert conversation.paper_ids == ["p1", "p2"]
 
 
 def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiWorld) -> None:
@@ -1513,6 +1948,129 @@ def test_conversation_mid_turn_error_persists_no_messages(api_world: ApiWorld) -
         assert conversation.updated_at == updated_at
 
 
+class _StaticPiChat:
+    """Pi chat double that emits one ``done`` event with a fixed final text."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.recovery_prompt: str | None = None
+
+    async def stream(
+        self,
+        prompt: PiPrompt,
+        *,
+        session_id: OptionalPiPrompt = None,
+        recovery_prompt: OptionalPiPrompt = None,
+        on_acquired: PiCallback | None = None,
+        on_released: PiCallback | None = None,
+    ) -> AsyncGenerator[dict[str, str], None]:
+        del prompt, session_id, on_released
+        await _run_pi_callback(on_acquired)
+        self.recovery_prompt = _resolve_optional_prompt(recovery_prompt)
+        yield {"type": "done", "text": self.text}
+
+    async def close(self) -> None:
+        return None
+
+
+def _seed_messages(api_world: ApiWorld, conversation_id: str, turns: list[tuple[str, str]]) -> None:
+    now = datetime.now(UTC)
+    with api_world.session_factory() as session:
+        for offset, (role, text) in enumerate(turns):
+            session.add(
+                ConversationMessage(
+                    conversation_id=conversation_id,
+                    role=role,
+                    text=text,
+                    created_at=now + timedelta(microseconds=offset),
+                )
+            )
+        session.commit()
+
+
+def test_conversation_empty_answer_errors_and_persists_nothing(api_world: ApiWorld) -> None:
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = _StaticPiChat("   ")  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Do not persist this"},
+    )
+
+    events = _read_sse(response.iter_lines())
+    assert [name for name, _payload in events] == ["status", "error", "done"]
+    error = next(payload for name, payload in events if name == "error")
+    assert isinstance(error["message"], str) and error["message"]
+    assert not any(name == "answer" for name, _payload in events)
+    with api_world.session_factory() as session:
+        messages = session.scalars(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id
+            )
+        ).all()
+        assert messages == []
+        assert _required(session.get(Conversation, conversation_id)).title == "New conversation"
+
+
+def test_conversation_retry_reuses_unanswered_user_message(api_world: ApiWorld) -> None:
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = _StaticPiChat("Answer at last.")  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+    _seed_messages(api_world, conversation_id, [("user", "Retry me"), ("assistant", "")])
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Retry me"},
+    )
+
+    assert response.status_code == 200
+    _read_sse(response.iter_lines())
+    with api_world.session_factory() as session:
+        messages = session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation_id)
+            .order_by(ConversationMessage.created_at, ConversationMessage.id)
+        ).all()
+    assert [(item.role, item.text) for item in messages] == [
+        ("user", "Retry me"),
+        ("assistant", "Answer at last."),
+    ]
+
+
+def test_conversation_history_skips_empty_assistant_messages(api_world: ApiWorld) -> None:
+    api_world.state.settings.llm_provider = "pi"
+    pi_chat = _StaticPiChat("Third answer.")
+    api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+    _seed_messages(
+        api_world,
+        conversation_id,
+        [
+            ("user", "Old question"),
+            ("assistant", ""),
+            ("user", "Second question"),
+            ("assistant", "Second answer"),
+        ],
+    )
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Third question"},
+    )
+
+    assert response.status_code == 200
+    _read_sse(response.iter_lines())
+    recovery_prompt = _required(pi_chat.recovery_prompt)
+    transcript = recovery_prompt.split("Recovered conversation transcript:\n", 1)[1]
+    transcript = transcript.split("\n\nNew user question:", 1)[0]
+    assert transcript.splitlines() == [
+        "user: Old question",
+        "user: Second question",
+        "assistant: Second answer",
+    ]
+
+
 def _read_sse(lines: Iterable[str]) -> list[tuple[str, dict[str, object]]]:
     events: list[tuple[str, dict[str, object]]] = []
     event_name: str | None = None
@@ -1574,6 +2132,34 @@ def test_citation_endpoints_404_on_unknown_paper(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/missing/cited-by").status_code == 404
 
 
+def test_chunks_endpoint_previews_in_reading_order(api_world: ApiWorld) -> None:
+    body = "Dense retrieval. " * 40
+    with api_world.session_factory() as session:
+        session.add(
+            Chunk(chunk_id="c9", paper_id="p1", section_name="results", chunk_index=2, text=body)
+        )
+        session.commit()
+
+    rows = api_world.client.get("/papers/p1/chunks").json()
+
+    assert [row["chunk_id"] for row in rows] == ["c1", "c2", "c9"]
+    assert [row["section_name"] for row in rows] == ["abstract", "methods", "results"]
+    assert rows[0]["preview"] == "Neural retrieval improves academic search."
+    assert rows[0]["page_start"] is None
+    # A long chunk is truncated, and the body is withheld unless asked for.
+    assert len(rows[2]["preview"]) <= 241
+    assert rows[2]["preview"].endswith("…")
+    assert all(row["text"] is None for row in rows)
+
+    full = api_world.client.get("/papers/p1/chunks", params={"full": "true"}).json()
+    assert full[2]["text"] == body
+    assert full[0]["preview"] == full[0]["text"]
+
+
+def test_chunks_endpoint_404s_on_unknown_paper(api_world: ApiWorld) -> None:
+    assert api_world.client.get("/papers/missing/chunks").status_code == 404
+
+
 def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
     with api_world.session_factory() as session:
         session.add_all(
@@ -1588,10 +2174,10 @@ def test_citations_endpoint_caps_result_count(api_world: ApiWorld) -> None:
 
 def test_frontend_exposes_citations_view(api_world: ApiWorld) -> None:
     shell = api_world.client.get("/").text
-    app_js = api_world.client.get("/static/js/app.js").text
+    drawer_js = _frontend_chunk(api_world, "drawer")
     assert 'id="drawer"' in shell
-    assert "/citations" in app_js
-    assert "/cited-by" in app_js
+    assert "/citations" in drawer_js
+    assert "/cited-by" in drawer_js
 
 
 def test_frontend_loads_a_single_bundled_module(api_world: ApiWorld) -> None:
@@ -1606,7 +2192,7 @@ def test_frontend_bundles_lazy_pdfjs_and_worker(api_world: ApiWorld) -> None:
     app_js = api_world.client.get("/static/js/app.js").text
     worker_match = re.search(r'"(?P<url>/[^"]*pdf\.worker\.min[^"]*\.mjs)"', app_js)
 
-    assert "/chat/stream" in app_js
+    assert "/chat/stream" in _frontend_chunk(api_world, "chatpanel")
     assert worker_match is not None
     assert api_world.client.get(worker_match.group("url")).status_code == 200
     assert api_world.client.get("/static/vendor/pdfjs/pdf.min.mjs").status_code == 404
@@ -2074,9 +2660,9 @@ def test_method_not_allowed_maps_to_stable_code_and_keeps_allow_header(
 
 
 def test_frontend_links_external_sources(api_world: ApiWorld) -> None:
-    app_js = api_world.client.get("/static/js/app.js").text
-    assert "https://arxiv.org/abs/" in app_js
-    assert "https://doi.org/" in app_js
+    drawer_js = _frontend_chunk(api_world, "drawer")
+    assert "https://arxiv.org/abs/" in drawer_js
+    assert "https://doi.org/" in drawer_js
 
 
 def test_search_retrieve_synthesize_and_metrics(
@@ -4116,3 +4702,198 @@ def test_graph_explore_frontend_uses_the_public_bundle(api_world: ApiWorld) -> N
     assert 'id="view-graph"' in shell
     assert "/graph/explore" in _frontend_chunk(api_world, "graph")
     assert api_world.client.get("/static/vendor/d3.v7.min.js").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Claim chains: GET /graph/path
+# ---------------------------------------------------------------------------
+
+# Reuses api_world's graph (citations p1->p2, p3->p1, p3->p2; p4 isolated) plus
+# its citation rows: x1 for p1->p2 and x2 for p3->p1. p3->p2 has no row.
+
+
+def _claim_chain(
+    api_world: ApiWorld, source: str, target: str, **params: object
+) -> dict[str, object]:
+    response = api_world.client.get("/graph/path", params={"from": source, "to": target, **params})
+    assert response.status_code == 200
+    return response.json()
+
+
+def _hops(chain: dict[str, object]) -> list[dict[str, object]]:
+    return cast(list[dict[str, object]], chain["hops"])
+
+
+def _paper_id(hop: dict[str, object], role: str) -> object:
+    return cast(dict[str, object], hop[role])["paper_id"]
+
+
+def test_claim_path_forward_hop_carries_citation_evidence(api_world: ApiWorld) -> None:
+    assert _claim_chain(api_world, "p1", "p2") == {
+        "from_paper_id": "p1",
+        "to_paper_id": "p2",
+        "reachable": True,
+        "direction": "forward",
+        "hop_count": 1,
+        "max_hops": 6,
+        "path": ["p1", "p2"],
+        "hops": [
+            {
+                "citing": {"paper_id": "p1", "title": "Neural Retrieval", "year": 2024},
+                "cited": {"paper_id": "p2", "title": "Citation Graphs", "year": 2022},
+                "direction": "forward",
+                "citation_id": "x1",
+                "context_sentence": "Neural retrieval cites graph work.",
+                "section_name": None,
+                "intent": None,
+                "resolution_confidence": 0.9,
+                "other_citations": 0,
+            }
+        ],
+    }
+
+
+def test_claim_path_walks_against_the_citation_when_only_the_reverse_exists(
+    api_world: ApiWorld,
+) -> None:
+    # p2 cites nothing, so the only chain to p3 is p3's own citation of p2: the
+    # walk runs against the edge. That edge has no Citation row, so no quote.
+    data = _claim_chain(api_world, "p2", "p3")
+
+    assert data["path"] == ["p2", "p3"]
+    assert data["direction"] == "reverse"
+    hop = _hops(data)[0]
+    assert _paper_id(hop, "citing") == "p3"
+    assert _paper_id(hop, "cited") == "p2"
+    assert hop["direction"] == "reverse"
+    assert hop["citation_id"] is None
+    assert hop["context_sentence"] is None
+    assert hop["other_citations"] == 0
+
+
+def test_claim_path_multi_hop_chain_reports_mixed_direction(api_world: ApiWorld) -> None:
+    # p4 -> p2 <- p1: reaching p1 from p4 follows one citation forwards and one
+    # backwards, which is a mixed chain rather than a single direction.
+    api_world.state.graph.add_citation_edge("p4", "p2")
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citation_id="x3",
+                citing_paper_id="p4",
+                cited_paper_id="p2",
+                context_sentence="Bayesian primer cites graph work.",
+                section_name="related work",
+                intent="background",
+                resolution_confidence=0.8,
+            )
+        )
+        session.commit()
+
+    data = _claim_chain(api_world, "p4", "p1")
+
+    assert data["path"] == ["p4", "p2", "p1"]
+    assert data["hop_count"] == 2
+    assert data["direction"] == "mixed"
+    first, second = _hops(data)
+    assert first["direction"] == "forward"
+    assert first["section_name"] == "related work"
+    assert first["intent"] == "background"
+    assert first["resolution_confidence"] == 0.8
+    assert second["direction"] == "reverse"
+    assert _paper_id(second, "citing") == "p1"
+    assert second["citation_id"] == "x1"
+
+
+def test_claim_path_max_hops_bounds_the_chain(api_world: ApiWorld) -> None:
+    api_world.state.graph.add_citation_edge("p4", "p2")
+
+    capped = _claim_chain(api_world, "p4", "p1", max_hops=1)
+    assert capped["reachable"] is False
+    assert capped["max_hops"] == 1
+    assert capped["path"] == []
+
+    allowed = _claim_chain(api_world, "p4", "p1", max_hops=2)
+    assert allowed["reachable"] is True
+    assert allowed["hop_count"] == 2
+
+    for out_of_range in (0, 11):
+        response = api_world.client.get(
+            "/graph/path", params={"from": "p1", "to": "p2", "max_hops": out_of_range}
+        )
+        assert response.status_code == 422
+
+
+def test_claim_path_unreachable_pair_is_a_clean_200(api_world: ApiWorld) -> None:
+    # p4 is a graph node with no citation edges at all.
+    assert _claim_chain(api_world, "p1", "p4") == {
+        "from_paper_id": "p1",
+        "to_paper_id": "p4",
+        "reachable": False,
+        "direction": None,
+        "hop_count": 0,
+        "max_hops": 6,
+        "path": [],
+        "hops": [],
+    }
+
+
+def test_claim_path_hop_picks_the_highest_confidence_citation_row(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add_all(
+            [
+                Citation(
+                    citation_id="x3",
+                    citing_paper_id="p1",
+                    cited_paper_id="p2",
+                    context_sentence="Strongest evidence sentence.",
+                    section_name="results",
+                    intent="uses",
+                    resolution_confidence=0.98,
+                ),
+                Citation(
+                    citation_id="x4",
+                    citing_paper_id="p1",
+                    cited_paper_id="p2",
+                    context_sentence="Weaker duplicate.",
+                    resolution_confidence=0.2,
+                ),
+            ]
+        )
+        session.commit()
+
+    hop = _hops(_claim_chain(api_world, "p1", "p2"))[0]
+    assert hop["citation_id"] == "x3"
+    assert hop["context_sentence"] == "Strongest evidence sentence."
+    assert hop["section_name"] == "results"
+    assert hop["resolution_confidence"] == 0.98
+    # x1 and x4 also cite p2 from p1 but lost the confidence ranking.
+    assert hop["other_citations"] == 2
+
+
+def test_claim_path_of_a_paper_to_itself_is_rejected(api_world: ApiWorld) -> None:
+    """A paper is not its own provenance, so the empty chain is not "reachable"."""
+    response = api_world.client.get("/graph/path", params={"from": "p1", "to": "p1"})
+    assert response.status_code == 422
+
+
+def test_claim_path_unknown_paper_404(api_world: ApiWorld) -> None:
+    missing_from = api_world.client.get("/graph/path", params={"from": "missing", "to": "p1"})
+    missing_to = api_world.client.get("/graph/path", params={"from": "p1", "to": "missing"})
+    assert missing_from.status_code == 404
+    assert missing_to.status_code == 404
+
+
+def test_claim_path_without_a_built_graph_is_unreachable(api_world: ApiWorld) -> None:
+    empty_state = AppState(
+        settings=api_world.state.settings,
+        session_factory=api_world.session_factory,
+        graph=NetworkXKnowledgeGraph(),
+        retriever=api_world.state.retriever,
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+    client = TestClient(create_app(empty_state))
+
+    data = client.get("/graph/path", params={"from": "p1", "to": "p2"}).json()
+    assert data["reachable"] is False
+    assert data["hops"] == []
+    assert data["direction"] is None

@@ -21,6 +21,7 @@ export class Worklog {
   summaryEl: HTMLElement;
   textEl: HTMLSpanElement;
   elapsedEl: HTMLSpanElement;
+  whimEl: HTMLDivElement;
   stepCount = 0;
   startedAt = 0;
   whimsyIdx = 0;
@@ -36,7 +37,10 @@ export class Worklog {
     this.line = el<HTMLDivElement>(
       '<div class="worklog-line">▸ <span class="line-text cursor"></span><span class="elapsed mono"></span></div>',
     );
-    this.root.append(this.marginalia, this.line);
+    // Whimsy gets its own line so the real stage text and its climbing timer
+    // stay on screen — a stuck job must not read as a busy one.
+    this.whimEl = el<HTMLDivElement>('<div class="worklog-whim" hidden></div>');
+    this.root.append(this.marginalia, this.line, this.whimEl);
     container.appendChild(this.root);
 
     const steps = this.marginalia.querySelector<HTMLDivElement>(".marginalia-steps");
@@ -64,8 +68,11 @@ export class Worklog {
 
   private armWhimsy(): void {
     if (this.whimsyTimer) clearInterval(this.whimsyTimer);
+    this.whimEl.hidden = true;
+    this.whimEl.textContent = "";
     this.whimsyTimer = setInterval(() => {
-      this.textEl.textContent = WHIMSY[this.whimsyIdx % WHIMSY.length].replace(/…$/, "");
+      this.whimEl.textContent = WHIMSY[this.whimsyIdx % WHIMSY.length];
+      this.whimEl.hidden = false;
       this.whimsyIdx += 1;
     }, WHIMSY_AFTER_MS);
   }
@@ -93,6 +100,7 @@ export class Worklog {
   private stopTimers(): void {
     clearInterval(this.tickTimer);
     if (this.whimsyTimer) clearInterval(this.whimsyTimer);
+    this.whimEl.remove();
     this.finished = true;
   }
 

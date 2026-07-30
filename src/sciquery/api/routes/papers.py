@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -10,7 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
+from sciquery.api.notes import unindex_notes
 from sciquery.api.routes.deps import get_state
+from sciquery.api.similar import find_similar_papers
 from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.ingestion.enrich import enrich_metadata
 from sciquery.ingestion.pipeline import rebuild_ingestion_indexes
@@ -25,12 +27,21 @@ from sciquery.models import (
     Citation,
     Conversation,
     ConversationMessage,
+    Highlight,
+    Note,
     Paper,
     PaperVersion,
     ParserRun,
     SourceRecord,
 )
-from sciquery.schemas import ChunkOut, PaperMetadata, PaperOut, PaperUpdate
+from sciquery.schemas import (
+    ChunkOut,
+    PaperMetadata,
+    PaperOut,
+    PaperUpdate,
+    ReadingStatus,
+    SimilarPaperOut,
+)
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -40,6 +51,14 @@ logger = logging.getLogger(__name__)
 # rows so a heavily cited paper cannot return an unbounded payload.
 CITATION_LIST_CAP = 200
 
+# Enough of a chunk to recognise it in an outline without shipping the body.
+CHUNK_PREVIEW_CHARS = 240
+
+# Reader-owned PATCH fields. They are not source metadata, so they must stay out
+# of the ``protected_fields`` set that tells enrichment which values a user
+# edited by hand.
+READING_FIELDS = frozenset({"reading_status", "last_page"})
+
 
 @router.get("", response_model=list[PaperOut])
 def list_papers(
@@ -48,6 +67,7 @@ def list_papers(
     source: str | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
+    reading_status: ReadingStatus | None = None,
     sort_by: Literal["added", "title", "published"] = "published",
     direction: Literal["asc", "desc"] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
@@ -76,6 +96,8 @@ def list_papers(
         statement = statement.where(Paper.year >= year_min)
     if year_max is not None:
         statement = statement.where(Paper.year <= year_max)
+    if reading_status is not None:
+        statement = statement.where(Paper.reading_status == reading_status)
 
     with state.session_factory() as session:
         return [_paper_out(paper) for paper in session.scalars(statement).all()]
@@ -87,7 +109,7 @@ def get_paper(paper_id: str, state: StateDep) -> PaperOut:
         paper = session.get(Paper, paper_id)
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
-        return _paper_out(paper)
+        return _paper_out(paper, _cited_by_count(session, paper_id))
 
 
 @router.patch("/{paper_id}", response_model=PaperOut)
@@ -149,6 +171,10 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
             arxiv_id_changed = arxiv_id_key is not None and arxiv_id_key != paper.arxiv_id_key
             paper.arxiv_id = arxiv_id if arxiv_id_key is not None else None
             paper.arxiv_id_key = arxiv_id_key
+        if update.reading_status is not None:
+            paper.reading_status = update.reading_status
+        if "last_page" in fields:
+            paper.last_page = update.last_page
         session.commit()
         session.refresh(paper)
         if state.active_graph is not None:
@@ -159,7 +185,7 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
                 venue=paper.venue,
                 doi=paper.doi,
             )
-        patched = _paper_out(paper)
+        patched = _paper_out(paper, _cited_by_count(session, paper_id))
         current = _paper_metadata(paper)
 
     # The flag gates automatic enrichment (upload and this PATCH); the explicit
@@ -173,7 +199,7 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
         metadata = enrich_metadata(
             current,
             state.adapter_for,
-            protected_fields=fields,
+            protected_fields=fields - READING_FIELDS,
         )
         if metadata is None:
             logger.warning("Metadata enrichment failed after updating paper %s", paper_id)
@@ -238,7 +264,7 @@ def _apply_enrichment(
                 venue=paper.venue,
                 doi=paper.doi,
             )
-        return _paper_out(paper)
+        return _paper_out(paper, _cited_by_count(session, paper_id))
 
 
 @router.delete("/{paper_id}", status_code=204, response_class=Response)
@@ -248,13 +274,31 @@ def delete_paper(paper_id: str, state: StateDep) -> Response:
         if paper is None:
             return Response(status_code=204)
         pdf_hash = paper.pdf_hash
-        conversation_ids = select(Conversation.id).where(Conversation.paper_id == paper_id)
+        # Every conversation whose scope named this paper goes with it. A
+        # comparison carries its scope in ``paper_ids``, and it was validated
+        # against all of them: dropping the deleted one would leave it comparing
+        # fewer papers than the reader asked for, and an emptied roster reads
+        # downstream as corpus scope. Both forms are matched in Python -- the
+        # roster is a JSON column, and this runs once per deletion.
+        doomed_conversation_ids = [
+            conversation_id
+            for conversation_id, scope_paper_id, scope_paper_ids in session.execute(
+                select(Conversation.id, Conversation.paper_id, Conversation.paper_ids)
+            )
+            if scope_paper_id == paper_id or paper_id in (scope_paper_ids or ())
+        ]
         session.execute(
             delete(ConversationMessage).where(
-                ConversationMessage.conversation_id.in_(conversation_ids)
+                ConversationMessage.conversation_id.in_(doomed_conversation_ids)
             )
         )
-        session.execute(delete(Conversation).where(Conversation.paper_id == paper_id))
+        session.execute(delete(Conversation).where(Conversation.id.in_(doomed_conversation_ids)))
+        # Reader-owned annotations (F13/F14). Notes go before highlights: a note
+        # may reference one. Their ids are kept so the notes namespace can be
+        # cleaned up after the transaction commits.
+        note_ids = list(session.scalars(select(Note.id).where(Note.paper_id == paper_id)))
+        session.execute(delete(Note).where(Note.paper_id == paper_id))
+        session.execute(delete(Highlight).where(Highlight.paper_id == paper_id))
         session.execute(delete(PaperVersion).where(PaperVersion.paper_id == paper_id))
         session.execute(delete(SourceRecord).where(SourceRecord.paper_id == paper_id))
         session.execute(delete(ParserRun).where(ParserRun.paper_id == paper_id))
@@ -273,6 +317,7 @@ def delete_paper(paper_id: str, state: StateDep) -> Response:
         )
         session.commit()
 
+    unindex_notes(state, note_ids)
     try:
         if pdf_hash and not pdf_still_used:
             state.blob_store.path_for(pdf_hash).unlink(missing_ok=True)
@@ -308,13 +353,20 @@ def get_paper_pdf(paper_id: str, state: StateDep) -> FileResponse:
 
 
 @router.get("/{paper_id}/chunks", response_model=list[ChunkOut])
-def get_chunks(paper_id: str, state: StateDep) -> list[ChunkOut]:
+def get_chunks(paper_id: str, *, full: bool = False, state: StateDep) -> list[ChunkOut]:
+    """This paper's chunks in reading order -- the backbone of the section outline.
+
+    Previews only by default; ``?full=true`` adds each chunk's full text. Papers
+    run to a few dozen chunks, so the list is returned whole.
+    """
     _require_paper(state, paper_id)
     with state.session_factory() as session:
         chunks = session.scalars(
-            select(Chunk).where(Chunk.paper_id == paper_id).order_by(Chunk.chunk_index)
+            select(Chunk)
+            .where(Chunk.paper_id == paper_id)
+            .order_by(Chunk.chunk_index, Chunk.chunk_id)
         ).all()
-        return [_chunk_out(chunk) for chunk in chunks]
+        return [_chunk_out(chunk, full=full) for chunk in chunks]
 
 
 @router.get("/{paper_id}/citations")
@@ -385,13 +437,24 @@ def get_neighbors(
     ]
 
 
+@router.get("/{paper_id}/similar", response_model=list[SimilarPaperOut])
+def get_similar_papers(
+    paper_id: str,
+    *,
+    limit: Annotated[int, Query(ge=1, le=50)] = 8,
+    state: StateDep,
+) -> list[SimilarPaperOut]:
+    """Papers related to ``paper_id`` by vector similarity or graph adjacency."""
+    return find_similar_papers(state, paper_id, limit)
+
+
 def _require_paper(state: AppState, paper_id: str) -> None:
     with state.session_factory() as session:
         if session.get(Paper, paper_id) is None:
             raise HTTPException(status_code=404, detail="Paper not found")
 
 
-def _paper_out(paper: Paper) -> PaperOut:
+def _paper_out(paper: Paper, cited_by_count: int | None = None) -> PaperOut:
     return PaperOut(
         paper_id=paper.paper_id,
         title=paper.title,
@@ -402,12 +465,40 @@ def _paper_out(paper: Paper) -> PaperOut:
         doi=paper.doi,
         arxiv_id=paper.arxiv_id,
         source=paper.source,
+        source_url=paper.source_url,
+        pdf_url=paper.pdf_url,
         field_of_study=paper.field_of_study,
         external_ids=paper.external_ids or {},
         keywords=paper.keywords or [],
         version=paper.version,
         content_hash=paper.content_hash,
+        license=paper.license,
+        arxiv_version=paper.arxiv_version,
+        version_history=paper.version_history or [],
+        cited_by_count=cited_by_count,
+        reading_status=cast(ReadingStatus, paper.reading_status or "unread"),
+        last_page=paper.last_page,
     )
+
+
+def _cited_by_count(session: Session, paper_id: str) -> int | None:
+    """Provider-reported citation count from this paper's newest source payload.
+
+    Enrichment already stores the complete provider response on ``SourceRecord``
+    (OpenAlex reports ``cited_by_count``), so the count is read back on demand
+    rather than denormalised onto ``Paper``.
+    """
+    payloads = session.scalars(
+        select(SourceRecord.raw_payload)
+        .where(SourceRecord.paper_id == paper_id)
+        .order_by(SourceRecord.fetched_at.desc())
+        .limit(10)
+    ).all()
+    for payload in payloads:
+        count = payload.get("cited_by_count") if isinstance(payload, dict) else None
+        if isinstance(count, int):
+            return count
+    return None
 
 
 def _paper_metadata(paper: Paper) -> PaperMetadata:
@@ -456,7 +547,7 @@ def _raise_identifier_conflict(
             )
 
 
-def _chunk_out(chunk: Chunk) -> ChunkOut:
+def _chunk_out(chunk: Chunk, *, full: bool = False) -> ChunkOut:
     return ChunkOut(
         chunk_id=chunk.chunk_id,
         paper_id=chunk.paper_id,
@@ -464,9 +555,17 @@ def _chunk_out(chunk: Chunk) -> ChunkOut:
         page_start=chunk.page_start,
         page_end=chunk.page_end,
         chunk_index=chunk.chunk_index,
-        text=chunk.text,
+        preview=_chunk_preview(chunk.text),
+        text=chunk.text if full else None,
         token_count=chunk.token_count,
     )
+
+
+def _chunk_preview(text: str) -> str:
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= CHUNK_PREVIEW_CHARS:
+        return collapsed
+    return collapsed[:CHUNK_PREVIEW_CHARS].rstrip() + "…"
 
 
 def _title_lookup(session: Session, paper_ids: list[str | None]) -> dict[str, str | None]:

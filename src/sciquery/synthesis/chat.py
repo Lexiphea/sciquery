@@ -34,6 +34,7 @@ async def conversation_chat_events(
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
     session_factory: Any,
+    compared_papers: list[dict[str, object]] | None = None,
 ) -> AsyncGenerator[ChatEvent, None]:
     steps: list[dict[str, object]] = []
     turn: dict[str, Any] = {}
@@ -53,7 +54,7 @@ async def conversation_chat_events(
                 prefetched = await _prefetch_paper_sources(
                     source_registry, conversation_id, retriever, message, paper
                 )
-            static_context = _conversation_static_context(paper, prefetched)
+            static_context = _conversation_static_context(paper, prefetched, compared_papers)
             turn.update(
                 first_turn=first_turn,
                 pi_session_id=pi_session_id,
@@ -128,7 +129,11 @@ def _load_conversation_state(
             .where(ConversationMessage.conversation_id == conversation_id)
             .order_by(ConversationMessage.created_at, ConversationMessage.id)
         ).all()
-        previous = [{"role": item.role, "text": item.text} for item in messages]
+        previous = [
+            {"role": item.role, "text": item.text}
+            for item in messages
+            if item.role != "assistant" or item.text.strip()
+        ]
         sources = [
             dict(source)
             for item in messages
@@ -141,12 +146,16 @@ def _load_conversation_state(
 def _conversation_static_context(
     paper: dict[str, object] | None,
     prefetched: list[dict[str, object]],
+    compared_papers: list[dict[str, object]] | None = None,
 ) -> str:
+    if compared_papers:
+        return _comparison_context(compared_papers)
     instructions = (
         "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
         "with [S#] using source_id values from excerpts and tool results. Use search_paper "
-        "for details in the focused paper, search_corpus for other papers on a topic, and "
-        "similar_papers when asked about related or similar work."
+        "for details in the focused paper, search_corpus for other papers on a topic, "
+        "similar_papers when asked about related or similar work, and search_my_notes to "
+        "consult the reader's own notes on the papers they have read."
     )
     if paper is None:
         return instructions + "\n\nThis is a corpus-wide conversation; there is no focused paper."
@@ -154,6 +163,47 @@ def _conversation_static_context(
         f"{instructions} Answer directly from the abstract or excerpts when sufficient.\n\n"
         f"{_paper_context_block(paper, prefetched)}"
     )
+
+
+def _comparison_context(papers: list[dict[str, object]]) -> str:
+    """The system prompt for a comparison conversation.
+
+    The scope is closed: exactly the listed papers, no corpus-wide broadening.
+    ``search_paper`` takes an arbitrary ``paper_id``, so the model is told to
+    call it once per paper instead of reaching for ``search_corpus``.
+    """
+    roster = "\n".join(
+        f"- {paper['paper_id']} — “{paper.get('title') or 'Untitled'}” "
+        f"({_paper_authors(paper)}; {paper.get('year') or 'year unknown'})"
+        for paper in papers
+    )
+    return (
+        "System instructions:\n"
+        f"You are comparing exactly these {len(papers)} papers and no others. Ground every claim "
+        "in retrieved evidence and cite it with [S#] using the source_id values in tool results.\n"
+        "\nPapers under comparison:\n"
+        f"{roster}\n\n"
+        "Call search_paper once per paper you need evidence from, passing that paper's paper_id "
+        "from the list above — one call per paper, not one call for the set. Do not use "
+        "search_corpus: papers outside this list are out of scope. Answer point by point, name "
+        "which of these papers each point comes from, and say plainly when a paper does not "
+        "address a point rather than filling the gap from elsewhere."
+    )
+
+
+def comparison_title(titles: list[str | None], limit: int = 80) -> str:
+    """Name a comparison conversation after the papers it compares.
+
+    The stored title is what the history menu shows, so it is built once at
+    creation rather than resolved per row on the client.
+    """
+    shortened = [_clip(title or "Untitled", 28) for title in titles]
+    return _clip("Comparing: " + " vs ".join(shortened), limit)
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _paper_context_block(
@@ -202,6 +252,38 @@ def _persist_pi_session(session_factory: Any, conversation_id: str, session_id: 
         session.commit()
 
 
+def _reuse_unanswered_user_message(
+    session: Any,
+    conversation_id: str,
+    user_text: str,
+) -> bool:
+    """Report whether the trailing user message already holds ``user_text``.
+
+    A failed turn can leave the question unanswered (older builds also stored an
+    empty assistant row for it). Retrying the same question must reuse that row
+    instead of appending a duplicate; any empty assistant row is dropped so the
+    retry's answer follows the question directly.
+    """
+    trailing = list(
+        session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation_id)
+            .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
+            .limit(2)
+        )
+    )
+    empty_assistant = (
+        trailing.pop(0)
+        if trailing and trailing[0].role == "assistant" and not trailing[0].text.strip()
+        else None
+    )
+    if not trailing or trailing[0].role != "user" or trailing[0].text != user_text:
+        return False
+    if empty_assistant is not None:
+        session.delete(empty_assistant)
+    return True
+
+
 def _persist_turn(
     session_factory: Any,
     conversation_id: str,
@@ -217,25 +299,29 @@ def _persist_turn(
         conversation = session.get(Conversation, conversation_id)
         if conversation is None:
             return
-        session.add_all(
-            [
+        if not _reuse_unanswered_user_message(session, conversation_id, user_text):
+            session.add(
                 ConversationMessage(
                     conversation_id=conversation_id,
                     role="user",
                     text=user_text,
                     created_at=now,
-                ),
-                ConversationMessage(
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    text=assistant_text,
-                    sources=sources or None,
-                    steps_summary=steps or None,
-                    created_at=now + timedelta(microseconds=1),
-                ),
-            ]
+                )
+            )
+        session.add(
+            ConversationMessage(
+                conversation_id=conversation_id,
+                role="assistant",
+                text=assistant_text,
+                sources=sources or None,
+                steps_summary=steps or None,
+                created_at=now + timedelta(microseconds=1),
+            )
         )
-        if first_turn:
+        # A comparison conversation is already named after the papers it compares;
+        # that name is what identifies it in history, so the question never
+        # overwrites it.
+        if first_turn and not conversation.paper_ids:
             conversation.title = " ".join(user_text.split())[:80] or "New conversation"
         conversation.updated_at = now
         session.commit()
@@ -374,6 +460,10 @@ async def _dispatch_events(
                     yield "tool_result", payload
                 elif event_type == "done":
                     text = str(event.get("text") or "")
+                    if not text.strip():
+                        yield "error", {"message": "pi chat returned an empty answer"}
+                        yield "done", {}
+                        return
                     sources = await resolve_done(text)
                     yield (
                         "answer",
@@ -410,7 +500,8 @@ def _pi_prompt(
         "Cite claims with [S#] using the source_id values in preloaded excerpts and tool "
         "results. Answer directly from the abstract or excerpts when sufficient. Use "
         "search_paper for details in this paper, search_corpus for other papers on a topic, "
-        "and similar_papers when asked about related or similar work.\n\n"
+        "similar_papers when asked about related or similar work, and search_my_notes to "
+        "consult the reader's own notes.\n\n"
         f"{_paper_context_block(paper, prefetched)}\n\n"
         "Prior conversation turns:\n"
         f"{history}\n\n"
