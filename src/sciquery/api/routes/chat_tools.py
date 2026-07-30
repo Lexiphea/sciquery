@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import base64
+import logging
 import secrets
+from pathlib import Path
 from typing import Annotated
 
+import fitz
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
@@ -10,13 +14,22 @@ from sciquery.api.container import AppState
 from sciquery.api.notes import NoteHit, search_notes
 from sciquery.api.routes.deps import get_state
 from sciquery.api.similar import find_similar_papers
-from sciquery.models import Conversation
+from sciquery.models import Conversation, Paper
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.chat import deduplicate_corpus_results
+from sciquery.synthesis.paper_text import find_section_run, load_section_runs, render_outline
 
 router = APIRouter(prefix="/internal/chat-tools", tags=["internal-chat-tools"])
 StateDep = Annotated[AppState, Depends(get_state)]
+logger = logging.getLogger(__name__)
 SIMILAR_PAPERS_LIMIT = 8
+READ_SECTION_MAX_CHARS = 40_000
+# pi forwards extension-tool images to the provider untouched, so the clamp has
+# to happen here: a page wider than this, or a payload past the request budget,
+# is re-rendered smaller rather than rejected downstream.
+VIEW_PAGE_MAX_DIMENSION = 2000
+VIEW_PAGE_MAX_BASE64_BYTES = 4_500_000
+VIEW_PAGE_RENDER_SCALE = 2.0
 
 # An out-of-scope call is answered, not refused: the pi extension turns a non-2xx
 # into a thrown tool error, so a 403 would cost the reader the turn over a
@@ -50,6 +63,19 @@ class SimilarPapersRequest(BaseModel):
 class SearchMyNotesRequest(BaseModel):
     query: str
     top_k: int = Field(default=6, ge=1, le=50)
+
+
+class ReadSectionRequest(BaseModel):
+    paper_id: str
+    section_index: int | None = None
+    section_name: str | None = None
+
+
+class ViewPageRequest(BaseModel):
+    paper_id: str
+    # Unvalidated on purpose: a page out of range is answered with a note like
+    # every other recoverable mistake, never a 422 the extension would throw on.
+    page: int
 
 
 @router.post("/search-paper")
@@ -139,6 +165,137 @@ def search_my_notes(
     _require_internal_token(state, internal_token)
     notes = [_note_source(hit) for hit in search_notes(state, request.query, request.top_k)]
     return {"notes": state.chat_source_registry.register_active(notes)}
+
+
+@router.post("/read-section")
+def read_section(
+    request: ReadSectionRequest,
+    state: StateDep,
+    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+) -> dict[str, object]:
+    """One section of a paper, verbatim and overlap-stripped.
+
+    Deliberately registers no source: this is the same text the first turn
+    inlines, and a section is far too long to stand behind an [S#] the reader
+    would click. ``search_paper`` remains the way to earn a citable passage.
+    """
+    _require_internal_token(state, internal_token)
+    roster = _comparison_roster(state)
+    if roster is not None and request.paper_id not in roster:
+        return {"text": "", "note": _OUT_OF_SCOPE_PAPER}
+    _require_metadata(state, request.paper_id)
+    runs = load_section_runs(state.session_factory, request.paper_id)
+    if not runs:
+        return {"text": "", "note": "No parsed text is stored for this paper."}
+    run = find_section_run(runs, index=request.section_index, name=request.section_name)
+    if run is None:
+        return {
+            "text": "",
+            "note": f"No such section. This paper's sections are:\n{render_outline(runs)}",
+        }
+    notes: list[str] = []
+    if request.section_index is not None and request.section_name:
+        if " ".join(request.section_name.split()).casefold() != run.name.casefold():
+            notes.append(
+                f"section_index and section_name disagree; section_index won, so this is "
+                f"“{run.name}” and not “{request.section_name}”."
+            )
+    text = run.text
+    if len(text) > READ_SECTION_MAX_CHARS:
+        text = text[:READ_SECTION_MAX_CHARS].rsplit(" ", 1)[0]
+        notes.append(
+            f"Truncated to the first {len(text)} characters of {run.char_count}; "
+            "use search_paper to reach the rest."
+        )
+    result: dict[str, object] = {
+        "section_index": run.index,
+        "section_name": run.name,
+        "page_start": run.page_start,
+        "page_end": run.page_end,
+        "text": text,
+    }
+    return {**result, "note": " ".join(notes)} if notes else result
+
+
+@router.post("/view-page")
+def view_page(
+    request: ViewPageRequest,
+    state: StateDep,
+    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+) -> dict[str, object]:
+    """A rendered page image, for questions the extracted text cannot answer.
+
+    Every failure -- no PDF, an unknown paper, a page past the end, a PDF that
+    will not open -- comes back 200 with a ``note``, the same way an out-of-scope
+    search does: the pi extension throws on a non-2xx, so a 4xx would cost the
+    reader the turn over a mistake the model could simply correct.
+    """
+    _require_internal_token(state, internal_token)
+    roster = _comparison_roster(state)
+    if roster is not None and request.paper_id not in roster:
+        return {"page": request.page, "note": _OUT_OF_SCOPE_PAPER}
+    if request.page < 1:
+        return {"page": request.page, "note": "Pages are numbered from 1."}
+    with state.session_factory() as session:
+        paper = session.get(Paper, request.paper_id)
+        pdf_hash = paper.pdf_hash if paper is not None else None
+    if paper is None:
+        return {"page": request.page, "note": "No paper in the library has that paper_id."}
+    try:
+        if pdf_hash is None or not state.blob_store.exists(pdf_hash):
+            raise ValueError
+        pdf_path = state.blob_store.path_for(pdf_hash)
+    except ValueError:
+        return {"page": request.page, "note": "No PDF is stored for this paper."}
+    return _render_page(pdf_path, request.page)
+
+
+def _render_page(pdf_path: Path, page_number: int) -> dict[str, object]:
+    try:
+        return _render_page_unguarded(pdf_path, page_number)
+    except Exception:  # noqa: BLE001 - a corrupt or encrypted PDF is a note, not a 500
+        logger.exception("Rendering page %s of %s failed", page_number, pdf_path.name)
+        return {"page": page_number, "note": "This PDF could not be opened or rendered."}
+
+
+def _render_page_unguarded(pdf_path: Path, page_number: int) -> dict[str, object]:
+    """Render one page small enough to survive the trip to the model.
+
+    Over budget, JPEG comes before downscaling: the pages worth looking at are
+    the scanned and photographic ones, and those cost far more as PNG pixels
+    than as JPEG quality -- shrinking them is what would lose the detail the
+    reader asked about.
+    """
+    with fitz.open(pdf_path) as document:
+        page_count = document.page_count
+        if page_number > page_count:
+            return {
+                "page": page_number,
+                "page_count": page_count,
+                "note": f"This PDF has {page_count} pages, so page {page_number} does not exist.",
+            }
+        page = document[page_number - 1]
+        longest = max(page.rect.width, page.rect.height, 1.0)
+        scale = min(VIEW_PAGE_RENDER_SCALE, VIEW_PAGE_MAX_DIMENSION / longest)
+        for _ in range(4):
+            pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+            for mime_type, encoder in (("image/png", "png"), ("image/jpeg", "jpeg")):
+                encoded = base64.b64encode(pixmap.tobytes(encoder, jpg_quality=85)).decode("ascii")
+                if len(encoded) <= VIEW_PAGE_MAX_BASE64_BYTES:
+                    return {
+                        "page": page_number,
+                        "page_count": page_count,
+                        "image_base64": encoded,
+                        "mime_type": mime_type,
+                    }
+                del encoded
+            del pixmap
+            scale *= 0.6
+    return {
+        "page": page_number,
+        "page_count": page_count,
+        "note": "This page is too large to render as an image.",
+    }
 
 
 def _note_source(hit: NoteHit) -> dict[str, object]:

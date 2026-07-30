@@ -4,7 +4,7 @@ import { Type } from "typebox";
 const baseUrl = process.env.SCIQUERY_INTERNAL_URL;
 const internalToken = process.env.SCIQUERY_INTERNAL_TOKEN;
 
-async function post(path: string, body: object, signal?: AbortSignal) {
+async function request(path: string, body: object, signal?: AbortSignal): Promise<string> {
   if (!baseUrl) throw new Error("SCIQUERY_INTERNAL_URL is not configured");
   if (!internalToken) throw new Error("SCIQUERY_INTERNAL_TOKEN is not configured");
   const response = await fetch(`${baseUrl}${path}`, {
@@ -15,14 +15,27 @@ async function post(path: string, body: object, signal?: AbortSignal) {
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`SciQuery tool request failed (${response.status}): ${text}`);
-  return { content: [{ type: "text" as const, text }], details: {} };
+  return text;
 }
+
+async function post(path: string, body: object, signal?: AbortSignal) {
+  return { content: [{ type: "text" as const, text: await request(path, body, signal) }], details: {} };
+}
+
+type ViewPageResult = {
+  page?: number;
+  page_count?: number;
+  image_base64?: string;
+  mime_type?: string;
+  note?: string;
+};
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "search_paper",
     label: "Search Paper",
-    description: "Search passages in the focused paper when its abstract or preloaded excerpts are insufficient.",
+    description:
+      "Search a paper for short passages, each returned with a citable [S#] the reader can click. Use it to anchor a claim in a citation, or to locate material when only the section outline was provided.",
     parameters: Type.Object({
       paper_id: Type.String(),
       query: Type.String(),
@@ -34,9 +47,54 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "read_section",
+    label: "Read Section",
+    description:
+      "Read one section of a paper in full, by the section_index shown in its header or outline (or by section_name). Use it for a section that was not inlined — the references, or anything the outline only names. An out-of-range index comes back with the paper's section list.",
+    parameters: Type.Object({
+      paper_id: Type.String(),
+      section_index: Type.Optional(Type.Integer()),
+      section_name: Type.Optional(Type.String()),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/read-section", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "view_page",
+    label: "View Page",
+    description:
+      "See a page of the paper's PDF as an image. Use it when the question turns on a figure, chart, diagram, equation, table layout or anything else the extracted text cannot show.",
+    parameters: Type.Object({
+      paper_id: Type.String(),
+      page: Type.Integer(),
+    }),
+    async execute(_id, params, signal) {
+      const result = JSON.parse(await request("/internal/chat-tools/view-page", params, signal)) as ViewPageResult;
+      if (!result.image_base64) {
+        const text = result.note ?? "That page could not be rendered.";
+        return { content: [{ type: "text" as const, text }], details: {} };
+      }
+      return {
+        content: [
+          { type: "text" as const, text: `Page ${result.page} of ${result.page_count}` },
+          {
+            type: "image" as const,
+            data: result.image_base64,
+            mimeType: result.mime_type ?? "image/png",
+          },
+        ],
+        details: {},
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "search_corpus",
     label: "Search Corpus",
-    description: "Search other papers in the corpus when the question needs comparisons or broader literature evidence.",
+    description:
+      "Search other papers in the corpus when the question needs comparisons or broader literature evidence.",
     parameters: Type.Object({
       query: Type.String(),
       top_k: Type.Optional(Type.Number()),

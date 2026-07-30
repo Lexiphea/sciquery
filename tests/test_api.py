@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import hashlib
 import json
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import sciquery.api.container as container_module
+import sciquery.api.routes.chat_tools as chat_tools_module
 import sciquery.api.routes.papers as papers_module
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState, ComponentUnavailable
@@ -1300,6 +1302,224 @@ def test_comparison_scope_is_enforced_at_the_tool_and_not_only_in_the_prompt(
     assert {source["paper_id"] for source in registry.entries[conversation_id]} == {"p1"}
 
 
+def test_read_section_returns_a_whole_section_without_minting_a_citation(
+    api_world: ApiWorld,
+) -> None:
+    token = "read-section-session"
+    api_world.state.chat_source_registry.create(token)
+    api_world.state.chat_source_registry.activate(token)
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    by_index = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p1", "section_index": 1},
+        headers=headers,
+    )
+    by_name = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p1", "section_name": "methods"},
+        headers=headers,
+    )
+    missing_section = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p1", "section_index": 9},
+        headers=headers,
+    )
+    unparsed = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p3", "section_index": 0},
+        headers=headers,
+    )
+
+    assert by_index.json() == {
+        "section_index": 1,
+        "section_name": "methods",
+        "page_start": None,
+        "page_end": None,
+        "text": "Dense neural retrieval ranks papers.",
+    }
+    assert by_name.json() == by_index.json()
+    assert missing_section.json()["text"] == ""
+    assert "[1] methods" in missing_section.json()["note"]
+    assert unparsed.json()["note"] == "No parsed text is stored for this paper."
+    # A section is not a passage: nothing here becomes a clickable [S#].
+    assert api_world.state.chat_source_registry.entries[token] == []
+
+
+def test_read_section_truncates_on_a_word_and_says_when_the_arguments_disagree(
+    api_world: ApiWorld,
+) -> None:
+    long_text = " ".join(f"word{index}" for index in range(12_000))
+    with api_world.session_factory() as session:
+        session.add(
+            Chunk(
+                chunk_id="c-long",
+                paper_id="p3",
+                section_name="Discussion",
+                chunk_index=0,
+                text=long_text,
+            )
+        )
+        session.commit()
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    truncated = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p3", "section_index": 0},
+        headers=headers,
+    ).json()
+    disagreeing = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p1", "section_index": 0, "section_name": "methods"},
+        headers=headers,
+    ).json()
+
+    assert len(truncated["text"]) < 40_000
+    # Cut on a word boundary: a half-word is a claim the paper never made.
+    assert not truncated["text"].endswith(" ")
+    assert long_text.startswith(truncated["text"] + " ")
+    assert "Truncated to the first" in truncated["note"]
+    assert disagreeing["section_name"] == "abstract"
+    assert "section_index won" in disagreeing["note"]
+
+
+def test_read_section_and_view_page_honour_the_comparison_roster(api_world: ApiWorld) -> None:
+    conversation_id = api_world.client.post(
+        "/conversations", json={"paper_ids": ["p1", "p2"]}
+    ).json()["id"]
+    api_world.state.chat_source_registry.create(conversation_id)
+    api_world.state.chat_source_registry.activate(conversation_id)
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    section = api_world.client.post(
+        "/internal/chat-tools/read-section",
+        json={"paper_id": "p3", "section_index": 0},
+        headers=headers,
+    )
+    page = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p3", "page": 1},
+        headers=headers,
+    )
+
+    assert section.status_code == 200
+    assert page.status_code == 200
+    assert "outside this comparison's scope" in section.json()["note"]
+    assert "outside this comparison's scope" in page.json()["note"]
+
+
+def test_view_page_renders_a_page_image_and_explains_what_it_cannot_render(
+    api_world: ApiWorld,
+) -> None:
+    pdf_path = api_world.tmp_path / "viewable.pdf"
+    _write_pdf(pdf_path)
+    pdf_hash = api_world.state.blob_store.put_file(pdf_path)
+    with api_world.session_factory() as session:
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
+        session.commit()
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    rendered = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p1", "page": 1},
+        headers=headers,
+    )
+    past_the_end = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p1", "page": 4},
+        headers=headers,
+    )
+    no_pdf = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p2", "page": 1},
+        headers=headers,
+    )
+    unknown_paper = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "missing", "page": 1},
+        headers=headers,
+    )
+    invalid_page = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p1", "page": 0},
+        headers=headers,
+    )
+
+    body = rendered.json()
+    assert body["page"] == 1
+    assert body["page_count"] == 1
+    assert body["mime_type"] == "image/png"
+    image = base64.b64decode(body["image_base64"])
+    assert image.startswith(b"\x89PNG")
+    assert len(body["image_base64"]) <= 4_500_000
+    with fitz.open(stream=image, filetype="png") as rendered_doc:
+        assert max(rendered_doc[0].rect.width, rendered_doc[0].rect.height) <= 2000
+    # Every recoverable mistake stays a 200 with a reason: a non-2xx throws in the
+    # pi extension and costs the reader the turn. read_section answers the same
+    # mistakes the same way, so the model never has to learn two conventions.
+    assert [response.status_code for response in (past_the_end, unknown_paper, invalid_page)] == [
+        200,
+        200,
+        200,
+    ]
+    assert "page 4 does not exist" in past_the_end.json()["note"]
+    assert no_pdf.json()["note"] == "No PDF is stored for this paper."
+    assert unknown_paper.json()["note"] == "No paper in the library has that paper_id."
+    assert invalid_page.json()["note"] == "Pages are numbered from 1."
+
+
+def test_view_page_answers_an_unreadable_pdf_with_a_note_instead_of_a_500(
+    api_world: ApiWorld,
+) -> None:
+    pdf_hash = api_world.state.blob_store.put(b"%PDF-1.7\nnot actually a pdf")
+    with api_world.session_factory() as session:
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
+        session.commit()
+
+    response = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p1", "page": 1},
+        headers={"X-Internal-Token": api_world.state.internal_token},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "page": 1,
+        "note": "This PDF could not be opened or rendered.",
+    }
+
+
+def test_view_page_trades_png_for_jpeg_before_it_shrinks_the_page(
+    api_world: ApiWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scanned page is exactly what view_page is for, so detail outranks format.
+
+    Squeezed by the byte budget, the same pixels re-encoded as JPEG keep the
+    figure legible; downscaling is the last resort, not the first.
+    """
+    pdf_path = api_world.tmp_path / "scanned.pdf"
+    _write_scanned_pdf(pdf_path)
+    pdf_hash = api_world.state.blob_store.put_file(pdf_path)
+    with api_world.session_factory() as session:
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
+        session.commit()
+    # Small enough that a PNG of the full-scale page busts it and a JPEG does not.
+    monkeypatch.setattr(chat_tools_module, "VIEW_PAGE_MAX_BASE64_BYTES", 200_000)
+
+    response = api_world.client.post(
+        "/internal/chat-tools/view-page",
+        json={"paper_id": "p1", "page": 1},
+        headers={"X-Internal-Token": api_world.state.internal_token},
+    )
+
+    body = response.json()
+    image = base64.b64decode(body["image_base64"])
+    assert body["mime_type"] == "image/jpeg"
+    assert image.startswith(b"\xff\xd8\xff")
+    # The page was re-encoded, not shrunk: the full render scale is still in force.
+    assert fitz.Pixmap(image).width == 600
+
+
 def test_internal_chat_tools_require_shared_secret(api_world: ApiWorld) -> None:
     payload = {"paper_id": "p1", "query": "neural retrieval"}
 
@@ -1342,7 +1562,7 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
         ) -> AsyncGenerator[dict[str, str], None]:
             del session_id, recovery_prompt
             resolved_prompt = _resolve_prompt(prompt)
-            assert "Preloaded excerpts from the current paper" in resolved_prompt
+            assert "## Section 1: methods\nDense neural retrieval ranks papers." in resolved_prompt
             assert "session_token=" not in resolved_prompt
             await _run_pi_callback(on_acquired)
             try:
@@ -1351,6 +1571,9 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
                     "tool": "search_paper",
                     "args_summary": '{"query":"method"}',
                 }
+                api_world.state.chat_source_registry.register_active(
+                    [{"paper_id": "p1", "chunk_id": "c2", "text": "Dense neural retrieval."}]
+                )
                 yield {"type": "tool_result", "tool": "search_paper"}
                 yield {"type": "text_delta", "text": "A grounded "}
                 yield {"type": "text_delta", "text": "answer [S1]."}
@@ -1377,7 +1600,8 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
         events = _read_sse(response.iter_lines())
 
     names = [name for name, _payload in events]
-    assert retrieve.call_args.kwargs["mode"] == RetrievalMode.ablation_no_graph
+    # The paper fits inline, so the first turn no longer pays for a prefetch.
+    assert retrieve.call_count == 0
     assert names.index("tool_start") < names.index("answer_delta") < names.index("answer")
     assert names.count("answer_delta") == 2
     assert names[-1] == "done"
@@ -1594,6 +1818,9 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
                     "tool": "search_paper",
                     "args_summary": '{"query":"method"}',
                 }
+                api_world.state.chat_source_registry.register_active(
+                    [{"paper_id": "p1", "chunk_id": "c2", "text": "Dense neural retrieval."}]
+                )
                 yield {"type": "tool_result", "tool": "search_paper"}
                 answer = "First answer [S1]." if session_id is None else "Follow-up answer."
                 yield {"type": "text_delta", "text": answer}
@@ -1625,10 +1852,18 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
         "answer",
         "done",
     ]
-    assert "Preloaded excerpts from the current paper" in str(pi_chat.calls[0]["prompt"])
+    assert "Full text of the paper:" in str(pi_chat.calls[0]["prompt"])
     assert pi_chat.calls[1]["prompt"] == "What follows from that?"
     assert pi_chat.calls[1]["session_id"] == "pi-session-1"
-    assert "Recovered conversation transcript" in str(pi_chat.calls[1]["recovery_prompt"])
+    # The recovery prompt is thrown away unless a session switch fails, so it does
+    # not rebuild the paper under the pi lock -- and it never advertises excerpts
+    # or a full text that this turn did not actually load.
+    recovery = str(pi_chat.calls[1]["recovery_prompt"])
+    assert "Recovered conversation transcript" in recovery
+    assert "Full text of the paper:" not in recovery
+    assert "Preloaded excerpts" not in recovery
+    assert "No relevant excerpts were found" not in recovery
+    assert "Call read_section with this paper_id" in recovery
 
     messages = api_world.client.get(f"/conversations/{conversation_id}/messages").json()
     assert [(item["role"], item["text"]) for item in messages] == [
@@ -1717,6 +1952,9 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
             return None
 
     api_world.state.settings.llm_provider = "pi"
+    # Too long to inline, so the first turn falls back to the outline plus the
+    # preloaded excerpts this test numbers.
+    api_world.state.settings.chat_inline_text_max_chars = 0
     api_world.state._retriever = FourPassages()  # noqa: SLF001
     api_world.state._pi_rpc_chat = ContinuityPiChat()  # noqa: SLF001
     conversation_id = api_world.client.post("/conversations", json={"paper_id": "p1"}).json()["id"]
@@ -1811,6 +2049,7 @@ async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld)
                 pi_chat=locked_pi,
                 source_registry=api_world.state.chat_source_registry,
                 session_factory=api_world.state.session_factory,
+                inline_text_max_chars=80_000,
             )
         ]
 
@@ -1872,7 +2111,7 @@ def test_empty_conversation_with_session_still_gets_first_turn_context(
 
     assert response.status_code == 200
     assert "System instructions:" in pi_chat.prompt
-    assert "Preloaded excerpts from the current paper" in pi_chat.prompt
+    assert "Full text of the paper:" in pi_chat.prompt
     assert "Recovered conversation transcript" not in pi_chat.prompt
 
 
@@ -4113,6 +4352,20 @@ def _write_pdf(
     doc = fitz.open()
     page = doc.new_page()
     page.insert_text((72, 72), text)
+    doc.save(path)
+    doc.close()
+
+
+def _write_scanned_pdf(path: Path) -> None:
+    """A page of photographic pixels -- the kind PNG stores badly and JPEG well."""
+    size = 600
+    ramp = np.linspace(0, 255, size, dtype=np.float32)
+    grain = np.random.default_rng(0).normal(0, 6, size=(size, size))
+    grey = np.clip((ramp[None, :] + ramp[:, None]) / 2 + grain, 0, 255).astype(np.uint8)
+    pixmap = fitz.Pixmap(fitz.csRGB, size, size, np.repeat(grey[:, :, None], 3, 2).tobytes(), False)
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=300)
+    page.insert_image(page.rect, pixmap=pixmap)
     doc.save(path)
     doc.close()
 

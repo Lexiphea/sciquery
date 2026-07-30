@@ -327,8 +327,12 @@ function renderStoredSteps(turn: ChatTurn, corpusLabel: string, localLabel: stri
   for (const r of rows) {
     const label =
       r.summary ||
+      STATIC_TOOL_LABELS[r.tool || ""] ||
       (r.query
-        ? (r.tool === "search_corpus" ? corpusLabel : localLabel) + "“" + r.query + "”"
+        ? (r.tool === "search_corpus" ? corpusLabel : r.tool === "web_search" ? WEB_SEARCH_TOOL_LABEL : localLabel) +
+          "“" +
+          r.query +
+          "”"
         : (r.tool || "tool") + " completed");
     stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
   }
@@ -346,6 +350,17 @@ function autosize(ta: HTMLTextAreaElement): void {
 }
 
 const CORPUS_TOOL_LABEL = "searching the corpus for ";
+const WEB_SEARCH_TOOL_LABEL = "searching the web for ";
+const WEB_READ_TOOL_LABEL = "reading a web page";
+// Tools whose worklog label is a fixed string rather than a query-driven
+// "searching for “...”" line — checked before the query-based labels below.
+const STATIC_TOOL_LABELS: Record<string, string> = {
+  fetch_content: WEB_READ_TOOL_LABEL,
+  get_search_content: WEB_READ_TOOL_LABEL,
+  source_check: WEB_READ_TOOL_LABEL,
+  read_section: "reading a section of this paper",
+  view_page: "looking at a page of this paper",
+};
 
 // ---------------------------------------------------------------------
 // The panel
@@ -926,18 +941,26 @@ export class ChatPanel {
           if (event === "status") stageStatus(wl, data);
           else if (event === "tool_start") {
             wl.status(
-              (data.tool === "search_corpus" ? CORPUS_TOOL_LABEL : this.config.localToolLabel) +
-                "“" +
-                (data.query || "") +
-                "”",
+              STATIC_TOOL_LABELS[data.tool || ""] ||
+                (data.tool === "search_corpus"
+                  ? CORPUS_TOOL_LABEL
+                  : data.tool === "web_search"
+                    ? WEB_SEARCH_TOOL_LABEL
+                    : this.config.localToolLabel) +
+                  "“" +
+                  (data.query || "") +
+                  "”",
             );
           } else if (event === "tool_result") {
             const n = (data.items || []).length;
             const summary =
               data.summary ||
+              STATIC_TOOL_LABELS[data.tool || ""] ||
               (data.tool === "search_corpus"
                 ? CORPUS_TOOL_LABEL + "“" + (data.query || "") + "” — " + n + " papers"
-                : this.config.localToolLabel + "“" + (data.query || "") + "” — " + n + " passages");
+                : data.tool === "web_search"
+                  ? WEB_SEARCH_TOOL_LABEL + "“" + (data.query || "") + "” — " + n + " results"
+                  : this.config.localToolLabel + "“" + (data.query || "") + "” — " + n + " passages");
             wl.step(
               summary,
               data.tool === "search_corpus" ? this.corpusDetail(data.items) : this.passageDetail(data.items),

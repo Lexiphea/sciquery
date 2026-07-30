@@ -18,6 +18,12 @@ from sciquery.models import Conversation, ConversationMessage
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
 from sciquery.synthesis.base import BaseLLMProvider
 from sciquery.synthesis.chat_sources import ChatSourceRegistry
+from sciquery.synthesis.paper_text import (
+    SectionRun,
+    load_section_runs,
+    render_outline,
+    render_runs,
+)
 from sciquery.synthesis.schema import extract_json_object
 
 ChatEvent = tuple[str, dict[str, object]]
@@ -34,6 +40,7 @@ async def conversation_chat_events(
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
     session_factory: Any,
+    inline_text_max_chars: int,
     compared_papers: list[dict[str, object]] | None = None,
 ) -> AsyncGenerator[ChatEvent, None]:
     steps: list[dict[str, object]] = []
@@ -49,12 +56,19 @@ async def conversation_chat_events(
             )
             first_turn = not previous_messages
             source_registry.create(conversation_id, prior_sources)
-            prefetched: list[dict[str, object]] = []
-            if first_turn and paper is not None:
-                prefetched = await _prefetch_paper_sources(
-                    source_registry, conversation_id, retriever, message, paper
+            paper_block = ""
+            if paper is not None and not compared_papers:
+                paper_block = await _focused_paper_block(
+                    paper=paper,
+                    message=message,
+                    retriever=retriever,
+                    source_registry=source_registry,
+                    token=conversation_id,
+                    session_factory=session_factory,
+                    inline_text_max_chars=inline_text_max_chars,
+                    first_turn=first_turn,
                 )
-            static_context = _conversation_static_context(paper, prefetched, compared_papers)
+            static_context = _conversation_static_context(paper, paper_block, compared_papers)
             turn.update(
                 first_turn=first_turn,
                 pi_session_id=pi_session_id,
@@ -143,26 +157,52 @@ def _load_conversation_state(
         return previous, conversation.pi_session_id, sources
 
 
+_CORPUS_INSTRUCTIONS = (
+    "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
+    "with [S#] using source_id values returned by tools, and never write an [S#] marker no "
+    "tool gave you. Use search_corpus for papers on a topic, similar_papers when asked about "
+    "related or similar work, and search_my_notes to consult the reader's own notes on the "
+    "papers they have read. Once a paper is named, go deeper into it with its paper_id: "
+    "search_paper for citable passages, read_section for a whole section, view_page to see a "
+    "page as an image. If web_search and fetch_content are available, reach for the corpus "
+    "tools above for questions about papers, and use the web ones only for recent events, "
+    "topics outside the corpus, or when the reader asks for the web."
+)
+
+_FOCUSED_PAPER_INSTRUCTIONS = (
+    "The focused paper is laid out below: its full text when it fits, otherwise a section "
+    "outline with a few excerpts. Answer directly from what is there rather than searching "
+    "for what you can already read. Every section carries a section_index — pass it to "
+    "read_section to pull in a section that was left out, such as the references. Use "
+    "view_page when the question turns on a figure, diagram, equation or the layout of the "
+    "page, and search_paper when a claim deserves a citable [S#] passage the reader can "
+    "click, or to find material the outline only names."
+)
+
+# Turns after the first only feed the recovery prompt, which pi discards unless
+# a session switch fails. Rebuilding the paper under the pi lock for a prompt
+# that is almost always thrown away is not worth the latency, so the reseeded
+# turn is pointed at the tools instead of handed the text.
+_RECOVERED_PAPER_NOTE = (
+    "The paper's text is not repeated here. Call read_section with this paper_id for the "
+    "section list and any section's text, search_paper for citable passages, and view_page "
+    "to see a page."
+)
+
+
 def _conversation_static_context(
     paper: dict[str, object] | None,
-    prefetched: list[dict[str, object]],
+    paper_block: str,
     compared_papers: list[dict[str, object]] | None = None,
 ) -> str:
     if compared_papers:
         return _comparison_context(compared_papers)
-    instructions = (
-        "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
-        "with [S#] using source_id values from excerpts and tool results. Use search_paper "
-        "for details in the focused paper, search_corpus for other papers on a topic, "
-        "similar_papers when asked about related or similar work, and search_my_notes to "
-        "consult the reader's own notes on the papers they have read."
-    )
     if paper is None:
-        return instructions + "\n\nThis is a corpus-wide conversation; there is no focused paper."
-    return (
-        f"{instructions} Answer directly from the abstract or excerpts when sufficient.\n\n"
-        f"{_paper_context_block(paper, prefetched)}"
-    )
+        return (
+            _CORPUS_INSTRUCTIONS
+            + "\n\nThis is a corpus-wide conversation; there is no focused paper."
+        )
+    return f"{_CORPUS_INSTRUCTIONS} {_FOCUSED_PAPER_INSTRUCTIONS}\n\n{paper_block}"
 
 
 def _comparison_context(papers: list[dict[str, object]]) -> str:
@@ -184,8 +224,10 @@ def _comparison_context(papers: list[dict[str, object]]) -> str:
         "\nPapers under comparison:\n"
         f"{roster}\n\n"
         "Call search_paper once per paper you need evidence from, passing that paper's paper_id "
-        "from the list above — one call per paper, not one call for the set. Do not use "
-        "search_corpus: papers outside this list are out of scope. Answer point by point, name "
+        "from the list above — one call per paper, not one call for the set. read_section and "
+        "view_page also take a paper_id from that list, for a whole section or a page image. "
+        "Do not use search_corpus, web_search or fetch_content: papers outside this list are "
+        "out of scope, and so is the web. Answer point by point, name "
         "which of these papers each point comes from, and say plainly when a paper does not "
         "address a point rather than filling the gap from elsewhere."
     )
@@ -206,24 +248,66 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _paper_context_block(
+async def _focused_paper_block(
+    *,
     paper: dict[str, object],
-    prefetched: list[dict[str, object]],
+    message: str,
+    retriever: Any,
+    source_registry: ChatSourceRegistry,
+    token: str,
+    session_factory: Any,
+    inline_text_max_chars: int,
+    first_turn: bool = True,
 ) -> str:
-    authors = _paper_authors(paper)
-    excerpts = (
-        "\n\n".join(f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched)
-        or "No relevant excerpts were found."
-    )
+    """The focused paper as the model first sees it: whole text, or an outline.
+
+    Inlining the paper replaces the keyhole a top-k prefetch offered, so the
+    retrieval round trip is skipped entirely when the text fits -- excerpts are
+    only preloaded for a paper too long to inline, where the outline alone would
+    leave the first turn blind.
+    """
+    if not first_turn:
+        return f"{_paper_header(paper)}\n\n{_RECOVERED_PAPER_NOTE}"
+    runs = await asyncio.to_thread(load_section_runs, session_factory, str(paper["paper_id"]))
+    body = [run for run in runs if not run.is_references]
+    if body and sum(run.char_count for run in body) <= inline_text_max_chars:
+        return (
+            f"{_paper_header(paper)}\n\nFull text of the paper:\n"
+            f"{render_runs(runs, omit_references=True)}"
+        )
+    prefetched = await _prefetch_paper_sources(source_registry, token, retriever, message, paper)
+    return _paper_context_block(paper, runs, prefetched)
+
+
+def _paper_header(paper: dict[str, object]) -> str:
     return (
         f"Focused paper id: {paper['paper_id']}\n"
         f"Title: {paper.get('title') or 'Untitled'}\n"
-        f"Authors: {authors}\n"
+        f"Authors: {_paper_authors(paper)}\n"
         f"Year: {paper.get('year') or 'unknown'}\n"
-        f"Abstract: {paper.get('abstract') or 'Not available'}\n\n"
-        "Preloaded excerpts from the current paper:\n"
-        f"{excerpts}"
+        f"Abstract: {paper.get('abstract') or 'Not available'}"
     )
+
+
+def _paper_context_block(
+    paper: dict[str, object],
+    runs: list[SectionRun],
+    prefetched: list[dict[str, object]],
+) -> str:
+    """A paper too long to inline: its shape, plus a first look at the question."""
+    outline = (
+        f"Section outline — call read_section with a section_index to read any of these:\n"
+        f"{render_outline(runs)}"
+        if runs
+        else "The full text of this paper is unavailable; only its abstract is on hand."
+    )
+    excerpts = "\n\n".join(
+        f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched
+    )
+    block = f"{_paper_header(paper)}\n\n{outline}"
+    if not excerpts:
+        return block
+    return f"{block}\n\nPreloaded excerpts from the current paper:\n{excerpts}"
 
 
 def _recovery_prompt(
@@ -334,15 +418,23 @@ async def pi_chat_events(
     retriever: Any,
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
+    session_factory: Any,
+    inline_text_max_chars: int,
 ) -> AsyncGenerator[ChatEvent, None]:
     token = uuid.uuid4().hex
     source_registry.create(token)
     try:
         yield "status", {"stage": "searching_paper", "message": "Reading this paper…"}
-        prefetched = await _prefetch_paper_sources(
-            source_registry, token, retriever, messages[-1]["content"], paper
+        paper_block = await _focused_paper_block(
+            paper=paper,
+            message=messages[-1]["content"],
+            retriever=retriever,
+            source_registry=source_registry,
+            token=token,
+            session_factory=session_factory,
+            inline_text_max_chars=inline_text_max_chars,
         )
-        prompt = _pi_prompt(paper, messages, prefetched)
+        prompt = _pi_prompt(paper_block, messages)
         stream = pi_chat.stream(
             prompt,
             on_acquired=lambda: source_registry.activate(token),
@@ -486,23 +578,13 @@ async def _dispatch_events(
     yield "done", {}
 
 
-def _pi_prompt(
-    paper: dict[str, object],
-    messages: list[dict[str, str]],
-    prefetched: list[dict[str, object]],
-) -> str:
+def _pi_prompt(paper_block: str, messages: list[dict[str, str]]) -> str:
     history = (
         "\n".join(f"{message['role']}: {message['content']}" for message in messages[:-1]) or "None"
     )
     return (
-        "System instructions:\n"
-        "Answer questions about the focused research paper using grounded evidence. "
-        "Cite claims with [S#] using the source_id values in preloaded excerpts and tool "
-        "results. Answer directly from the abstract or excerpts when sufficient. Use "
-        "search_paper for details in this paper, search_corpus for other papers on a topic, "
-        "similar_papers when asked about related or similar work, and search_my_notes to "
-        "consult the reader's own notes.\n\n"
-        f"{_paper_context_block(paper, prefetched)}\n\n"
+        f"{_CORPUS_INSTRUCTIONS} {_FOCUSED_PAPER_INSTRUCTIONS}\n\n"
+        f"{paper_block}\n\n"
         "Prior conversation turns:\n"
         f"{history}\n\n"
         "New user question:\n"

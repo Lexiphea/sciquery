@@ -3,7 +3,15 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_web_access_path() -> Path | None:
+    try:
+        return Path.home() / ".pi/agent/npm/node_modules/pi-web-access/index.ts"
+    except RuntimeError:
+        return None
 
 
 class Settings(BaseSettings):
@@ -41,12 +49,20 @@ class Settings(BaseSettings):
     pi_path: str = "pi"
     pi_provider: str = "openai-codex"
     pi_model: str = "gpt-5.6-luna"
-    pi_thinking_level: str = "high"
+    pi_thinking_level: str = "medium"
     pi_timeout_seconds: float = 120.0
     internal_port: int = 8000
     pi_chat_extension_path: str = str(Path(__file__).parents[2] / "pi" / "sciquery-tools.ts")
+    # Optional pi extension adding web_search/fetch_content tools. Loaded only if
+    # the file exists, so deploys without a ~/.pi install degrade to no web search.
+    # Resolved lazily: a container with no HOME must not fail at import time.
+    pi_web_access_extension_path: Path | None = Field(default_factory=_default_web_access_path)
     pi_session_dir: str = "data/index/pi-sessions"
     enable_pi_rpc_chat: bool = True
+    # A focused chat inlines the paper's whole text on the first turn when it fits
+    # in this budget (References excluded, they are fetched with read_section).
+    # Longer papers fall back to a section outline plus retrieved excerpts.
+    chat_inline_text_max_chars: int = 80_000
 
     # Synthesis evidence budget (SYNTHESIS-ARCHITECTURE.md defaults).
     synthesis_max_sources: int = 10
