@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
@@ -76,36 +76,60 @@ def fetch(state: StateDep) -> DigestFetchOut:
 @router.post("/digest/{item_id}/accept", response_model=DigestItemOut)
 def accept(item_id: str, state: StateDep) -> DigestItemOut:
     """Ingest the candidate and mark it accepted. The only path into the library."""
-    arxiv_id, already_accepted = _verdict_target(state, item_id)
-    paper_id = (
-        _paper_id_for(state, arxiv_id) if already_accepted else ingest_accepted(state, arxiv_id)
-    )
-    # A failed ingestion leaves the candidate pending rather than marking it
+    item = _load_item(state, item_id)
+    # The status flip is the claim: it happens before the ingestion, conditional
+    # on the row not already being accepted, so two concurrent accepts cannot both
+    # reach the ingestion path. Whoever loses reads the accepted row back instead
+    # of adding the paper a second time.
+    if item.status == ACCEPTED or not _claim_for_accept(state, item_id):
+        return _item_out(_load_item(state, item_id), _paper_id_for(state, item.arxiv_id))
+    paper_id = ingest_accepted(state, item.arxiv_id)
+    # A failed ingestion releases the claim rather than leaving the candidate
     # accepted: the row is still awaiting a verdict that took effect, so the
     # reader can try again.
-    if paper_id is None and not already_accepted:
+    if paper_id is None:
+        _set_status(state, item_id, item.status)
         raise HTTPException(
             status_code=502,
             detail="arXiv returned no record for this candidate; nothing was added.",
         )
-    return _item_out(_set_status(state, item_id, ACCEPTED), paper_id)
+    return _item_out(_load_item(state, item_id), paper_id)
 
 
 @router.post("/digest/{item_id}/dismiss", response_model=DigestItemOut)
 def dismiss(item_id: str, state: StateDep) -> DigestItemOut:
     """Retire the candidate. Later fetches never surface it again."""
+    if _load_item(state, item_id).status == ACCEPTED:
+        # The paper is in the library. Calling it dismissed would describe a queue
+        # the corpus no longer matches; removing the paper is DELETE /papers/{id}.
+        raise HTTPException(
+            status_code=409,
+            detail="This candidate was already accepted; delete the paper to remove it.",
+        )
     return _item_out(_set_status(state, item_id, DISMISSED), None)
 
 
 _STATUSES = (PENDING, ACCEPTED, DISMISSED)
 
 
-def _verdict_target(state: AppState, item_id: str) -> tuple[str, bool]:
+def _load_item(state: AppState, item_id: str) -> DigestItem:
     with state.session_factory() as session:
         item = session.get(DigestItem, item_id)
         if item is None:
             raise HTTPException(status_code=404, detail="Digest item not found")
-        return item.arxiv_id, item.status == ACCEPTED
+        return item
+
+
+def _claim_for_accept(state: AppState, item_id: str) -> bool:
+    """Compare-and-set the row to accepted. True only for the caller that moved it."""
+    with state.session_factory() as session:
+        result = session.execute(
+            update(DigestItem)
+            .where(DigestItem.id == item_id, DigestItem.status != ACCEPTED)
+            .values(status=ACCEPTED)
+        )
+        session.commit()
+        return result.rowcount == 1
 
 
 def _set_status(state: AppState, item_id: str, status: str) -> DigestItem:

@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import JSON, and_, or_, select
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
@@ -14,6 +14,10 @@ from sciquery.synthesis.chat import comparison_title
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 StateDep = Annotated[AppState, Depends(get_state)]
+
+# "Has no comparison scope". A JSON column persists a Python None as the JSON
+# ``null`` value, not as SQL NULL, so both forms have to be named.
+_NO_PAPER_IDS = or_(Conversation.paper_ids.is_(None), Conversation.paper_ids == JSON.NULL)
 
 
 class ConversationCreate(BaseModel):
@@ -70,8 +74,13 @@ def list_conversations(
 ) -> list[dict[str, object]]:
     statement = select(Conversation).where(Conversation.archived.is_(False))
     if "paper_id" in request.query_params:
+        # An empty paper_id asks for the corpus scope, which a comparison is not:
+        # it has no focused paper either, but it is pinned to its own papers, and
+        # a corpus panel that adopted one would silently inherit that pin.
         statement = statement.where(
-            Conversation.paper_id.is_(None) if not paper_id else Conversation.paper_id == paper_id
+            Conversation.paper_id == paper_id
+            if paper_id
+            else and_(Conversation.paper_id.is_(None), _NO_PAPER_IDS)
         )
     with state.session_factory() as session:
         conversations = session.scalars(statement.order_by(Conversation.updated_at.desc())).all()
