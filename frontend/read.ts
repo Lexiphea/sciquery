@@ -6,58 +6,6 @@ import type { JsonValue, PaperSummary, UploadResult } from "./types.js";
 // call. Citation chips are green when they jump inside the focused PDF and
 // blue when they point at another corpus paper.
 
-interface Citation {
-  marker?: string;
-  source_id?: string;
-  chunk_id?: string;
-  paper_id?: string;
-  page_start?: number;
-  page_end?: number;
-  section?: string;
-  quote?: string;
-  text?: string;
-  snippet?: string;
-}
-interface CorpusItem extends PaperSummary {
-  score?: number;
-}
-interface StoredStep {
-  type: "tool_start" | "tool_result" | string;
-  tool?: string;
-  query?: string;
-  summary?: string;
-}
-interface StoredMessage {
-  role: "user" | "assistant";
-  text: string;
-  sources?: Citation[];
-  steps_summary?: StoredStep[];
-}
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-interface Conversation {
-  id: string;
-  paper_id: string;
-  title: string | null;
-  updated_at: string;
-}
-interface ChatState {
-  messages: ChatMessage[];
-  dom: HTMLDivElement;
-  streaming: boolean;
-  controller: AbortController | null;
-  conversationId: string | null;
-  conversations: Conversation[];
-  hydrated: boolean;
-  hydration: Promise<void> | null;
-}
-interface ChatTurn extends HTMLDivElement {
-  __conv?: string | null;
-  __msg?: string;
-  __retried?: boolean;
-}
 interface PageWrapper extends HTMLDivElement {
   __page: number;
   __rendered: boolean;
@@ -100,114 +48,10 @@ interface PdfJsModule {
     viewport: PdfViewport;
   }) => { render(): Promise<void> };
 }
-interface SseData {
-  stage?: string;
-  message?: string;
-  tool?: string;
-  query?: string;
-  summary?: string;
-  text?: string;
-  items?: Array<Citation | CorpusItem>;
-  citations?: Citation[];
-  sources?: Citation[];
-}
 type LibrarySort = "added" | "title" | "published";
 type SortDirection = "asc" | "desc";
+type ReadingStatus = "unread" | "reading" | "read";
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-function parsePaper(value: unknown): PaperSummary | null {
-  const item = record(value);
-  if (!item || typeof item.paper_id !== "string") return null;
-  return {
-    paper_id: item.paper_id,
-    title: typeof item.title === "string" ? item.title : item.paper_id,
-    authors: Array.isArray(item.authors) && item.authors.every((v) => typeof v === "string") ? item.authors : null,
-    year: typeof item.year === "number" ? item.year : null,
-    venue: typeof item.venue === "string" ? item.venue : null,
-    source: typeof item.source === "string" ? item.source : null,
-    doi: typeof item.doi === "string" ? item.doi : null,
-  };
-}
-function parsePapers(value: unknown): PaperSummary[] {
-  return Array.isArray(value) ? value.map(parsePaper).filter((p): p is PaperSummary => p !== null) : [];
-}
-function parseConversation(value: unknown): Conversation | null {
-  const item = record(value);
-  return item && typeof item.id === "string" && typeof item.paper_id === "string"
-    ? {
-        id: item.id,
-        paper_id: item.paper_id,
-        title: typeof item.title === "string" ? item.title : null,
-        updated_at: typeof item.updated_at === "string" ? item.updated_at : "",
-      }
-    : null;
-}
-function parseConversations(value: unknown): Conversation[] {
-  return Array.isArray(value) ? value.map(parseConversation).filter((v): v is Conversation => v !== null) : [];
-}
-function parseCitation(value: unknown): Citation | null {
-  const item = record(value);
-  if (!item) return null;
-  const citation: Citation = {};
-  for (const key of ["marker", "source_id", "chunk_id", "paper_id", "section", "quote", "text", "snippet"] as const)
-    if (typeof item[key] === "string") citation[key] = item[key];
-  for (const key of ["page_start", "page_end"] as const) if (typeof item[key] === "number") citation[key] = item[key];
-  return citation;
-}
-function parseStoredMessages(value: unknown): StoredMessage[] {
-  if (!Array.isArray(value)) return [];
-  const messages: StoredMessage[] = [];
-  for (const raw of value) {
-    const item = record(raw);
-    if (!item || (item.role !== "user" && item.role !== "assistant") || typeof item.text !== "string") continue;
-    const sources = Array.isArray(item.sources)
-      ? item.sources.map(parseCitation).filter((v): v is Citation => v !== null)
-      : undefined;
-    const steps_summary = Array.isArray(item.steps_summary)
-      ? item.steps_summary.flatMap((step) => {
-          const s = record(step);
-          if (!s || typeof s.type !== "string") return [];
-          return [
-            {
-              type: s.type,
-              tool: typeof s.tool === "string" ? s.tool : undefined,
-              query: typeof s.query === "string" ? s.query : undefined,
-              summary: typeof s.summary === "string" ? s.summary : undefined,
-            },
-          ];
-        })
-      : undefined;
-    messages.push({ role: item.role, text: item.text, sources, steps_summary });
-  }
-  return messages;
-}
-function parseSseData(value: unknown): SseData {
-  const item = record(value);
-  if (!item) return {};
-  const data: SseData = {};
-  for (const key of ["stage", "message", "tool", "query", "summary", "text"] as const)
-    if (typeof item[key] === "string") data[key] = item[key];
-  if (Array.isArray(item.items))
-    data.items = item.items.flatMap((raw) => {
-      const paper = parsePaper(raw);
-      if (paper) {
-        const r = record(raw);
-        return [{ ...paper, score: typeof r?.score === "number" ? r.score : undefined }];
-      }
-      const citation = parseCitation(raw);
-      return citation ? [citation] : [];
-    });
-  for (const key of ["citations", "sources"] as const)
-    if (Array.isArray(item[key])) data[key] = item[key].map(parseCitation).filter((v): v is Citation => v !== null);
-  return data;
-}
 function assertPdfJs(value: unknown): asserts value is PdfJsModule {
   const module = record(value);
   const workerOptions = module?.GlobalWorkerOptions;
@@ -221,26 +65,88 @@ function assertPdfJs(value: unknown): asserts value is PdfJsModule {
   )
     throw new Error("Invalid PDF.js module");
 }
-function parseCreatedConversation(value: unknown): { id: string } {
-  const item = record(value);
-  if (!item || typeof item.id !== "string") throw new Error("The server returned an invalid conversation.");
-  return { id: item.id };
-}
 
-import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
-import { $, authorsLine, debounce, el, esc, scrim, statusLine, toast } from "./dom.js";
-import { openPaperDrawer } from "./drawer.js";
-import { renderMarkdown } from "./md.js";
+import { api, forgetHead, headOk } from "./api.js";
+import type { ChatPanel, Citation } from "./chatpanel.js";
+import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
+import { focusHighlights, forgetHighlights, initHighlights, paintPageHighlights } from "./highlights.js";
+import { errorMessage, parsePaper, parsePapers, record } from "./parse.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
-import { Worklog } from "./worklog.js";
 
-const STAGE_LABELS = {
-  thinking: "thinking",
-  searching_paper: "searching this paper",
-  searching_corpus: "searching the corpus",
-  drafting: "drafting",
+// A chunk that fails to load (offline, or a stale build hash) would otherwise
+// make the chip a dead click with no explanation.
+const openPaperDrawer = (paperId: string): void => {
+  void import("./drawer.js")
+    .then((m) => m.openPaperDrawer(paperId))
+    .catch(() => toast("Could not open the paper details — reload the page and try again."));
 };
+
+// The per-paper scope of the shared chat panel: the transcript is keyed by
+// paper, a citation is "local" when it lands in the PDF on screen, and the
+// stateless {paper_id, messages[]} form is still available on older backends.
+const inFocusedPaper = (cit: Citation): boolean => !cit.paper_id || cit.paper_id === pdfPaperId;
+// The panel is a thousand lines of transcript machinery that the first paint
+// never needs, so it lives in its own chunk. `paperChat` is the resolved
+// instance for the call sites that mean "if there is a panel" (a deleted paper
+// has nothing to forget, an unbuilt panel has no stream to abort); everything
+// that actually needs the panel goes through withPaperChat.
+let paperChat: ChatPanel | null = null;
+let paperChatLoad: Promise<ChatPanel> | null = null;
+function loadPaperChat(): Promise<ChatPanel> {
+  paperChatLoad ??= import("./chatpanel.js")
+    .then((m) => {
+      const panel = new m.ChatPanel({
+        ids: {
+          log: "chat-log",
+          form: "chat-form",
+          input: "chat-input",
+          send: "chat-send",
+          clear: "chat-clear",
+          history: "chat-history",
+          historyMenu: "chat-history-menu",
+          historyWrap: "chat-history-wrap",
+        },
+        emptyHtml:
+          'A conversation scoped to this paper.<span class="hint">Ask about methods, results, limitations…</span>',
+        paperIdFor: (key) => key,
+        statelessFallback: true,
+        localToolLabel: "searching this paper for ",
+        isLocal: inFocusedPaper,
+        openCitation: (cit) => {
+          if (inFocusedPaper(cit)) {
+            if (cit.page_start) jumpToPage(cit.page_start);
+          } else if (cit.paper_id) openPaperDrawer(cit.paper_id);
+        },
+        openPassage: (cit) => {
+          if (cit.page_start) jumpToPage(cit.page_start);
+        },
+        openPaper: (paperId) => requestFocus(paperId),
+      });
+      panel.init();
+      paperChat = panel;
+      return panel;
+    })
+    .catch((error: unknown) => {
+      paperChatLoad = null; // a later gesture gets a fresh attempt
+      throw error;
+    });
+  return paperChatLoad;
+}
+// Ordered: queued callbacks run in the order they were asked for, so a fast
+// paper swap still shows and hydrates in sequence.
+const withPaperChat = (run: (panel: ChatPanel) => void): void => {
+  void loadPaperChat().then(run, () => toast("Could not load the chat panel — reload the page and try again."));
+};
+// Once the reader is idle, fetch and wire the panel so the first question does
+// not wait on a network hop. Failure is silent here — nobody asked for anything
+// yet, and the next real gesture retries and says so.
+function warmPaperChat(): void {
+  const warm = () => void loadPaperChat().catch(() => {});
+  if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 2000 });
+  else setTimeout(warm, 500);
+}
+
 let focusedId: string | null = null;
 let libraryLoaded = false;
 // ---------- PDF viewer state ----------
@@ -255,56 +161,94 @@ let fitMode = true;
 let observer: IntersectionObserver | null = null;
 let renderSeq = 0; // invalidates in-flight renders on reload/zoom
 const renderTasks = new Set<PdfRenderTask>(); // in-flight PDF.js RenderTasks, cancellable
-// ---------- chat state ----------
-const chats = new Map<string, ChatState>(); // paperId -> chat state (see chatState)
-// Tri-state feature flag for persistent conversations: null = unknown,
-// true = backend supports them, false = fall back to the stateless
-// {paper_id, messages[]} form (older backend, or non-pi provider).
-let persistent: boolean | null = null;
-function emptyState(): HTMLDivElement {
-  return el<HTMLDivElement>(
-    '<div class="chat-empty">A conversation scoped to this paper.' +
-      '<span class="hint">Ask about methods, results, limitations…</span></div>',
-  );
+// =====================================================================
+// Reading state
+// =====================================================================
+// Reader-owned, not source metadata: the server carries `reading_status` and
+// `last_page` on every paper payload, parsePaper drops both, and they are kept
+// here instead — one cache the library marker, the ⋮ menu and the resume
+// prompt all read from, so none of them waits on a request.
+interface ReadingState {
+  status: ReadingStatus;
+  lastPage: number | null;
 }
-function chatState(paperId: string): ChatState {
-  if (!chats.has(paperId)) {
-    const dom = el<HTMLDivElement>('<div class="chat-turns"></div>');
-    dom.appendChild(emptyState());
-    chats.set(paperId, {
-      messages: [], // only maintained on the stateless code path
-      dom,
-      streaming: false,
-      controller: null,
-      conversationId: null, // active persistent conversation, if any
-      conversations: [], // this paper's conversations, newest first
-      hydrated: false, // has the transcript been fetched for this paper?
-      hydration: null, // in-flight hydrateChat promise
+const readingStates = new Map<string, ReadingState>();
+const READING_WORD: Record<ReadingStatus, string> = { unread: "Unread", reading: "Reading", read: "Read" };
+function isReadingStatus(value: unknown): value is ReadingStatus {
+  return value === "unread" || value === "reading" || value === "read";
+}
+// One chain of pending writes per paper, and a clock the finished ones tick.
+const readingWrites = new Map<string, Promise<unknown>>();
+let readingWriteClock = 0;
+const readingWritten = new Map<string, number>();
+// A response carries the reading state the server held when it answered, so it
+// is only news for papers the reader has not written since the request went out:
+// absorbing it for the rest would put a status back that the reader just
+// changed. `issuedAt` is the write clock read at that moment; a paper is skipped
+// when a local write has landed for it since, or is still on its way.
+function absorbReadingState(value: unknown, issuedAt: number): void {
+  for (const entry of Array.isArray(value) ? value : [value]) {
+    const item = record(entry);
+    if (!item || typeof item.paper_id !== "string") continue;
+    if (readingWrites.has(item.paper_id) || (readingWritten.get(item.paper_id) ?? 0) > issuedAt) continue;
+    readingStates.set(item.paper_id, {
+      status: isReadingStatus(item.reading_status) ? item.reading_status : "unread",
+      lastPage: typeof item.last_page === "number" ? item.last_page : null,
     });
   }
-  return chats.get(paperId)!;
 }
-function resetChatDom(st: ChatState): void {
-  st.dom.replaceChildren(emptyState());
+function readingOf(paperId: string): ReadingState {
+  return readingStates.get(paperId) ?? { status: "unread", lastPage: null };
 }
-// Relative, human date for the history menu.
-function relTime(iso?: string): string {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return "";
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "just now";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + " min ago";
-  const h = Math.floor(m / 60);
-  if (h < 24) return h + " h ago";
-  const d = Math.floor(h / 24);
-  if (d < 7) return d + " d ago";
-  const w = Math.floor(d / 7);
-  if (w < 5) return w + " w ago";
-  const mo = Math.floor(d / 30);
-  if (mo < 12) return mo + " mo ago";
-  return Math.floor(d / 365) + " y ago";
+const readToggleLabel = (status: ReadingStatus): string => (status === "read" ? "Mark as unread" : "Mark as read");
+// Reading state never joins the metadata editor's dirty-field body — it travels
+// on its own PATCH carrying only what moved, so an automatic "now reading" can
+// never freeze a metadata field against future enrichment. Fire-and-forget as
+// far as the reader is concerned: the cache and the row move first, and a failed
+// request costs nothing worth a toast. The writes for one paper are chained,
+// though — mark read then unread quickly and whichever commits last is what the
+// record keeps, so they have to reach the server in the order they were made.
+function patchReading(paperId: string, patch: Partial<ReadingState>): void {
+  const current = readingOf(paperId);
+  const next: ReadingState = { ...current, ...patch };
+  const body: Record<string, JsonValue> = {};
+  if (next.status !== current.status) body.reading_status = next.status;
+  if (next.lastPage !== current.lastPage) body.last_page = next.lastPage;
+  if (!Object.keys(body).length) return;
+  readingStates.set(paperId, next);
+  markReading(paperId);
+  const write = () => api("/papers/" + encodeURIComponent(paperId), { method: "PATCH", body }).catch(() => {});
+  const pending = readingWrites.get(paperId);
+  // Nothing in flight for this paper: the gesture goes out on the spot, and only
+  // a second one inside the first's flight has to wait its turn.
+  const queued = pending ? pending.then(write) : write();
+  readingWrites.set(paperId, queued);
+  void queued.then(() => {
+    readingWritten.set(paperId, ++readingWriteClock);
+    if (readingWrites.get(paperId) === queued) readingWrites.delete(paperId);
+  });
+}
+// Repaints the one row that changed rather than reloading the list: a reload
+// during the undo window would have to re-filter pending deletes, and the
+// gesture that moved the state is far too small to earn that.
+function markReading(paperId: string): void {
+  const item = libraryItem(paperId);
+  if (!item) return;
+  const status = readingOf(paperId).status;
+  // Under a reading filter the row has just stopped being one of the matches, so
+  // it leaves the list the way a deleted row leaves it — repainting it in place
+  // would list it under a filter it no longer answers to.
+  const filter = libraryReading();
+  if (filter && filter !== status) {
+    libraryRow(paperId)?.remove();
+    updateLibraryCount();
+    return;
+  }
+  item.dataset.reading = status;
+  const word = item.querySelector(".li-reading");
+  if (word) word.textContent = READING_WORD[status];
+  const toggle = item.parentElement?.querySelector<HTMLButtonElement>(".paper-read-toggle");
+  if (toggle) toggle.textContent = readToggleLabel(status);
 }
 // =====================================================================
 // Library
@@ -316,15 +260,59 @@ let openPaperMenu: HTMLElement | null = null;
 let openPaperMenuButton: HTMLButtonElement | null = null;
 let paperEditorReturnFocus: HTMLButtonElement | null = null;
 let paperEditToken = 0;
+let paperEditOriginal: PaperSummary | null = null; // what the form was filled from
 const defaultSortDirections: Record<LibrarySort, SortDirection> = { added: "desc", title: "asc", published: "desc" };
-function libraryPath(query?: string): string {
+// The list endpoint is paged, not capped: a short page is the end of the corpus.
+const LIB_PAGE = 50;
+let libraryComplete = false;
+let libraryOffset = 0; // rows fetched so far — the cursor for "show more"
+let libraryMoreBusy = false;
+function libraryYears(): { min: number | null; max: number | null } {
+  return {
+    min: num($<HTMLInputElement>("lib-year-min").value),
+    max: num($<HTMLInputElement>("lib-year-max").value),
+  };
+}
+function libraryReading(): string {
+  return $<HTMLSelectElement>("lib-reading").value;
+}
+function libraryFiltered(): boolean {
+  const years = libraryYears();
+  return !!libraryQuery() || !!libraryReading() || years.min !== null || years.max !== null;
+}
+function libraryPath(query?: string, offset = 0): string {
   const params = new URLSearchParams({
-    limit: "50",
+    limit: String(LIB_PAGE),
     sort_by: librarySort,
     direction: libraryDirection,
   });
+  if (offset) params.set("offset", String(offset));
   if (query) params.set("query", query);
+  const years = libraryYears();
+  if (years.min !== null) params.set("year_min", String(years.min));
+  if (years.max !== null) params.set("year_max", String(years.max));
+  const reading = libraryReading();
+  if (reading) params.set("reading_status", reading);
   return "/papers?" + params.toString();
+}
+// Says whether the list is everything, so a round 50 is never read as a total.
+export function libraryCountLine(shown: number, complete: boolean, filtered: boolean): string {
+  if (!shown) return complete ? (filtered ? "no matches" : "no papers") : "";
+  const noun = shown === 1 ? "paper" : "papers";
+  if (!complete) return shown + " " + noun + " shown · more to load";
+  return shown + " " + noun + (filtered ? " matching" : "");
+}
+function updateLibraryCount(): void {
+  const shown = $("lib-list").querySelectorAll(".lib-item").length;
+  $("lib-count").textContent = libraryCountLine(shown, libraryComplete, libraryFiltered());
+}
+function libraryYearRange(): string {
+  const years = libraryYears();
+  return years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
+}
+// The fold stays shut once a filter is set unless it says so on its summary.
+function updateFilterSummary(): void {
+  $("lib-filters-active").textContent = [libraryYearRange(), libraryReading()].filter(Boolean).join(" · ");
 }
 function updateSortButtons() {
   document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
@@ -345,49 +333,89 @@ function changeLibrarySort(sortBy: LibrarySort): void {
     libraryDirection = defaultSortDirections[sortBy];
   }
   updateSortButtons();
-  loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+  loadLibrary(libraryQuery());
 }
 async function loadLibrary(query?: string): Promise<void> {
   libraryLoaded = true;
   forgetPreloadedLibrary();
   const token = ++libToken;
   const list = $("lib-list");
+  const readAt = readingWriteClock;
   try {
-    const papers = parsePapers(await api<unknown>(libraryPath(query)));
+    const listed = await api<unknown>(libraryPath(query));
+    const papers = parsePapers(listed);
     if (token !== libToken) return;
+    absorbReadingState(listed, readAt);
     renderLibrary(papers, query);
   } catch (e) {
     if (token !== libToken) return;
-    list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+    libraryError(list, e);
   }
 }
-function renderLibrary(papers: PaperSummary[], query?: string): void {
+function libraryError(list: HTMLElement, e: unknown): void {
+  list.removeAttribute("aria-busy");
+  list.innerHTML = "";
+  list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+}
+// Rows of title + sub, enough of them to fill the panel.
+function showLibrarySkeleton(): void {
+  const list = $("lib-list");
+  list.setAttribute("aria-busy", "true");
+  list.innerHTML = skeleton(["86%", "44%"]).repeat(6);
+}
+// A paper inside its undo window is already gone as far as the reader is
+// concerned, but the server still has it — so any reload that lands during the
+// window must not put the row back.
+function livePapers(papers: PaperSummary[]): PaperSummary[] {
+  return pendingDeletes.size ? papers.filter((p) => !pendingDeletes.has(p.paper_id)) : papers;
+}
+// An empty list names the filters that emptied it, so it is never mistaken for
+// an empty corpus.
+export function libraryEmptyLine(query: string, range: string, reading: string): string {
+  const bits = [query ? "“" + query + "”" : "", range ? "the years " + range : ""].filter(Boolean);
+  if (bits.length) return "No papers" + (reading ? " marked " + reading : "") + " match " + bits.join(" in ") + ".";
+  if (reading) return "No papers are marked " + reading + ".";
+  return "The library is empty. Add a PDF below, or grow the corpus from the Ask view.";
+}
+function libraryEmptyMessage(query?: string): string {
+  return esc(libraryEmptyLine(query || "", libraryYearRange(), libraryReading()));
+}
+function renderLibrary(fetched: PaperSummary[], query?: string): void {
   const list = $("lib-list");
   pdfBadgeObserver?.disconnect();
+  list.removeAttribute("aria-busy");
   list.innerHTML = "";
+  // Paging is a server cursor, so it counts the rows the server sent, not the
+  // ones that survived the filter.
+  libraryOffset = fetched.length;
+  libraryComplete = fetched.length < LIB_PAGE;
+  const papers = livePapers(fetched);
   if (!papers.length) {
-    list.appendChild(
-      el(
-        '<div class="lib-empty">' +
-          (query
-            ? "No papers match “" + esc(query) + "”."
-            : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
-          "</div>",
-      ),
-    );
+    list.appendChild(el('<div class="lib-empty">' + libraryEmptyMessage(query) + "</div>"));
+    updateLibraryCount();
     return;
   }
+  appendLibrary(papers);
+}
+function appendLibrary(papers: PaperSummary[]): void {
+  const list = $("lib-list");
   for (const p of papers) {
     const row = el('<div class="lib-item-wrap" role="listitem"></div>');
+    const reading = readingOf(p.paper_id).status;
     const item = el(
-      '<button type="button" class="lib-item">' +
+      '<button type="button" class="lib-item" data-reading="' +
+        reading +
+        '">' +
         '<span class="li-title">' +
         esc(p.title || p.paper_id) +
         "</span>" +
         '<span class="li-sub">' +
         esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
-        "</span></button>",
+        // The gutter mark and the muted title are the visual half of this; the
+        // word is the half a screen reader gets.
+        '<span class="visually-hidden li-reading">' +
+        READING_WORD[reading] +
+        "</span></span></button>",
     );
     const menuButton = el<HTMLButtonElement>(
       '<button type="button" class="lib-item-menu-button" title="Paper options" ' +
@@ -397,7 +425,11 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
     );
     const menu = el(
       '<div class="suggest paper-menu" role="menu" hidden>' +
-        '<button type="button" role="menuitem">Edit details</button>' +
+        '<button type="button" class="paper-edit" role="menuitem">Edit details</button>' +
+        '<button type="button" class="paper-read-toggle" role="menuitem">' +
+        readToggleLabel(reading) +
+        "</button>" +
+        '<button type="button" class="paper-refetch" role="menuitem">Re-fetch metadata</button>' +
         '<a role="menuitem" target="_blank" rel="noopener">Open PDF in new tab</a>' +
         '<button type="button" class="paper-delete" role="menuitem">Delete paper</button></div>',
     );
@@ -408,11 +440,19 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
       event.stopPropagation();
       togglePaperMenu(menu, menuButton);
     });
-    menu.querySelector<HTMLButtonElement>("button")?.addEventListener("click", () => {
+    menu.querySelector<HTMLButtonElement>(".paper-edit")?.addEventListener("click", () => {
       paperEditorReturnFocus = menuButton;
       closePaperMenu();
       openPaperEditor(p);
     });
+    menu.querySelector<HTMLButtonElement>(".paper-read-toggle")?.addEventListener("click", () => {
+      closePaperMenu(true);
+      const next: ReadingStatus = readingOf(p.paper_id).status === "read" ? "unread" : "read";
+      patchReading(p.paper_id, { status: next });
+      toast(next === "read" ? "Marked as read." : "Marked as unread.");
+    });
+    const refetch = menu.querySelector<HTMLButtonElement>(".paper-refetch");
+    refetch?.addEventListener("click", () => void refetchMetadata(p, menu, refetch));
     const openPdf = menu.querySelector<HTMLAnchorElement>("a");
     if (openPdf) {
       openPdf.href = "/papers/" + encodeURIComponent(p.paper_id) + "/pdf";
@@ -426,6 +466,46 @@ function renderLibrary(papers: PaperSummary[], query?: string): void {
     row.append(item, menuButton, menu);
     list.appendChild(row);
     queuePdfBadge(item, p.paper_id);
+  }
+  renderMoreRow();
+  updateLibraryCount();
+}
+function renderMoreRow(): void {
+  const list = $("lib-list");
+  list.querySelector(".lib-more-row")?.remove();
+  if (libraryComplete) return;
+  const row = el('<div class="lib-more-row" role="listitem"></div>');
+  const button = el<HTMLButtonElement>('<button type="button" class="lib-more">Show more</button>');
+  button.addEventListener("click", () => void loadMoreLibrary());
+  row.appendChild(button);
+  list.appendChild(row);
+}
+// A failed page leaves the list intact, with a retry in the row that asked for it.
+async function loadMoreLibrary(): Promise<void> {
+  if (libraryMoreBusy || libraryComplete) return;
+  libraryMoreBusy = true;
+  const token = libToken;
+  const row = $("lib-list").querySelector<HTMLElement>(".lib-more-row");
+  if (row) row.innerHTML = busyLine("loading more…");
+  const readAt = readingWriteClock;
+  try {
+    const listed = await api<unknown>(libraryPath(libraryQuery(), libraryOffset));
+    const papers = parsePapers(listed);
+    if (token !== libToken) return;
+    absorbReadingState(listed, readAt);
+    libraryOffset += papers.length;
+    libraryComplete = papers.length < LIB_PAGE;
+    appendLibrary(livePapers(papers));
+  } catch (error) {
+    if (token !== libToken) return;
+    if (row) {
+      row.innerHTML = '<span class="lib-more-err">Could not load more. ' + esc(errorMessage(error)) + "</span>";
+      const retry = el<HTMLButtonElement>('<button type="button" class="lib-more">Retry</button>');
+      retry.addEventListener("click", () => void loadMoreLibrary());
+      row.appendChild(retry);
+    }
+  } finally {
+    libraryMoreBusy = false;
   }
 }
 let pdfBadgeObserver: IntersectionObserver | null | undefined;
@@ -504,12 +584,14 @@ function handlePaperMenuKeydown(event: KeyboardEvent, menu: HTMLElement): void {
 }
 function openPaperEditor(paper: PaperSummary): void {
   paperEditToken += 1;
+  paperEditOriginal = paper;
   $<HTMLInputElement>("paper-edit-id").value = paper.paper_id;
   $<HTMLInputElement>("paper-edit-title").value = paper.title || "";
   $<HTMLInputElement>("paper-edit-authors").value = (paper.authors || []).join(", ");
   $<HTMLInputElement>("paper-edit-year").value = paper.year ? String(paper.year) : "";
   $<HTMLInputElement>("paper-edit-venue").value = paper.venue || "";
   $<HTMLInputElement>("paper-edit-doi").value = paper.doi || "";
+  $<HTMLInputElement>("paper-edit-arxiv").value = paper.arxiv_id || "";
   $("paper-edit-status").textContent = "";
   $<HTMLButtonElement>("paper-edit-save").disabled = false;
   const dialog = $<HTMLDialogElement>("paper-edit-dialog");
@@ -525,12 +607,118 @@ function closePaperEditor(): void {
   paperEditorReturnFocus?.focus();
   paperEditorReturnFocus = null;
 }
+// arXiv ids come in as many shapes as the places they are copied from: a bare
+// id, an abs/pdf URL, an "arXiv:" prefix. Strip the wrapper, then check the
+// loose shape — the server owns identity and conflict, this only catches the
+// paste that was never an arXiv id at all.
+const ARXIV_MODERN = /^\d{4}\.\d{4,5}(v\d+)?$/;
+const ARXIV_LEGACY = /^[a-z-]+(\.[a-z-]{2,})?\/\d{7}(v\d+)?$/;
+export function normalizeArxivId(value: string): string | null {
+  const id = value
+    .trim()
+    .toLowerCase()
+    .replace(/^(https?:\/\/)?(www\.)?arxiv\.org\/(abs|pdf)\//, "")
+    .replace(/^arxiv:/, "")
+    .replace(/\.pdf$/, "");
+  return ARXIV_MODERN.test(id) || ARXIV_LEGACY.test(id) ? id : null;
+}
+// ---------- enrichment diffs ----------
+// Re-fetching changes fields in a record the reader is not looking at, so the
+// outcome is reported as a diff of what actually moved rather than a bare "done".
+const ENRICH_FIELDS: ReadonlyArray<readonly [string, (p: PaperSummary) => unknown]> = [
+  ["title", (p) => p.title],
+  ["authors", (p) => (p.authors || []).join(", ")],
+  ["year", (p) => p.year],
+  ["venue", (p) => p.venue],
+  ["DOI", (p) => p.doi],
+  ["arXiv ID", (p) => p.arxiv_id],
+  ["source", (p) => p.source],
+];
+function fieldValue(value: unknown): string {
+  return value == null ? "" : String(value).trim();
+}
+export function changedFields(before: PaperSummary, after: PaperSummary): string[] {
+  return ENRICH_FIELDS.filter(([, read]) => fieldValue(read(before)) !== fieldValue(read(after))).map(
+    ([label]) => label,
+  );
+}
+export function fieldSummary(fields: string[]): string {
+  const rest = fields.length - 2;
+  return fields.slice(0, 2).join(", ") + (rest > 0 ? ", +" + rest + " field" + (rest === 1 ? "" : "s") : "");
+}
+export function enrichSummary(before: PaperSummary, after: PaperSummary): string {
+  const changed = changedFields(before, after);
+  return changed.length ? "Updated " + fieldSummary(changed) + "." : "No changes found.";
+}
+// Runs with the menu left open and the item disabled, so the wait has a home.
+async function refetchMetadata(paper: PaperSummary, menu: HTMLElement, item: HTMLButtonElement): Promise<void> {
+  if (item.disabled) return;
+  item.disabled = true;
+  const busy = el(busyLine("re-fetching…"));
+  menu.appendChild(busy);
+  try {
+    const updated = parsePaper(
+      await api<unknown>("/papers/" + encodeURIComponent(paper.paper_id) + "/enrich", { method: "POST" }),
+    );
+    if (!updated) throw new Error("The server returned an invalid paper.");
+    if (focusedId === paper.paper_id) $("reader-title").textContent = updated.title;
+    closePaperMenu();
+    await loadLibrary(libraryQuery());
+    toast(enrichSummary(paper, updated));
+  } catch (error) {
+    busy.remove();
+    item.disabled = false;
+    toast("Could not re-fetch metadata: " + errorMessage(error));
+  }
+}
+// Every field present in the PATCH body is recorded server-side as
+// user-protected, and a protected field is never touched by enrichment again.
+// So the body carries only what the reader actually changed: sending the whole
+// form would silently freeze five untouched fields on every save.
+const PATCH_FIELDS: ReadonlyArray<readonly [string, (p: PaperSummary) => JsonValue]> = [
+  ["title", (p) => p.title],
+  ["authors", (p) => p.authors ?? []],
+  ["year", (p) => p.year ?? null],
+  ["venue", (p) => p.venue ?? null],
+  ["doi", (p) => p.doi ?? null],
+  ["arxiv_id", (p) => p.arxiv_id ?? null],
+];
+function paperPatchBody(edited: PaperSummary, original: PaperSummary | null): Record<string, JsonValue> {
+  const body: Record<string, JsonValue> = {};
+  for (const [key, read] of PATCH_FIELDS) {
+    const next = read(edited);
+    if (!original || JSON.stringify(read(original)) !== JSON.stringify(next)) body[key] = next;
+  }
+  return body;
+}
 async function savePaperDetails(): Promise<void> {
   const token = paperEditToken;
   const paperId = $<HTMLInputElement>("paper-edit-id").value;
   const title = $<HTMLInputElement>("paper-edit-title").value.trim();
   const yearValue = $<HTMLInputElement>("paper-edit-year").value;
   if (!paperId || !title) return;
+  const arxivInput = $<HTMLInputElement>("paper-edit-arxiv");
+  const arxivRaw = arxivInput.value.trim();
+  const arxivId = arxivRaw ? normalizeArxivId(arxivRaw) : null;
+  if (arxivRaw && !arxivId) {
+    statusLine($("paper-edit-status"), "That does not look like an arXiv ID — try 2304.11060.", "error");
+    arxivInput.focus();
+    return;
+  }
+  // What the form says, as a paper record: the PATCH body and the yardstick for
+  // whatever the server's own enrichment sends back.
+  const edited: PaperSummary = {
+    paper_id: paperId,
+    title,
+    authors: $<HTMLInputElement>("paper-edit-authors")
+      .value.split(",")
+      .map((author) => author.trim())
+      .filter(Boolean),
+    year: yearValue ? Number(yearValue) : null,
+    venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
+    doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
+    arxiv_id: arxivId,
+  };
   const save = $<HTMLButtonElement>("paper-edit-save");
   save.disabled = true;
   statusLine($("paper-edit-status"), "Saving…");
@@ -538,16 +726,7 @@ async function savePaperDetails(): Promise<void> {
     const updated = parsePaper(
       await api<unknown>("/papers/" + encodeURIComponent(paperId), {
         method: "PATCH",
-        body: {
-          title,
-          authors: $<HTMLInputElement>("paper-edit-authors")
-            .value.split(",")
-            .map((author) => author.trim())
-            .filter(Boolean),
-          year: yearValue ? Number(yearValue) : null,
-          venue: $<HTMLInputElement>("paper-edit-venue").value.trim() || null,
-          doi: $<HTMLInputElement>("paper-edit-doi").value.trim() || null,
-        },
+        body: paperPatchBody(edited, paperEditOriginal),
       }),
     );
     if (!updated) throw new Error("The server returned an invalid paper.");
@@ -555,61 +734,124 @@ async function savePaperDetails(): Promise<void> {
       $("reader-title").textContent = updated.title;
     }
     if (token === paperEditToken) closePaperEditor();
-    await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
-    toast("Paper details saved.");
+    await loadLibrary(libraryQuery());
+    // Setting an arXiv ID makes the server re-enrich, so the saved record can
+    // come back carrying more than was typed. Say what it added.
+    const diff = changedFields(edited, updated);
+    toast(
+      diff.length ? "Paper details saved · enrichment updated " + fieldSummary(diff) + "." : "Paper details saved.",
+    );
   } catch (error) {
     if (token === paperEditToken) statusLine($("paper-edit-status"), errorMessage(error), "error");
   } finally {
     if (token === paperEditToken) save.disabled = false;
   }
 }
-async function deletePaper(paper: PaperSummary): Promise<void> {
-  const title = paper.title || paper.paper_id;
-  if (!window.confirm("Delete “" + title + "” and its stored PDF? This cannot be undone.")) return;
-  const item = Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item")).find(
-    (candidate) => candidate.dataset.paperId === paper.paper_id,
+// ---------- deferred delete ----------
+// Deleting a paper takes effect immediately in the list but only reaches the
+// API once the undo window closes; Undo simply never fires the request.
+const UNDO_MS = 6000;
+const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
+function libraryQuery(): string {
+  return $<HTMLInputElement>("lib-search").value.trim();
+}
+function libraryItem(paperId: string): HTMLElement | null {
+  return (
+    Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item")).find(
+      (candidate) => candidate.dataset.paperId === paperId,
+    ) ?? null
   );
-  item?.closest(".lib-item-wrap")?.remove();
+}
+function libraryRow(paperId: string): HTMLElement | null {
+  return libraryItem(paperId)?.closest(".lib-item-wrap") ?? null;
+}
+function deletePaper(paper: PaperSummary): void {
+  // One pending delete at a time: a second gesture commits the first, so the
+  // list never disagrees with the corpus about more than the newest row.
+  flushPendingDeletes();
+  libraryRow(paper.paper_id)?.remove();
+  updateLibraryCount();
+  pendingDeletes.set(
+    paper.paper_id,
+    setTimeout(() => void commitDelete(paper.paper_id), UNDO_MS),
+  );
+  toast(
+    "Deleted “" + (paper.title || paper.paper_id) + "”.",
+    { label: "Undo", run: () => undoDelete(paper.paper_id) },
+    UNDO_MS,
+  );
+}
+function undoDelete(paperId: string): void {
+  const timer = pendingDeletes.get(paperId);
+  if (timer === undefined) return; // already committed — nothing left to undo
+  clearTimeout(timer);
+  pendingDeletes.delete(paperId);
+  void loadLibrary(libraryQuery()); // the paper was never deleted server-side
+}
+// Fire the real DELETE. The focused paper keeps its reader until this point —
+// clearing it on the optimistic removal would make Undo the jarring gesture.
+async function commitDelete(paperId: string): Promise<void> {
+  const timer = pendingDeletes.get(paperId);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  pendingDeletes.delete(paperId);
   try {
-    await api("/papers/" + encodeURIComponent(paper.paper_id), { method: "DELETE" });
-    chats.delete(paper.paper_id);
-    if (focusedId === paper.paper_id) {
-      focusedId = null;
-      try {
-        localStorage.removeItem("sciquery.read.paper");
-      } catch {
-        /* private mode */
-      }
-      clearViewer();
-      const readerTitle = $("reader-title");
-      readerTitle.textContent = "No paper focused";
-      readerTitle.classList.remove("focused");
-      readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
-    }
-    toast("Paper deleted.");
+    await api("/papers/" + encodeURIComponent(paperId), { method: "DELETE" });
   } catch (error) {
     toast("Could not delete the paper: " + errorMessage(error));
-  } finally {
-    await loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    await loadLibrary(libraryQuery());
+    return;
   }
+  // The cursor counts rows the server still has; one fewer of them now, or
+  // "show more" would page past a paper.
+  if (libraryOffset > 0) libraryOffset -= 1;
+  paperChat?.forget(paperId);
+  outlines.delete(paperId);
+  forgetHighlights(paperId);
+  readingStates.delete(paperId);
+  readingWritten.delete(paperId);
+  if (focusedId !== paperId) return;
+  focusedId = null;
+  setOutlineOpen(false);
+  $("outline-toggle").hidden = true;
+  focusHighlights(null);
+  try {
+    localStorage.removeItem("sciquery.read.paper");
+  } catch {
+    /* private mode */
+  }
+  clearViewer();
+  const readerTitle = $("reader-title");
+  readerTitle.textContent = "No paper focused";
+  readerTitle.classList.remove("focused");
+  readerState('<span class="big">Paper deleted.</span><p>Choose another paper from the library.</p>');
+}
+function flushPendingDeletes(): void {
+  for (const paperId of Array.from(pendingDeletes.keys())) void commitDelete(paperId);
+}
+// The undo window cannot survive the page, so an unloading document commits
+// everything still pending with a request that outlives it. Only a real unload
+// counts: a Cmd-Tab away hides the document without ending it, and committing
+// there would leave an Undo button on screen that no longer undoes anything.
+function flushPendingDeletesOnUnload(): void {
+  for (const [paperId, timer] of pendingDeletes) {
+    clearTimeout(timer);
+    void fetch("/papers/" + encodeURIComponent(paperId), { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+  pendingDeletes.clear();
 }
 function requestFocus(paperId: string, meta?: PaperSummary): void {
   if (paperId === focusedId) {
     closeOverlays();
     return;
   }
-  const st = focusedId ? chats.get(focusedId) : null;
-  if (
-    st &&
-    st.streaming &&
-    !window.confirm("A chat answer is still streaming for the focused paper. Switch anyway and stop it?")
-  ) {
-    return;
-  }
-  if (st && st.streaming && st.controller) st.controller.abort();
+  // Switching mid-stream stops the stream rather than asking: the partial answer
+  // settles into the transcript, so nothing is lost.
+  if (focusedId && paperChat?.abortStream(focusedId)) toast("Stopped the previous answer.");
   focusPaper(paperId, meta);
 }
 async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
+  flushPendingDeletes(); // navigating away supersedes the undo window
   focusedId = paperId;
   try {
     localStorage.setItem("sciquery.read.paper", paperId);
@@ -622,37 +864,55 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
   const title = $("reader-title");
   title.textContent = (meta && meta.title) || paperId;
   title.classList.add("focused");
-  if (!meta || !meta.title) {
-    api("/papers/" + encodeURIComponent(paperId))
-      .then((value: unknown) => {
-        const p = parsePaper(value);
-        if (!p) return;
-        if (focusedId === paperId) {
-          title.textContent = p.title || paperId;
-        }
-      })
-      .catch(() => {});
-  }
-  swapChat(paperId);
-  hydrateChat(paperId);
+  // The list carries reading state for every row it drew; a paper reached from
+  // anywhere else (a drawer, the graph, a fresh upload) has none, and guessing
+  // "unread" there would restart a paper that was already finished.
+  const readAt = readingWriteClock;
+  const detail: Promise<unknown> | null =
+    !meta || !meta.title || !readingStates.has(paperId)
+      ? api("/papers/" + encodeURIComponent(paperId)).catch(() => null)
+      : null;
+  void detail?.then((value: unknown) => {
+    absorbReadingState(value, readAt);
+    const p = parsePaper(value);
+    if (p && focusedId === paperId) title.textContent = p.title || paperId;
+  });
+  withPaperChat((panel) => {
+    panel.show(paperId);
+    void panel.hydrate(paperId);
+  });
+  focusOutline(paperId);
+  focusHighlights(paperId);
   await loadPdf(paperId);
+  await detail;
+  if (focusedId === paperId) beginReading(paperId);
 }
-function swapChat(paperId: string): void {
-  const log = $("chat-log");
-  closeHistoryMenu();
-  log.replaceChildren(chatState(paperId).dom);
-  updateChatHeader(paperId);
-  log.scrollTop = log.scrollHeight;
+// Opening a paper is the gesture that starts it. The resume offer only exists
+// where it can be acted on — the pages have to be built for a jump to land.
+function beginReading(paperId: string): void {
+  const state = readingOf(paperId);
+  if (state.status === "unread") patchReading(paperId, { status: "reading" });
+  const page = state.lastPage;
+  if (!page || page <= 1 || !pageWrappers.length) return;
+  jumpToPage(page);
+  toast("Picked up at page " + page + ".", {
+    label: "Start from the beginning",
+    run: () => {
+      jumpToPage(1);
+      patchReading(paperId, { lastPage: 1 });
+    },
+  });
 }
-// Reflect the current paper's state in the panel header: the "New" button
-// only matters when there is something to clear, the history menu only when
-// there are past conversations.
-function updateChatHeader(paperId: string): void {
-  const st = chats.get(paperId);
-  const hasTurns = !!(st && st.dom.querySelector(".turn"));
-  $("chat-clear").hidden = !hasTurns;
-  const convs = (st && st.conversations) || [];
-  $("chat-history").hidden = convs.length === 0;
+// Where the reader got to, recorded a beat after they stop moving — scrolling
+// past forty pages is one position, not forty. The paper and the page are read
+// when the scroll happens, not when the write fires: a switch inside the window
+// drops the write rather than stamping the outgoing paper's page onto the
+// incoming one, which would clobber its own stored resume point.
+const writeLastPage = debounce((paperId: string, page: number) => {
+  if (paperId === pdfPaperId) patchReading(paperId, { lastPage: page });
+}, 2000);
+function rememberPage(): void {
+  if (pdfPaperId && pdfDoc) writeLastPage(pdfPaperId, currentPage());
 }
 // =====================================================================
 // PDF viewer
@@ -700,7 +960,7 @@ function readerState(html: string): HTMLElement {
 }
 async function loadPdf(paperId: string): Promise<void> {
   clearViewer();
-  readerState('<span class="mono" style="color:var(--muted);font-size:12px">▸ opening the pdf…</span>');
+  readerState(busyLine("opening the pdf…"));
   let lib: PdfJsModule;
   try {
     lib = await ensurePdfjs();
@@ -799,6 +1059,27 @@ function onIntersect(entries: IntersectionObserverEntry[]): void {
     if (entry.isIntersecting && entry.target instanceof HTMLDivElement) renderPage(entry.target as PageWrapper);
   }
 }
+// A cancelled render is zoom churn, not a failure — only a real one earns the
+// inline retry state.
+function renderCancelled(error: unknown): boolean {
+  const name = record(error)?.name;
+  return name === "RenderingCancelledException" || name === "AbortError";
+}
+// The page keeps its slot in the scroll and offers to try again.
+function pageFailed(wrapper: PageWrapper): void {
+  wrapper.__rendered = false;
+  wrapper.querySelector(".page-fail")?.remove();
+  const box = el(
+    '<div class="page-fail"><span class="mono">page ' +
+      wrapper.__page +
+      ' failed to render</span><button type="button" class="retry">retry</button></div>',
+  );
+  box.querySelector<HTMLButtonElement>(".retry")?.addEventListener("click", () => {
+    box.remove();
+    void renderPage(wrapper);
+  });
+  wrapper.appendChild(box);
+}
 async function renderPage(wrapper: PageWrapper): Promise<void> {
   if (wrapper.__rendered || !pdfDoc) return;
   wrapper.__rendered = true;
@@ -807,7 +1088,8 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
   let page: PdfPage;
   try {
     page = await pdfDoc.getPage(n);
-  } catch {
+  } catch (error) {
+    if (seq === renderSeq && !renderCancelled(error)) pageFailed(wrapper);
     return;
   }
   if (seq !== renderSeq) return;
@@ -831,13 +1113,20 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
   renderTasks.add(task);
   try {
     await task.promise;
-  } catch {
-    return; // cancelled (zoom churn) or failed — either way, drop this page
+  } catch (error) {
+    if (seq === renderSeq && !renderCancelled(error)) pageFailed(wrapper);
+    return;
   } finally {
     renderTasks.delete(task);
   }
   if (seq !== renderSeq) return;
+  // Swap: the stale, CSS-stretched canvas a zoom left behind only disappears
+  // once its sharp replacement is in the DOM, so the page never goes blank.
+  const stale = wrapper.querySelector("canvas");
   wrapper.appendChild(canvas);
+  stale?.remove();
+  wrapper.querySelector(".page-fail")?.remove();
+  wrapper.classList.remove("layer-failed");
   // Link annotations: citations, cross-references, external URLs. Rebuilt with
   // the page, so zoom and resize never leave a stale hitbox behind.
   const doc = pdfDoc;
@@ -847,7 +1136,8 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
       if (seq !== renderSeq) return;
       if (links) wrapper.appendChild(links);
     } catch {
-      /* links unavailable; the page still renders */
+      // Links unavailable; the page image still reads. Marked, not surfaced.
+      wrapper.classList.add("layer-failed");
     }
   }
   // Text layer for selection.
@@ -863,19 +1153,76 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
     await layer.render();
     if (seq !== renderSeq) return;
     wrapper.appendChild(textDiv);
+    // Marks are anchored to spans in the layer that just landed, so they are
+    // painted here and thrown away with it on the next zoom.
+    paintPageHighlights(wrapper);
   } catch {
-    /* selection unavailable; the page still renders */
+    // Selection unavailable; the page image still reads. Marked, not surfaced.
+    wrapper.classList.add("layer-failed");
   }
+}
+// Zoom in two beats. First every wrapper — and whatever canvas it already
+// holds — is restyled to the new size, so the pages resize under the cursor
+// with no repaint at all. Then the visible ones re-render sharp and swap in.
+// Blurry-then-sharp; never blank-then-sharp.
+function stretchPages(ratio: number): void {
+  for (const wrapper of pageWrappers) {
+    const width = Math.round(Number.parseFloat(wrapper.style.width) * ratio);
+    const height = Math.round(Number.parseFloat(wrapper.style.height) * ratio);
+    wrapper.style.width = width + "px";
+    wrapper.style.height = height + "px";
+    const canvas = wrapper.querySelector("canvas");
+    if (canvas) {
+      canvas.style.width = width + "px";
+      canvas.style.height = height + "px";
+    }
+    // Hitboxes, selection rects and highlight marks do not survive a stretch,
+    // so drop them now; renderPage rebuilds all three at the new scale.
+    wrapper.querySelector(".linkLayer")?.remove();
+    wrapper.querySelector(".textLayer")?.remove();
+    wrapper.querySelector(".highlightLayer")?.remove();
+  }
+}
+// Re-observing the same wrappers replays an initial intersection entry for
+// each, which is what puts the visible pages at the front of the render queue.
+function requeuePages(): void {
+  const seq = ++renderSeq;
+  cancelRenderTasks();
+  const scrollEl = $("pdf-scroll");
+  // Same 600px lookahead the observer uses, so "worth keeping" and "about to
+  // be re-rendered" describe the same set of pages.
+  const top = scrollEl.scrollTop - 600;
+  const bottom = scrollEl.scrollTop + scrollEl.clientHeight + 600;
+  // Only the pages near the viewport are worth keeping a stale bitmap for; the
+  // rest go back to being plain placeholders. Collected first, removed after,
+  // so measuring hundreds of pages never interleaves reads with writes.
+  const drop: Element[] = [];
+  for (const wrapper of pageWrappers) {
+    wrapper.__rendered = false;
+    wrapper.__seq = seq;
+    if (wrapper.offsetTop + wrapper.offsetHeight < top || wrapper.offsetTop > bottom) {
+      const canvas = wrapper.querySelector("canvas");
+      if (canvas) drop.push(canvas);
+    }
+  }
+  for (const canvas of drop) canvas.remove();
+  if (!observer) return;
+  observer.disconnect();
+  for (const wrapper of pageWrappers) observer.observe(wrapper);
 }
 function rescale(newScale: number, keepFit: boolean): void {
   if (!pdfDoc) return;
-  currentScale = Math.min(3, Math.max(0.3, newScale));
   fitMode = !!keepFit;
+  const scale = Math.min(3, Math.max(0.3, newScale));
+  const ratio = scale / currentScale;
+  if (Math.abs(ratio - 1) < 0.001) return; // a fit that changes nothing
+  currentScale = scale;
   const scrollEl = $("pdf-scroll");
   const anchor = currentPage();
-  buildPages();
+  stretchPages(ratio);
   const target = pageWrappers[anchor - 1];
   if (target) scrollEl.scrollTop = target.offsetTop - 18;
+  requeuePages();
 }
 function currentPage(): number {
   const scrollEl = $("pdf-scroll");
@@ -914,597 +1261,106 @@ async function jumpToDestination(target: LinkTarget): Promise<void> {
   jumpToPage(target.page, offset);
 }
 // =====================================================================
-// Chat
+// Section outline
 // =====================================================================
-function stageStatus(wl: Worklog, data: SseData): void {
-  const knownStage =
-    data.stage && data.stage in STAGE_LABELS ? STAGE_LABELS[data.stage as keyof typeof STAGE_LABELS] : undefined;
-  wl.status(data.message || knownStage || data.stage || "working");
+// The chunk list read as a table of contents: consecutive chunks sharing a
+// section are one entry, and the entry's page is the first one it covers.
+export interface OutlineEntry {
+  name: string;
+  page: number | null;
+  unlabeled: boolean;
 }
-function passageDetail(items: Array<Citation | CorpusItem> = []): HTMLElement {
-  const box = el("<span></span>");
-  for (const it of items.filter((item): item is Citation => !("title" in item)).slice(0, 6)) {
-    const loc =
-      "p. " +
-      (it.page_start ?? "?") +
-      (it.page_end && it.page_end !== it.page_start ? "–" + it.page_end : "") +
-      (it.section ? " · " + it.section : "");
-    const row = el(
-      '<button type="button" class="passage-row"><span class="p-loc">' +
-        esc(loc) +
-        "</span>" +
-        esc(String(it.snippet || "").slice(0, 160)) +
-        "</button>",
-    );
-    row.addEventListener("click", () => {
-      if (it.page_start) jumpToPage(it.page_start);
-    });
-    box.appendChild(row);
-  }
-  return box;
+function sectionName(item: Record<string, unknown>): string | null {
+  const raw = item.section_name ?? item.section;
+  const name = typeof raw === "string" ? raw.trim() : "";
+  return name || null;
 }
-function corpusDetail(items: Array<Citation | CorpusItem> = []): HTMLElement {
-  const box = el("<span></span>");
-  for (const it of items.filter((item): item is CorpusItem => "title" in item).slice(0, 5)) {
-    const card = el(
-      '<span class="corpus-card"><span class="cc-title">' +
-        esc(it.title || it.paper_id) +
-        "</span>" +
-        '<span class="cc-sub">' +
-        esc([authorsLine(it.authors, 2), it.year].filter(Boolean).join(" · ")) +
-        (typeof it.score === "number" ? ' · <span class="mono">' + it.score.toFixed(3) + "</span>" : "") +
-        "</span></span>",
-    );
-    const open = el('<button type="button" class="cc-open">Open in reader</button>');
-    open.addEventListener("click", () => requestFocus(it.paper_id));
-    card.appendChild(open);
-    box.appendChild(card);
-  }
-  return box;
-}
-// Extract the `[S#]` citation markers referenced in a chat answer's text.
-function markerSet(text: string): Set<string> {
-  return new Set(
-    Array.from(text.matchAll(/\[(S\d+)\]/g), (m) => m[1]).filter((marker): marker is string => marker !== undefined),
-  );
-}
-// Filter citation/source items down to those whose marker (or legacy
-// source_id) key is actually referenced by `text`'s [S#] markers.
-function citationsFor(text: string, items: Citation[] = []): Citation[] {
-  const markers = markerSet(text);
-  return items.filter((c) => {
-    const marker = c.marker || c.source_id;
-    return marker !== undefined && markers.has(marker);
-  });
-}
-// `target` lets a finished answer replace the live streaming element in place,
-// so the citation-resolved render settles into the text the reader is already
-// looking at instead of tearing it down and appending a fresh copy.
-function renderChatAnswer(
-  turn: ChatTurn,
-  data: { text: string; citations?: Citation[]; sources?: Citation[] },
-  target?: HTMLDivElement | null,
-): void {
-  const citations = citationsFor(data.text, data.citations || data.sources);
-  const byMarker = new Map(
-    citations.flatMap((c) => {
-      const marker = c.marker || c.source_id;
-      return marker ? [[marker, c] as const] : [];
-    }),
-  );
-  const ans = target || el<HTMLDivElement>('<div class="turn-a"></div>');
-  ans.classList.remove("streaming");
-  ans.innerHTML = renderMarkdown(data.text, { validMarker: (marker: string) => byMarker.has(marker) });
-  ans.querySelectorAll<HTMLElement>(".cite[data-marker]").forEach((chip) => {
-    const marker = chip.dataset.marker;
-    const cit = marker ? byMarker.get(marker) : undefined;
-    if (!cit) return;
-    const inPaper = !cit.paper_id || cit.paper_id === pdfPaperId;
-    if (!inPaper) chip.classList.add("xref");
-    if (cit.quote) chip.title = "“" + cit.quote + "”";
-    chip.addEventListener("click", () => {
-      if (inPaper && cit.page_start) jumpToPage(cit.page_start);
-      else if (!inPaper && cit.paper_id) openPaperDrawer(cit.paper_id);
-    });
-  });
-  if (!target) turn.appendChild(ans);
-}
-function chatError(turn: ChatTurn, message: string, onRetry: () => void): void {
-  const box = el(
-    '<div class="turn-err">' + esc(message) + '<br><button type="button" class="retry">Try again</button></div>',
-  );
-  box.querySelector<HTMLElement>(".retry")?.addEventListener("click", () => {
-    box.remove();
-    onRetry();
-  });
-  turn.appendChild(box);
-}
-function friendlyStreamError(e: unknown): string {
-  if (e instanceof ApiError && e.status === 404) {
-    return "Chat isn't available on this server yet — the /chat/stream endpoint hasn't been deployed. The reader and library still work.";
-  }
-  if (e instanceof DOMException && e.name === "AbortError") return "Stopped.";
-  return "The stream broke: " + errorMessage(e);
-}
-// =====================================================================
-// Persistent conversations
-// =====================================================================
-// A stored assistant message keeps `sources` (each with a `source_id`
-// marker); reshape them into the citation form renderChatAnswer expects.
-function citationsFromSources(sources: Citation[] | undefined, text: string): Citation[] {
-  if (!Array.isArray(sources)) return [];
-  return citationsFor(text, sources).map((s) => ({
-    marker: s.marker || s.source_id,
-    chunk_id: s.chunk_id,
-    paper_id: s.paper_id,
-    page_start: s.page_start,
-    page_end: s.page_end,
-    quote: s.quote || (s.text ? String(s.text).slice(0, 200) : undefined),
-  }));
-}
-// Render a stored steps_summary as the quiet, collapsed marginalia a finished
-// live worklog leaves behind.
-function renderStoredSteps(turn: ChatTurn, steps: StoredStep[] = []): void {
-  const rows = [];
-  let pending = null;
-  for (const s of steps || []) {
-    if (!s) continue;
-    if (s.type === "tool_start") pending = { tool: s.tool, query: s.query, summary: null };
-    else if (s.type === "tool_result") {
-      rows.push({ tool: s.tool || (pending && pending.tool), query: pending && pending.query, summary: s.summary });
-      pending = null;
+export function outlineSections(value: unknown): OutlineEntry[] {
+  const entries: OutlineEntry[] = [];
+  let group: string | null | undefined;
+  for (const raw of Array.isArray(value) ? value : []) {
+    const item = record(raw);
+    if (!item) continue;
+    const name = sectionName(item);
+    const page = typeof item.page_start === "number" ? item.page_start : null;
+    const last = entries[entries.length - 1];
+    // Same section as the chunk before it: the entry already exists, and only
+    // borrows a page if the chunk that opened it had none.
+    if (last && name === group) {
+      last.page ??= page;
+      continue;
     }
+    group = name;
+    // Unlabeled chunks are usually the title block and abstract the section
+    // detector could not name; later ones are gaps in it.
+    entries.push({ name: name ?? (entries.length ? "unlabeled" : "front matter"), page, unlabeled: name === null });
   }
-  if (!rows.length) {
-    for (const s of steps || []) if (s && s.type === "tool_start") rows.push({ tool: s.tool, query: s.query });
-  }
-  const n = rows.length;
-  if (!n) return;
-  const wrap = el('<div class="worklog"></div>');
-  const det = el(
-    '<details class="marginalia"><summary>§ ' +
-      n +
-      " step" +
-      (n === 1 ? "" : "s") +
-      '</summary><div class="marginalia-steps"></div></details>',
-  );
-  const stepsEl = det.querySelector<HTMLElement>(".marginalia-steps");
-  if (!stepsEl) return;
-  for (const r of rows) {
-    const label =
-      r.summary ||
-      (r.query
-        ? (r.tool === "search_corpus" ? "searched the corpus for " : "searched this paper for ") + "“" + r.query + "”"
-        : (r.tool || "tool") + " completed");
-    stepsEl.appendChild(el('<div class="marginalia-step">▸ ' + esc(label) + "</div>"));
-  }
-  wrap.appendChild(det);
-  turn.appendChild(wrap);
+  return entries;
 }
-// Rebuild the panel from a stored transcript (ordered user/assistant messages).
-function renderTranscript(paperId: string, messages: StoredMessage[]): void {
-  const st = chatState(paperId);
-  st.dom.innerHTML = "";
-  if (!messages || !messages.length) {
-    st.dom.appendChild(emptyState());
+const outlines = new Map<string, OutlineEntry[]>();
+let outlineOpen = false;
+let outlineToken = 0; // drops a fetch whose paper is no longer focused
+function renderOutline(entries: OutlineEntry[]): void {
+  const body = $("outline-body");
+  body.innerHTML = "";
+  if (!entries.length) {
+    body.appendChild(el('<div class="state-quiet">No sections were detected in this paper.</div>'));
     return;
   }
-  let turn: ChatTurn | null = null;
-  for (const m of messages) {
-    if (m.role === "user") {
-      turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(m.text) + "</div></div>");
-      st.dom.appendChild(turn);
-    } else if (m.role === "assistant") {
-      if (!turn) {
-        turn = el<ChatTurn>('<div class="turn"></div>');
-        st.dom.appendChild(turn);
-      }
-      if (Array.isArray(m.steps_summary) && m.steps_summary.length) renderStoredSteps(turn, m.steps_summary);
-      renderChatAnswer(turn, { text: m.text, citations: citationsFromSources(m.sources, m.text) });
-      turn = null;
-    }
-  }
-  if (focusedId === paperId) {
-    const log = $("chat-log");
-    log.scrollTop = log.scrollHeight;
-  }
-}
-function statelessFrom(messages: StoredMessage[]): ChatMessage[] {
-  return (messages || []).map((m) => ({ role: m.role, content: m.text }));
-}
-// On focus, load the paper's most recent conversation and render its
-// transcript. Runs once per paper; silently disables persistence if the
-// endpoints are absent (older backend).
-async function hydrateChat(paperId: string): Promise<void> {
-  if (persistent === false) return;
-  const st = chatState(paperId);
-  if (st.hydration) return st.hydration;
-  if (st.hydrated) return;
-  st.hydration = (async () => {
-    st.hydrated = true;
-    let convs: Conversation[];
-    try {
-      convs = parseConversations(await api<unknown>("/conversations?paper_id=" + encodeURIComponent(paperId)));
-    } catch (e) {
-      st.hydrated = false;
-      if (e instanceof ApiError && e.status === 404) persistent = false;
-      return;
-    }
-    persistent = true;
-    st.conversations = convs;
-    // Never clobber turns the user has already produced while we were fetching.
-    const hasTurns = !!st.dom.querySelector(".turn");
-    if (st.conversations.length && !hasTurns) {
-      const latest = st.conversations[0];
-      st.conversationId = latest.id;
-      let messages: StoredMessage[] | null;
-      try {
-        messages = parseStoredMessages(
-          await api<unknown>("/conversations/" + encodeURIComponent(latest.id) + "/messages"),
-        );
-      } catch {
-        messages = null;
-      }
-      if (messages) {
-        st.messages = statelessFrom(messages);
-        renderTranscript(paperId, messages);
-      }
-    }
-    if (focusedId === paperId) updateChatHeader(paperId);
-  })();
-  try {
-    await st.hydration;
-  } finally {
-    st.hydration = null;
-  }
-}
-// POST /conversations and mirror the result into st (conversationId +
-// optimistic conversations entry). On 404 (older, non-persistent backend)
-// sets `persistent = false` and returns null instead of throwing; other
-// errors rethrow for the caller.
-async function createConversation(paperId: string, st: ChatState): Promise<string | null> {
-  try {
-    const conv = parseCreatedConversation(
-      await api<unknown>("/conversations", { method: "POST", body: { paper_id: paperId } }),
-    );
-    persistent = true;
-    st.conversationId = conv.id;
-    st.conversations = [
-      { id: conv.id, paper_id: paperId, title: null, updated_at: new Date().toISOString() },
-      ...(st.conversations || []),
-    ];
-    return st.conversationId;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) {
-      persistent = false;
-      return null;
-    }
-    throw e;
-  }
-}
-// Ensure the focused paper has a conversation to post into. Returns the
-// conversation id, or null when running in stateless fallback mode.
-async function ensureConversation(paperId: string): Promise<string | null> {
-  if (persistent === false) return null;
-  const st = chatState(paperId);
-  if (st.hydration) await st.hydration;
-  else if (!st.hydrated) await hydrateChat(paperId);
-  if (persistent !== true) return null;
-  if (st.conversationId) return st.conversationId;
-  if (st.conversations && st.conversations.length) {
-    st.conversationId = st.conversations[0].id;
-    return st.conversationId;
-  }
-  try {
-    return await createConversation(paperId, st);
-  } catch {
-    return null; // transient error — the stateless form still works on a pi backend
-  }
-}
-async function loadConversation(paperId: string, convId: string): Promise<void> {
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("Wait for the current answer to finish.");
-    return;
-  }
-  let messages: StoredMessage[];
-  try {
-    messages = parseStoredMessages(await api<unknown>("/conversations/" + encodeURIComponent(convId) + "/messages"));
-  } catch {
-    toast("Could not open that conversation.");
-    return;
-  }
-  if (focusedId !== paperId) return;
-  st.conversationId = convId;
-  st.messages = statelessFrom(messages);
-  renderTranscript(paperId, messages || []);
-  updateChatHeader(paperId);
-}
-async function archiveConversation(paperId: string, convId: string): Promise<void> {
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("Wait for the current answer to finish.");
-    return;
-  }
-  try {
-    await api("/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
-  } catch {
-    toast("Could not archive that conversation.");
-    return;
-  }
-  st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-  if (st.conversationId === convId) {
-    if (st.conversations.length) await loadConversation(paperId, st.conversations[0].id);
-    else {
-      st.conversationId = null;
-      st.messages = [];
-      resetChatDom(st);
-    }
-  }
-  renderHistoryMenu(paperId);
-  updateChatHeader(paperId);
-}
-// ---------- history menu ----------
-function renderHistoryMenu(paperId: string): void {
-  const st = chatState(paperId);
-  const menu = $("chat-history-menu");
-  menu.innerHTML = "";
-  const convs = st.conversations || [];
-  if (!convs.length) {
-    menu.appendChild(el('<div class="empty">No past conversations.</div>'));
-    return;
-  }
-  for (const c of convs) {
-    const row = el('<div class="chat-hist-row"></div>');
-    const open = el(
-      '<button type="button" class="chat-hist-open" role="menuitem">' +
-        '<span class="sg-title">' +
-        esc(c.title || "New conversation") +
-        "</span>" +
-        '<span class="sg-sub">' +
-        esc(relTime(c.updated_at)) +
+  for (const entry of entries) {
+    const row = el<HTMLButtonElement>(
+      '<button type="button" class="outline-row"' +
+        (entry.unlabeled ? ' data-unlabeled="true"' : "") +
+        '><span class="ol-name">' +
+        esc(entry.name) +
+        '</span><span class="ol-page mono">' +
+        (entry.page === null ? "" : entry.page) +
         "</span></button>",
     );
-    if (c.id === st.conversationId) open.classList.add("active");
-    open.addEventListener("click", () => {
-      closeHistoryMenu();
-      loadConversation(paperId, c.id);
-    });
-    const del = el(
-      '<button type="button" class="chat-hist-del" title="Archive conversation" aria-label="Archive conversation">×</button>',
-    );
-    del.addEventListener("click", (e) => {
-      e.stopPropagation();
-      archiveConversation(paperId, c.id);
-    });
-    row.appendChild(open);
-    row.appendChild(del);
-    menu.appendChild(row);
+    const page = entry.page;
+    if (page === null) row.disabled = true;
+    else row.addEventListener("click", () => jumpToPage(page));
+    body.appendChild(row);
   }
 }
-function toggleHistoryMenu() {
-  const menu = $("chat-history-menu");
-  if (menu.hidden) {
-    if (!focusedId) return;
-    renderHistoryMenu(focusedId);
-    menu.hidden = false;
-    $("chat-history").setAttribute("aria-expanded", "true");
-  } else {
-    closeHistoryMenu();
-  }
-}
-function closeHistoryMenu() {
-  $("chat-history-menu").hidden = true;
-  $("chat-history").setAttribute("aria-expanded", "false");
-}
-// The "New" button: start a fresh conversation for the focused paper. The old
-// one stays in history. Falls back to an in-memory clear on older backends.
-async function startNewConversation() {
-  if (!focusedId) return;
-  const paperId = focusedId;
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("Wait for the current answer to finish.");
+async function loadOutline(paperId: string): Promise<void> {
+  const cached = outlines.get(paperId);
+  if (cached) {
+    renderOutline(cached);
     return;
   }
-  if (persistent === false) {
-    st.messages = [];
-    st.conversationId = null;
-    resetChatDom(st);
-    updateChatHeader(paperId);
-    return;
-  }
+  const token = ++outlineToken;
+  const body = $("outline-body");
+  body.innerHTML = busyLine("reading the sections…");
   try {
-    await createConversation(paperId, st);
-  } catch {
-    toast("Could not start a new conversation.");
-    return;
-  }
-  st.messages = [];
-  if (!persistent) st.conversationId = null;
-  if (focusedId !== paperId) return;
-  resetChatDom(st);
-  updateChatHeader(paperId);
-}
-async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
-  const st = chatState(paperId);
-  const log = $("chat-log");
-  const wl = new Worklog(turn);
-  st.streaming = true;
-  st.controller = new AbortController();
-  $<HTMLButtonElement>("chat-send").disabled = true;
-  let answered = false;
-  let streamError: unknown = null;
-  let streamingAnswer: HTMLDivElement | null = null;
-  // Deltas land far faster than the panel needs to repaint, so the raw markdown
-  // accumulates in a buffer and the answer is re-rendered from it once per
-  // frame. Re-rendering the whole buffer rather than appending text is what
-  // lets a heading or list item take its shape the moment its line completes.
-  let answerText = "";
-  let paintPending = false;
-  // Follow the newest text only while the reader is already at the bottom. If
-  // they scrolled up to re-read something, streaming must not yank them back.
-  const atBottom = (): boolean => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  const paintAnswer = (): void => {
-    paintPending = false;
-    if (!streamingAnswer) return;
-    const follow = atBottom();
-    streamingAnswer.innerHTML = renderMarkdown(answerText);
-    if (follow) log.scrollTop = log.scrollHeight;
-  };
-  const schedulePaint = (): void => {
-    if (paintPending) return;
-    paintPending = true;
-    requestAnimationFrame(paintAnswer);
-  };
-  const convId = turn.__conv || null;
-  const body: JsonValue = convId
-    ? { conversation_id: convId, message: turn.__msg || "" }
-    : {
-        paper_id: paperId,
-        messages: st.messages.map((message) => ({ role: message.role, content: message.content })),
-        top_k: 8,
-      };
-  try {
-    await sseStream<unknown>(
-      "/chat/stream",
-      body,
-      (event, value) => {
-        const data = parseSseData(value);
-        if (event === "status") stageStatus(wl, data);
-        else if (event === "tool_start") {
-          wl.status(
-            (data.tool === "search_corpus" ? "searching the corpus for " : "searching this paper for ") +
-              "“" +
-              (data.query || "") +
-              "”",
-          );
-        } else if (event === "tool_result") {
-          const n = (data.items || []).length;
-          const summary =
-            data.summary ||
-            (data.tool === "search_corpus"
-              ? "searched the corpus for “" + (data.query || "") + "” — " + n + " papers"
-              : "searched this paper for “" + (data.query || "") + "” — " + n + " passages");
-          wl.step(summary, data.tool === "search_corpus" ? corpusDetail(data.items) : passageDetail(data.items));
-        } else if (event === "answer_delta") {
-          wl.status("drafting an answer");
-          if (!streamingAnswer) {
-            streamingAnswer = el<HTMLDivElement>('<div class="turn-a streaming"></div>');
-            turn.appendChild(streamingAnswer);
-          }
-          answerText += data.text || "";
-          schedulePaint();
-        } else if (event === "answer") {
-          if (typeof data.text !== "string") {
-            // Malformed payload (api.js degrades unparseable JSON to {raw});
-            // never present it as an empty successful answer.
-            streamingAnswer?.remove();
-            streamingAnswer = null;
-            streamError = new Error("The server sent a malformed answer payload.");
-          } else {
-            answered = true;
-            if (!convId) st.messages.push({ role: "assistant", content: data.text });
-            const follow = atBottom();
-            // Settle the streamed text in place: same element, now re-rendered
-            // with the citations resolved and its chips wired up.
-            renderChatAnswer(
-              turn,
-              { text: data.text, citations: data.citations, sources: data.sources },
-              streamingAnswer,
-            );
-            streamingAnswer = null;
-            if (follow) log.scrollTop = log.scrollHeight;
-          }
-        } else if (event === "error") {
-          streamingAnswer?.remove();
-          streamingAnswer = null;
-          streamError = new Error(data.message || "The server reported an error.");
-        }
-      },
-      st.controller.signal,
-    );
-  } catch (e) {
-    streamError = e;
-  }
-  st.streaming = false;
-  st.controller = null;
-  // A stopped turn keeps whatever text arrived, but as settled prose: drop the
-  // live class so its unresolved citation chips stop inviting a click.
-  turn.querySelector(".turn-a.streaming")?.classList.remove("streaming");
-  const followEnd = atBottom();
-  $<HTMLButtonElement>("chat-send").disabled = false;
-  if (answered && !streamError) {
-    wl.done();
-  } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError && streamError.status === 404) {
-    // This conversation was archived or deleted in another tab. Create a fresh
-    // one and retry once without disabling persistence globally.
-    wl.destroy();
-    turn.__retried = true;
-    st.conversationId = null;
-    st.conversations = (st.conversations || []).filter((c) => c.id !== convId);
-    turn.__conv = await ensureConversation(paperId);
-    return runChatTurn(paperId, turn);
-  } else if (
-    convId &&
-    !answered &&
-    !turn.__retried &&
-    streamError instanceof ApiError &&
-    streamError.status === 400 &&
-    streamError.message.includes("Persistent conversations require pi chat")
-  ) {
-    wl.destroy();
-    turn.__retried = true;
-    persistent = false;
-    turn.__conv = null;
-    st.conversationId = null;
-    return runChatTurn(paperId, turn);
-  } else {
-    wl.fail();
-    const msg = streamError ? friendlyStreamError(streamError) : "The stream ended without an answer.";
-    if (!(streamError instanceof DOMException && streamError.name === "AbortError")) {
-      chatError(turn, msg, () => runChatTurn(paperId, turn));
-    }
-  }
-  if (followEnd) log.scrollTop = log.scrollHeight;
-}
-async function sendChat() {
-  const input = $<HTMLTextAreaElement>("chat-input");
-  const text = input.value.trim();
-  if (!text || !focusedId) return;
-  const paperId = focusedId;
-  const st = chatState(paperId);
-  if (st.streaming) {
-    toast("An answer is still streaming — wait for it to finish.");
-    return;
-  }
-  st.streaming = true;
-  const empty = st.dom.querySelector(".chat-empty");
-  if (empty) empty.remove();
-  st.messages.push({ role: "user", content: text });
-  const turn = el<ChatTurn>('<div class="turn"><div class="turn-q">' + esc(text) + "</div></div>");
-  turn.__msg = text;
-  st.dom.appendChild(turn);
-  input.value = "";
-  autosize(input);
-  $<HTMLButtonElement>("chat-send").disabled = true;
-  $("chat-clear").hidden = false;
-  $("chat-log").scrollTop = $("chat-log").scrollHeight;
-  try {
-    turn.__conv = await ensureConversation(paperId);
-    if (focusedId !== paperId) return;
-    updateChatHeader(paperId);
-    await runChatTurn(paperId, turn);
-  } finally {
-    if (!st.controller) {
-      st.streaming = false;
-      $<HTMLButtonElement>("chat-send").disabled = false;
-    }
+    const entries = outlineSections(await api<unknown>("/papers/" + encodeURIComponent(paperId) + "/chunks"));
+    if (token !== outlineToken) return;
+    outlines.set(paperId, entries);
+    renderOutline(entries);
+  } catch (error) {
+    if (token !== outlineToken) return;
+    body.innerHTML = '<div class="state-quiet">Could not load the outline. ' + esc(errorMessage(error)) + "</div>";
   }
 }
-function autosize(ta: HTMLTextAreaElement): void {
-  ta.style.height = "auto";
-  ta.style.height = Math.min(120, ta.scrollHeight) + "px";
+// Off by default and per-session, not per-paper: a reader who wants the
+// structure of one paper usually wants it for the next one too. Opening it
+// narrows the viewer, so a fitted page is refitted to what is left.
+function setOutlineOpen(open: boolean): void {
+  outlineOpen = open;
+  $("outline").hidden = !open;
+  $("outline-toggle").setAttribute("aria-expanded", String(open));
+  if (open && focusedId) void loadOutline(focusedId);
+  if (pdfDoc && fitMode) rescale(fitScale(), true);
+}
+function focusOutline(paperId: string): void {
+  outlineToken += 1;
+  $("outline-toggle").hidden = false;
+  if (outlineOpen) void loadOutline(paperId);
+  else $("outline-body").innerHTML = "";
+}
+function forgetOutline(paperId: string): void {
+  outlines.delete(paperId);
+  if (outlineOpen && focusedId === paperId) void loadOutline(paperId);
 }
 // =====================================================================
 // Overlays (narrow widths)
@@ -1549,7 +1405,7 @@ export function openPaper(paperId: string): void {
 export function init() {
   $<HTMLInputElement>("lib-search").addEventListener(
     "input",
-    debounce(() => loadLibrary($<HTMLInputElement>("lib-search").value.trim()), 220),
+    debounce(() => loadLibrary(libraryQuery()), 220),
   );
   document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
     button.addEventListener("click", () => {
@@ -1558,33 +1414,26 @@ export function init() {
     });
   });
   updateSortButtons();
+  const filterChanged = debounce(() => {
+    updateFilterSummary();
+    void loadLibrary(libraryQuery());
+  }, 300);
+  for (const id of ["lib-year-min", "lib-year-max"]) $(id).addEventListener("input", filterChanged);
+  $("lib-reading").addEventListener("change", filterChanged);
   wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
     forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
+    // Re-ingesting rewrites the chunks the outline was built from, and moves the
+    // text every highlight is anchored in.
+    forgetOutline(data.paper_id);
+    forgetHighlights(data.paper_id);
     libraryLoaded = true;
-    loadLibrary($<HTMLInputElement>("lib-search").value.trim());
+    loadLibrary(libraryQuery());
     // Route through requestFocus so an in-flight chat stream is confirmed or
     // aborted, never orphaned. Same-paper uploads just reload the fresh PDF.
     if (data.paper_id === focusedId) loadPdf(data.paper_id);
     else requestFocus(data.paper_id);
   });
-  $("chat-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    sendChat();
-  });
-  $("chat-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendChat();
-    }
-  });
-  $("chat-input").addEventListener("input", (e) => {
-    if (e.target instanceof HTMLTextAreaElement) autosize(e.target);
-  });
-  $("chat-clear").addEventListener("click", () => startNewConversation());
-  $("chat-history").addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleHistoryMenu();
-  });
+  warmPaperChat();
   $("paper-edit-form").addEventListener("submit", (event) => {
     event.preventDefault();
     savePaperDetails();
@@ -1592,8 +1441,6 @@ export function init() {
   $("paper-edit-close").addEventListener("click", () => closePaperEditor());
   $("paper-edit-cancel").addEventListener("click", () => closePaperEditor());
   document.addEventListener("click", (e) => {
-    if (e.target instanceof Node && !$("chat-history-menu").hidden && !$("chat-history-wrap").contains(e.target))
-      closeHistoryMenu();
     if (e.target instanceof Node && openPaperMenu && !openPaperMenu.parentElement?.contains(e.target)) closePaperMenu();
   });
   document.addEventListener("focusin", (e) => {
@@ -1614,6 +1461,21 @@ export function init() {
       if (pdfDoc) $("page-ind").textContent = "p. " + currentPage() + " / " + pdfDoc.numPages;
     }, 80),
   );
+  $("pdf-scroll").addEventListener("scroll", rememberPage);
+  $("outline-toggle").addEventListener("click", () => setOutlineOpen(!outlineOpen));
+  $("outline-close").addEventListener("click", () => {
+    setOutlineOpen(false);
+    $("outline-toggle").focus();
+  });
+  // The highlights pane sits beside the outline and behaves like it: in flow,
+  // so opening it refits a fitted page rather than covering it.
+  initHighlights({
+    jumpToPage,
+    refit: () => {
+      if (pdfDoc && fitMode) rescale(fitScale(), true);
+    },
+    viewerPaper: () => pdfPaperId,
+  });
   // Library toggle: overlay at narrow widths, collapse-in-place at wide.
   const narrowMq = window.matchMedia("(max-width: 1099px)");
   $("lib-toggle").addEventListener("click", () => {
@@ -1637,11 +1499,19 @@ export function init() {
   };
   syncLibToggle();
   narrowMq.addEventListener("change", syncLibToggle);
-  $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
+  $("chat-toggle").addEventListener("click", () => {
+    withPaperChat(() => {}); // opening the panel is reason enough to have one
+    toggleOverlay("chat", "chat-toggle");
+  });
+  window.addEventListener("pagehide", flushPendingDeletesOnUnload);
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
 export function preloadLibrary(): Promise<PaperSummary[]> {
-  initialLibrary ??= api<unknown>(libraryPath("")).then(parsePapers);
+  const readAt = readingWriteClock;
+  initialLibrary ??= api<unknown>(libraryPath("")).then((listed) => {
+    absorbReadingState(listed, readAt);
+    return parsePapers(listed);
+  });
   return initialLibrary;
 }
 export function forgetPreloadedLibrary(): void {
@@ -1652,8 +1522,7 @@ export async function activate() {
   if (libraryLoaded) return;
   libraryLoaded = true;
   const list = $("lib-list");
-  list.innerHTML = "";
-  list.appendChild(el('<div class="lib-empty"><span class="spinner"></span>Opening the library…</div>'));
+  showLibrarySkeleton();
   const token = ++libToken;
   let papers: PaperSummary[] = [];
   try {
@@ -1661,8 +1530,7 @@ export async function activate() {
   } catch (e) {
     forgetPreloadedLibrary();
     if (token !== libToken) return;
-    list.innerHTML = "";
-    list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
+    libraryError(list, e);
     return;
   }
   forgetPreloadedLibrary();

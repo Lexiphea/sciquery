@@ -1,24 +1,26 @@
-// Drag-drop / file-pick PDF upload, with a per-stage ingestion progress bar
-// driven by the /ingest/upload/stream SSE events.
+// Drag-drop / file-pick PDF upload, with an ingestion stage checklist driven
+// entirely by the /ingest/upload/stream SSE events. Nothing here moves on a
+// timer: a stage only changes state when the server says so.
 import { sseStream } from "./api.js";
-import { el, statusLine } from "./dom.js";
+import { el, esc, statusLine } from "./dom.js";
 import type { UploadResult } from "./types.js";
 
-interface Stage {
-  label: string;
-  from: number;
-  to: number;
-  ms: number;
-}
+// The server emits these in order; `enriching` is conditional (settings +
+// whether the parsed metadata is enrichable), so a stage may be skipped.
+const STAGES: ReadonlyArray<readonly [string, string]> = [
+  ["parsing", "Parsing PDF"],
+  ["metadata", "Reading metadata"],
+  ["enriching", "Fetching metadata"],
+  ["storing", "Storing chunks"],
+  ["indexing", "Building search index"],
+];
 
-// `from`/`to` bound each stage's share of the bar; the fill jumps to `from` on
-// arrival and then creeps toward `to` over `ms` so a slow stage still reads as live.
-const STAGES: Record<string, Stage> = {
-  parsing: { label: "Parsing PDF…", from: 15, to: 60, ms: 12000 },
-  metadata: { label: "Extracting metadata…", from: 60, to: 68, ms: 2500 },
-  enriching: { label: "Fetching metadata…", from: 68, to: 76, ms: 5000 },
-  storing: { label: "Storing chunks…", from: 76, to: 83, ms: 3000 },
-  indexing: { label: "Building search index…", from: 83, to: 95, ms: 9000 },
+const MARKS: Record<string, string> = {
+  pending: "·",
+  active: "▸",
+  done: "✓",
+  skipped: "–",
+  failed: "✕",
 };
 
 function uploadResult(value: unknown): UploadResult | null {
@@ -34,31 +36,101 @@ function responseDetail(value: unknown): string | null {
     : null;
 }
 
-function stageOf(payload: unknown): Stage | null {
+function stageName(payload: unknown): string | null {
   if (!payload || typeof payload !== "object" || !("stage" in payload)) return null;
-  return typeof payload.stage === "string" ? STAGES[payload.stage] || null : null;
+  return typeof payload.stage === "string" ? payload.stage : null;
 }
 
-// The bar is a sibling of the status line because statusLine() rewrites the
-// status node wholesale on every stage label.
-function showProgress(status: HTMLElement): HTMLElement {
-  const bar = el(
-    '<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span class="progress-fill"></span></div>',
-  );
-  status.insertAdjacentElement("afterend", bar);
-  advance(bar, 5, 5, 0);
-  return bar;
-}
+// `aria-valuenow` counts stages the server has actually finished, so it never
+// claims progress that did not happen.
+class StageChecklist {
+  private root: HTMLElement;
+  private items = new Map<string, HTMLElement>();
+  private activeIndex = -1;
 
-function advance(bar: HTMLElement, from: number, to: number, ms: number): void {
-  const fill = bar.firstElementChild;
-  if (!(fill instanceof HTMLElement)) return;
-  fill.style.transition = "none";
-  fill.style.width = from + "%";
-  fill.getBoundingClientRect(); // commit the jump before starting the creep
-  fill.style.transition = "width " + ms + "ms linear";
-  fill.style.width = to + "%";
-  bar.setAttribute("aria-valuenow", String(from));
+  constructor(anchor: HTMLElement) {
+    this.root = el(
+      '<div class="stage-list" role="progressbar" aria-label="Ingestion progress" ' +
+        'aria-valuemin="0" aria-valuemax="' +
+        STAGES.length +
+        '" aria-valuenow="0"></div>',
+    );
+    for (const [key, label] of STAGES) {
+      const item = el(
+        '<div class="stage" data-stage="' +
+          key +
+          '" data-state="pending"><span class="stage-mark" aria-hidden="true">' +
+          MARKS.pending +
+          '</span><span class="stage-name">' +
+          esc(label) +
+          "</span></div>",
+      );
+      this.items.set(key, item);
+      this.root.appendChild(item);
+    }
+    anchor.insertAdjacentElement("afterend", this.root);
+  }
+
+  private setState(index: number, state: string): void {
+    const key = STAGES[index][0];
+    const item = this.items.get(key);
+    if (!item) return;
+    item.dataset.state = state;
+    const mark = item.querySelector<HTMLElement>(".stage-mark");
+    if (mark) mark.textContent = MARKS[state];
+  }
+
+  private syncValue(): void {
+    let done = 0;
+    for (const [key] of STAGES) if (this.items.get(key)?.dataset.state === "done") done += 1;
+    this.root.setAttribute("aria-valuenow", String(done));
+  }
+
+  // Arriving at a stage settles every earlier one: the previously active stage
+  // finished, and anything still pending before it was skipped by the server.
+  advance(stage: string): void {
+    const index = STAGES.findIndex(([key]) => key === stage);
+    if (index < 0 || index <= this.activeIndex) return;
+    for (let i = 0; i < index; i++) {
+      const state = this.items.get(STAGES[i][0])?.dataset.state;
+      if (state === "active") this.setState(i, "done");
+      else if (state === "pending") this.setState(i, "skipped");
+    }
+    this.setState(index, "active");
+    this.activeIndex = index;
+    this.root.setAttribute("aria-valuetext", STAGES[index][1] + " — step " + (index + 1) + " of " + STAGES.length);
+    this.syncValue();
+  }
+
+  finish(): void {
+    for (let i = 0; i < STAGES.length; i++) {
+      const state = this.items.get(STAGES[i][0])?.dataset.state;
+      if (state === "active") this.setState(i, "done");
+      else if (state === "pending") this.setState(i, "skipped");
+    }
+    this.activeIndex = STAGES.length;
+    this.root.removeAttribute("aria-valuetext");
+    this.syncValue();
+  }
+
+  // The failed stage keeps the detail inline; later stages stay pending because
+  // the server never reached them. A failure before any stage started (a plain
+  // HTTP error) has nothing honest to point at, so the checklist goes away.
+  fail(detail: string): void {
+    if (this.activeIndex < 0 || this.activeIndex >= STAGES.length) {
+      this.remove();
+      return;
+    }
+    this.setState(this.activeIndex, "failed");
+    const item = this.items.get(STAGES[this.activeIndex][0]);
+    item?.appendChild(el('<span class="stage-detail">' + esc(detail) + "</span>"));
+    this.root.removeAttribute("aria-valuetext");
+    this.syncValue();
+  }
+
+  remove(): void {
+    this.root.remove();
+  }
 }
 
 export function wireDropzone(
@@ -68,6 +140,7 @@ export function wireDropzone(
   onDone?: (result: UploadResult) => void,
 ): void {
   let dragDepth = 0;
+  let checklist: StageChecklist | null = null;
 
   async function upload(file?: File): Promise<void> {
     if (!file) return;
@@ -84,7 +157,10 @@ export function wireDropzone(
     zone.setAttribute("aria-busy", "true");
     input.disabled = true;
     statusLine(status, "Uploading " + file.name + "…");
-    const bar = showProgress(status);
+    // A failed checklist is left on screen; clear it when the next try starts.
+    checklist?.remove();
+    const stages = new StageChecklist(status);
+    checklist = stages;
     const body = new FormData();
     body.append("file", file, file.name);
     // Held on an object so the post-stream reads are not narrowed away by the
@@ -104,11 +180,8 @@ export function wireDropzone(
           body,
           (event: string, payload: unknown) => {
             if (event === "stage") {
-              const stage = stageOf(payload);
-              if (stage) {
-                statusLine(status, stage.label);
-                advance(bar, stage.from, stage.to, stage.ms);
-              }
+              const stage = stageName(payload);
+              if (stage) stages.advance(stage);
             } else if (event === "result") {
               received.result = uploadResult(payload);
               received.done = true;
@@ -129,15 +202,21 @@ export function wireDropzone(
       if (received.error) throw new Error(received.error);
       const data = received.result;
       if (!data) throw new Error("The server returned an invalid upload response.");
-      advance(bar, 100, 100, 0);
+      stages.finish();
       statusLine(status, "Added " + file.name + " · " + data.chunks + " searchable chunks", "success");
+      // Let the completed checklist paint before it goes away.
+      setTimeout(() => {
+        if (checklist === stages) {
+          stages.remove();
+          checklist = null;
+        }
+      }, 600);
       onDone?.(data);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
+      stages.fail(message);
       statusLine(status, "Upload failed: " + message, "error");
     } finally {
-      // Let the final frame paint before the bar goes away.
-      setTimeout(() => bar.remove(), 180);
       zone.classList.remove("uploading", "dragging");
       zone.removeAttribute("aria-busy");
       input.disabled = false;

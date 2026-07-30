@@ -26,9 +26,12 @@ from sciquery.api.routes import (
     chat,
     chat_tools,
     conversations,
+    digest,
     evaluate,
     graph,
+    highlights,
     ingest,
+    notes,
     papers,
     search,
     status,
@@ -40,13 +43,25 @@ from sciquery.errors import (
     code_for_status,
     problem_dict,
 )
+from sciquery.ingestion.digest import fetch_digest
 from sciquery.ingestion.jobs import sweep_stale_jobs
 from sciquery.ingestion.pipeline import process_paper_callback, rebuild_ingestion_indexes
 from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.logging import configure_logging
 
 # Routers mounted under both the unversioned legacy paths and the /v1 prefix.
-_VERSIONED_ROUTERS = (papers, search, graph, ingest, evaluate, chat, conversations)
+_VERSIONED_ROUTERS = (
+    papers,
+    highlights,
+    notes,
+    search,
+    graph,
+    ingest,
+    evaluate,
+    chat,
+    conversations,
+    digest,
+)
 
 
 def create_app(state: AppState | None = None) -> FastAPI:
@@ -178,6 +193,22 @@ def _register_error_handlers(app: FastAPI) -> None:
         )
 
 
+def _digest_runner(app_state: AppState) -> Callable[[], None] | None:
+    """The scheduler's digest tick, or None when the digest is off.
+
+    Refilling the review queue ingests nothing, so it is safe to run unattended
+    -- but it still takes both ``ingestion_scheduler_enabled`` (which gates the
+    scheduler itself) and ``digest_enabled``.
+    """
+    if not app_state.settings.digest_enabled:
+        return None
+
+    def run() -> None:
+        fetch_digest(app_state)
+
+    return run
+
+
 def _lifespan(app_state: AppState):
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -196,6 +227,8 @@ def _lifespan(app_state: AppState):
                 interval_seconds=app_state.settings.ingestion_scheduler_interval_seconds,
                 process_paper=process_paper_callback(app_state),
                 after_job=lambda: rebuild_ingestion_indexes(app_state),
+                digest_runner=_digest_runner(app_state),
+                digest_interval_seconds=app_state.settings.digest_interval_hours * 3600,
             )
             task = asyncio.create_task(scheduler.run_forever())
         try:

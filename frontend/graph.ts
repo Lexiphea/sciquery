@@ -12,8 +12,10 @@ import * as d3 from "d3";
 // round-trip. Depth and seed still refetch.
 import { api } from "./api.js";
 import { emit } from "./bus.js";
-import { $, authorsLine, debounce, el, esc, num, toast } from "./dom.js";
+import { $, authorsLine, busyLine, debounce, el, esc, num, skeleton } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
+import * as trace from "./trace.js";
+import { mountPaperTypeahead } from "./typeahead.js";
 
 interface GraphNode extends D3.SimulationNodeDatum {
   paper_id: string;
@@ -74,6 +76,7 @@ interface TabDefinition {
   label: string;
   rows: PanelRow[];
   cite?: boolean;
+  failed?: boolean; // the fetch behind this tab errored — not "nothing to show"
   empty: string;
 }
 interface CitationRecord {
@@ -120,6 +123,9 @@ interface GraphState {
   selected: string | null;
   focusId: string | null;
   neighbors: Set<string>;
+  pathChain: string[];
+  pathIds: Set<string>;
+  pathEdges: Set<string>;
   isolateCluster: number | null;
   hoverCluster: number | null;
   maxDeg: number;
@@ -162,6 +168,9 @@ const G: GraphState = {
   selected: null, // paper shown in the detail panel
   focusId: null, // node whose 1-hop neighbourhood is emphasised
   neighbors: new Set(),
+  pathChain: [], // the traced claim chain in full, corpus-wide
+  pathIds: new Set(), // the part of it on the current slice
+  pathEdges: new Set(), // its consecutive on-slice pairs, keyed order-independently
   isolateCluster: null,
   hoverCluster: null,
   maxDeg: 1,
@@ -219,11 +228,16 @@ function labelFor(d: GraphNode) {
 // =====================================================================
 // Setup
 // =====================================================================
+// Returns false when the graph cannot start, so callers stop rather than run
+// on into a render with no svg.
 function initGraph() {
-  if (G.inited) return;
+  if (G.inited) return true;
   if (typeof d3 === "undefined") {
-    toast("The graph library failed to load.");
-    return;
+    setStageState(
+      '<span class="big">The graph could not start.</span>' +
+        "<p>The graph library failed to load. Reload the page to try again — the reader and Ask views are unaffected.</p>",
+    );
+    return false;
   }
   G.svg = d3.select<SVGSVGElement, unknown>("#graph-svg");
   const defs = G.svg.append("defs");
@@ -247,6 +261,7 @@ function initGraph() {
   // not drown under edges and node labels.
   G.hullLabelG = G.zoomLayer.append("g").attr("class", "hull-labels k-mid");
   resize();
+  trackToolbarHeight();
   G.sim = d3
     .forceSimulation<GraphNode>()
     .force(
@@ -308,6 +323,7 @@ function initGraph() {
     }, 260);
   });
   G.inited = true;
+  return true;
 }
 // Same-cluster attraction: pull each node gently toward its cluster centroid
 // so topical papers gather.
@@ -335,6 +351,20 @@ function forceCluster(strength: number): D3.Force<GraphNode, GraphLink> {
   };
   return force;
 }
+// The truncation pill hangs just below the toolbar, which wraps to two or three
+// rows on a narrow stage — publish the toolbar's measured height so CSS can
+// place the pill under it instead of assuming a single row.
+function trackToolbarHeight() {
+  const stage = $("graph-stage");
+  const bar = document.querySelector<HTMLElement>(".graph-toolbar");
+  if (!bar) return;
+  const sync = () => {
+    stage.style.setProperty("--gt-h", bar.offsetHeight + "px");
+  };
+  sync();
+  if (typeof ResizeObserver === "function") new ResizeObserver(sync).observe(bar);
+  else window.addEventListener("resize", debounce(sync, 200));
+}
 function resize() {
   const r = $("graph-stage").getBoundingClientRect();
   if (r.width > 0) {
@@ -347,11 +377,20 @@ function resize() {
     G.sim.force("y", d3.forceY(G.h / 2).strength(0.05));
   }
 }
+// How far the fit may zoom *in*. A corpus-sized slice stops just above K_LOW
+// so the default framing reads as clusters + hubs rather than a wall of
+// labels; a small seeded neighbourhood has no wall to avoid, and under that cap
+// it sat as a speck in the middle of an empty stage — so sparse layouts are
+// allowed to fill the frame and name their nodes.
+function fitCap(n: number) {
+  if (n <= 12) return 2.2;
+  if (n <= 18) return 1.7;
+  if (n <= 45) return 1.15;
+  return 0.9;
+}
 // Frame the whole layout inside the (panel-aware) stage. Builds an absolute
 // transform from settled node positions — never composes with the current one,
-// so repeated reseeds can't drift the view. Cap the zoom-in at overview
-// altitude (just above K_LOW) so the default framing reads as clusters +
-// hubs, never a wall of labels — and a tiny graph can't balloon.
+// so repeated reseeds can't drift the view.
 function zoomToFit(padding = 48) {
   if (!G.active.length || !G.svg || !G.zoom) return;
   let minX = Infinity,
@@ -371,7 +410,7 @@ function zoomToFit(padding = 48) {
     bh = Math.max(1, maxY - minY);
   const availW = Math.max(1, G.w - padding * 2),
     availH = Math.max(1, G.h - padding * 2);
-  let k = Math.min(availW / bw, availH / bh, 0.9);
+  let k = Math.min(availW / bw, availH / bh, fitCap(G.active.length));
   k = Math.max(SCALE_EXTENT[0], Math.min(SCALE_EXTENT[1], k));
   const cx = (minX + maxX) / 2,
     cy = (minY + maxY) / 2;
@@ -455,7 +494,7 @@ async function loadGraph(opts: GraphLoadOptions = {}) {
   // clobber a seeded load that started first.
   G.loaded = true;
   const seed = "seed" in opts ? opts.seed : G.seed;
-  setStageState('<span class="whimsy">▸ building the graph…</span>');
+  setStageState(busyLine("building the graph…"));
   let data: GraphExploreResponse;
   try {
     data = await api<GraphExploreResponse>("/graph/explore" + params(seed));
@@ -546,6 +585,14 @@ function partition() {
     else {
       G.neighbors = neighborIds(G.focusId);
     }
+  }
+  // The chain is corpus-wide and the slice moves under it (filters, depth, a
+  // reseed), so re-derive the visible part here and tell the rail when it
+  // changed — silently dropping the highlight would leave the rail claiming one.
+  if (G.pathChain.length) {
+    const was = G.pathIds.size;
+    const shown = derivePath();
+    if (shown !== was) trace.chainVisibilityChanged(shown);
   }
   // A cluster isolate/hover whose members all dropped to the tray would dim the
   // whole graph with no on-screen chip to undo it — clear it automatically.
@@ -761,21 +808,24 @@ function drawHulls() {
     .merge(sel);
   if (fullGeometry) pathSel.attr("d", (d: HullFrame & { hull: [number, number][] }) => HULL_LINE(d.hull));
   // Hull labels: cluster terms + paper count, rendered near the centroid.
-  // Text and dim state are static per hull-set/emphasis-state, so they're
-  // only (re)bound on enter or a full-geometry pass — never every tick.
+  // Text and dim state are static per hull-set/emphasis-state, so they're only
+  // (re)bound on a full-geometry pass — never every tick. They can't be
+  // enter-only: the data key is the cluster id, which survives a reseed while
+  // its terms and member count change, so an update-selection hull would keep
+  // the previous slice's label.
   const lab = G.hullLabelG.selectAll<SVGGElement, HullFrame>("g.hlab").data(hulls, (d: HullFrame) => d.cluster);
   lab.exit().remove();
   const le = lab.enter().append("g").attr("class", "hlab");
-  le.append("text")
-    .attr("class", "hull-label terms")
-    .text((d: HullFrame) => G.clusterLabelMap.get(d.cluster) || "");
-  le.append("text")
-    .attr("class", "hull-label count")
-    .attr("dy", "1.2em")
-    .text((d: HullFrame) => d.n + " paper" + (d.n === 1 ? "" : "s"));
+  // --hl carries the cluster hue to the label ink (dark mode tints hull labels
+  // with it so they read apart from the neutral node labels).
+  le.style("--hl", (d: HullFrame) => "var(--cluster-" + clIdx(d.cluster) + ")");
+  le.append("text").attr("class", "hull-label terms");
+  le.append("text").attr("class", "hull-label count").attr("dy", "1.2em");
   const merged = le.merge(lab);
   merged.attr("transform", (d: HullFrame) => "translate(" + d.cx + "," + d.cy + ")");
   if (fullGeometry) {
+    merged.select("text.terms").text((d: HullFrame) => G.clusterLabelMap.get(d.cluster) || "");
+    merged.select("text.count").text((d: HullFrame) => d.n + " paper" + (d.n === 1 ? "" : "s"));
     // Keep dim state in sync with the current cluster hover/isolate.
     const hv = G.isolateCluster != null ? G.isolateCluster : G.hoverCluster;
     merged.classed("dim", (d: HullFrame) => hv != null && d.cluster !== hv);
@@ -829,7 +879,13 @@ function scheduleAltitude(fromZoom = false) {
 }
 // Placement priority when labels compete for screen space.
 const labPrio = (d: GraphNode) =>
-  d.paper_id === G.seed ? 0 : d.paper_id === G.selected ? 1 : G.focusId != null && G.neighbors.has(d.paper_id) ? 2 : 3;
+  d.paper_id === G.seed || G.pathIds.has(d.paper_id)
+    ? 0
+    : d.paper_id === G.selected
+      ? 1
+      : G.focusId != null && G.neighbors.has(d.paper_id)
+        ? 2
+        : 3;
 let lastAltBand: number | null = null;
 function updateAltitude(fromZoom = false) {
   if (!G.nodeSel) return;
@@ -855,6 +911,7 @@ function updateAltitude(fromZoom = false) {
   const wants = (d: GraphNode) =>
     d.paper_id === G.seed ||
     d.paper_id === G.selected ||
+    G.pathIds.has(d.paper_id) ||
     (G.focusId != null && G.neighbors.has(d.paper_id)) ||
     (d.__labRank != null && d.__labRank < cutoff);
   // Greedy screen-space declutter: place candidates in priority order and
@@ -868,6 +925,22 @@ function updateAltitude(fromZoom = false) {
   }
   cands.sort((a: GraphNode, b: GraphNode) => labPrio(a) - labPrio(b) || (a.__labRank || 0) - (b.__labRank || 0));
   const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+  // Below K_HIGH the hull labels carry the overview reading, so they own their
+  // patch of screen: seed the occupancy list with them and node labels yield
+  // instead of striking through them. Above it they are faint tags and don't.
+  if (k < K_HIGH) {
+    // Font sizes must track the .hull-label rules in app.css, which drop to
+    // 12/11px under @media (max-width: 640px) — reserving the desktop rect on
+    // a narrow stage over-suppresses node labels by a third.
+    const narrow = window.matchMedia("(max-width: 640px)").matches;
+    const hfs = k < K_LOW ? (narrow ? 12 : 16) : narrow ? 11 : 13;
+    for (const h of hullFrame) {
+      const chars = (G.clusterLabelMap.get(h.cluster) || "").length;
+      if (!chars) continue;
+      const w = chars * LABEL_EM * hfs;
+      placed.push({ x: t.applyX(h.cx) - w / 2, y: t.applyY(h.cy) - hfs, w, h: hfs * 2.6 });
+    }
+  }
   const vis = new Set<string>();
   for (const d of cands) {
     const w = (d.__labChars || 12) * LABEL_EM * LABEL_FS;
@@ -903,44 +976,55 @@ function neighborIds(id: string) {
   }
   return s;
 }
-// Recompute dim / focus classes from the current focus + cluster modes. Focus
-// wins over cluster hover/isolate when both are set. `skipAltitude` skips the
-// trailing label re-place: label placement depends on focus/selection, not
-// cluster dimming, so cluster-chip hover/isolate must not trigger the
-// O(n log n) declutter — only a focus change does.
+// Recompute dim / focus classes from the current chain, focus and cluster
+// modes. A traced chain leads — it is the thing just asked for — then focus,
+// then cluster hover/isolate. `skipAltitude` skips the trailing label re-place:
+// label placement depends on chain/focus/selection, not cluster dimming, so
+// cluster-chip hover/isolate must not trigger the O(n log n) declutter.
 function refreshEmphasis(skipAltitude = false) {
   if (!G.nodeSel) return;
+  const onPath = G.pathIds.size > 0;
   const foc = G.focusId,
     iso = G.isolateCluster,
     hov = G.hoverCluster;
-  const modeOn = foc != null || iso != null || hov != null;
+  const modeOn = onPath || foc != null || iso != null || hov != null;
+  // A chain is provenance: only the citation edge between two chain papers is
+  // part of it. A semantic edge over the same pair is a resemblance the trace
+  // never claimed, so it dims with everything else.
+  const pathEdge = (l: GraphLink) => l.type === "citation" && G.pathEdges.has(edgeKey(srcId(l), tgtId(l)));
   const nodeEmp = (n: GraphNode) =>
-    foc != null
-      ? n.paper_id === foc || G.neighbors.has(n.paper_id)
-      : iso != null
-        ? clusterOf(n) === iso
-        : hov != null
-          ? clusterOf(n) === hov
-          : true;
+    onPath
+      ? G.pathIds.has(n.paper_id)
+      : foc != null
+        ? n.paper_id === foc || G.neighbors.has(n.paper_id)
+        : iso != null
+          ? clusterOf(n) === iso
+          : hov != null
+            ? clusterOf(n) === hov
+            : true;
   const linkEmp = (l: GraphLink) => {
     const a = srcId(l),
       b = tgtId(l);
-    return foc != null
-      ? a === foc || b === foc
-      : iso != null
-        ? clOf(a) === iso && clOf(b) === iso
-        : hov != null
-          ? clOf(a) === hov && clOf(b) === hov
-          : true;
+    return onPath
+      ? pathEdge(l)
+      : foc != null
+        ? a === foc || b === foc
+        : iso != null
+          ? clOf(a) === iso && clOf(b) === iso
+          : hov != null
+            ? clOf(a) === hov && clOf(b) === hov
+            : true;
   };
   G.nodeSel
     .classed("dim", (n: GraphNode) => modeOn && !nodeEmp(n))
     .classed("selected", (n: GraphNode) => n.paper_id === G.selected)
+    .classed("path-node", (n: GraphNode) => G.pathIds.has(n.paper_id))
     .classed("focus-node", (n: GraphNode) => foc != null && n.paper_id === foc)
     .classed("focus-neighbor", (n: GraphNode) => foc != null && n.paper_id !== foc && G.neighbors.has(n.paper_id));
   if (G.linkSel) {
     G.linkSel
       .classed("dim", (l: GraphLink) => modeOn && !linkEmp(l))
+      .classed("path-edge", (l: GraphLink) => onPath && pathEdge(l))
       .classed("focus-edge", (l: GraphLink) => foc != null && (srcId(l) === foc || tgtId(l) === foc));
   }
   if (G.hullG) {
@@ -958,6 +1042,35 @@ function clearFocus() {
   G.focusId = null;
   G.neighbors = new Set();
   refreshEmphasis();
+}
+// =====================================================================
+// Claim chain on the canvas
+// =====================================================================
+// Edges are undirected as far as the render is concerned — a chain hop may run
+// against its citation — so the key ignores order.
+const edgeKey = (a: string, b: string) => (a < b ? a + "|" + b : b + "|" + a);
+// Reduce the traced chain to the part the current slice can actually show: its
+// on-slice papers, and the hops whose two ends are both there. Returns how many
+// of the chain's papers that is, which is what the rail states.
+function derivePath() {
+  G.pathIds = new Set(G.pathChain.filter((id) => G.activeIds.has(id)));
+  G.pathEdges = new Set();
+  for (let i = 0; i < G.pathChain.length - 1; i++) {
+    const a = G.pathChain[i],
+      b = G.pathChain[i + 1];
+    if (G.pathIds.has(a) && G.pathIds.has(b)) G.pathEdges.add(edgeKey(a, b));
+  }
+  return G.pathIds.size;
+}
+// Light up a traced chain. Trace endpoints are corpus-wide while the slice is an
+// ego graph, so the chain rarely lands whole — highlight the part that is here
+// and let the rail say how much that was, rather than re-fetching the graph to
+// fit the chain and moving the view out from under the reader.
+function highlightPath(ids: string[] | null) {
+  G.pathChain = ids && ids.length > 1 ? ids.slice() : [];
+  const shown = derivePath();
+  refreshEmphasis();
+  return shown;
 }
 // =====================================================================
 // Selection + detail panel
@@ -988,10 +1101,28 @@ function showInGraph(id: string, title?: string | null) {
   if (n && G.activeIds.has(id)) focusNode(n);
   else seedFrom(id, title);
 }
+// A chain card points at the canvas without taking the rail back from the
+// chain: pan to the paper when it is already on the map, travel there when it
+// is not (which may drop the chain highlight, honestly, along with the slice).
+function revealOnCanvas(id: string, title?: string | null) {
+  const n = G.byId.get(id);
+  if (n && G.activeIds.has(id)) panToNode(n);
+  else seedFrom(id, title);
+}
 function showPanel() {
+  trace.closePanel(); // one rail, one occupant
   $("graph-panel").hidden = false;
   $("view-graph").classList.add("panel-open");
   resize(); // stage shrank by the panel width — recompute centre for panToNode
+}
+// The chain rail opening or closing changes the stage width exactly as the
+// detail panel does; reclaimed space gets re-framed.
+function traceRailChanged(open: boolean) {
+  resize();
+  if (!open) {
+    G.fitPending = true;
+    if (G.sim) G.sim.alpha(0.2).restart();
+  }
 }
 function closePanel() {
   const wasOpen = !$("graph-panel").hidden;
@@ -1013,26 +1144,39 @@ function closePanel() {
 async function populatePanel(node: GraphNode) {
   const panel = $("graph-panel");
   const paperId = node.paper_id;
+  panel.setAttribute("aria-busy", "true");
   panel.innerHTML =
     '<div class="gp-head"><div class="gp-top"><h2 class="gp-title">' +
     esc(node.title || paperId) +
     '</h2><button type="button" class="tool-btn gp-close">Close</button></div>' +
-    '<div class="gp-sub">fetching the record…</div>' +
-    '<div class="gp-count mono"></div>' +
+    '<div class="gp-sub">' +
+    skeleton(["58%"]) +
+    "</div>" +
+    '<div class="gp-count mono">' +
+    skeleton(["34%"]) +
+    "</div>" +
     '<div class="gp-actions"></div></div>' +
     '<div class="gp-tabs" role="tablist"></div>' +
-    '<div class="gp-body"></div>';
+    '<div class="gp-body">' +
+    skeleton(["88%", "62%", "80%", "50%", "84%"]) +
+    "</div>";
   panel.querySelector<HTMLElement>(".gp-close")!.addEventListener("click", closePanel);
-  const [paper, citations, citedBy, neighbors] = await Promise.all([
-    api<PaperDetail>("/papers/" + encodeURIComponent(paperId)).catch(() => null),
-    api<CitationRecord[]>("/papers/" + encodeURIComponent(paperId) + "/citations").catch(() => []),
-    api<CitedByRecord[]>("/papers/" + encodeURIComponent(paperId) + "/cited-by").catch(() => []),
-    api<NeighborRecord[]>(
-      "/papers/" + encodeURIComponent(paperId) + "/neighbors?edge_types=SEMANTICALLY_SIMILAR_TO",
-    ).catch(() => null),
+  const retry = () => {
+    populatePanel(node);
+  };
+  // allSettled, not Promise.all with per-call .catch fallbacks: an empty tab and
+  // a tab whose fetch failed have to read differently (see renderTabs).
+  const [paperRes, citesRes, citedByRes, neighborsRes] = await Promise.allSettled([
+    api<PaperDetail>("/papers/" + encodeURIComponent(paperId)),
+    api<CitationRecord[]>("/papers/" + encodeURIComponent(paperId) + "/citations"),
+    api<CitedByRecord[]>("/papers/" + encodeURIComponent(paperId) + "/cited-by"),
+    api<NeighborRecord[]>("/papers/" + encodeURIComponent(paperId) + "/neighbors?edge_types=SEMANTICALLY_SIMILAR_TO"),
   ]);
   if (G.selected !== paperId || panel.hidden) return;
-  // Sub-line: authors · year.
+  panel.removeAttribute("aria-busy");
+  const paper = paperRes.status === "fulfilled" ? paperRes.value : null;
+  const neighbors = neighborsRes.status === "fulfilled" ? neighborsRes.value : null;
+  // Sub-line: authors · year, or the failure if the record never arrived.
   const sub = panel.querySelector<HTMLElement>(".gp-sub")!;
   const bits: string[] = [];
   if (paper) {
@@ -1040,19 +1184,36 @@ async function populatePanel(node: GraphNode) {
     if (who) bits.push(esc(who));
   }
   if ((paper && paper.year) || node.year) bits.push(esc((paper && paper.year) || node.year));
-  sub.innerHTML = bits.join(" · ") || "&nbsp;";
+  if (paperRes.status === "rejected") {
+    sub.textContent = "";
+    sub.appendChild(failNote(retry));
+  } else {
+    sub.innerHTML = bits.join(" · ") || "&nbsp;";
+  }
   // Build the three lists, keeping only rows with a usable title.
-  const cites = ((citations as CitationRecord[] | null) || [])
+  const cites = (citesRes.status === "fulfilled" ? citesRes.value || [] : [])
     .map((c): PanelRow => ({ id: c.cited_paper_id, title: citeTitle(c) || "", year: c.year, ctx: c.context_sentence }))
     .filter((r) => Boolean(r.title));
-  const citedby = ((citedBy as CitedByRecord[] | null) || [])
+  const citedby = (citedByRes.status === "fulfilled" ? citedByRes.value || [] : [])
     .map((c): PanelRow => ({ id: c.citing_paper_id, title: c.citing_title || c.citing_paper_id || "", year: c.year }))
     .filter((r) => Boolean(r.title));
   const similar = similarRows(paperId, neighbors);
+  const citesFailed = citesRes.status === "rejected";
+  const citedByFailed = citedByRes.status === "rejected";
+  // similarRows falls back to the loaded graph edges, so a failed neighbours
+  // fetch is only a failure when that fallback also found nothing.
+  const similarFailed = neighborsRes.status === "rejected" && !similar.length;
   // Count line derived from the same arrays the lists render — never the graph
-  // edge counts, so "0 refs but entries listed" can't happen.
+  // edge counts, so "0 refs but entries listed" can't happen. A failed list
+  // counts as unknown, not zero.
+  const shown = (failed: boolean, n: number) => (failed ? "—" : String(n));
   panel.querySelector<HTMLElement>(".gp-count")!.textContent =
-    cites.length + " cites · " + citedby.length + " cited by · " + similar.length + " similar";
+    shown(citesFailed, cites.length) +
+    " cites · " +
+    shown(citedByFailed, citedby.length) +
+    " cited by · " +
+    shown(similarFailed, similar.length) +
+    " similar";
   const actions = panel.querySelector<HTMLElement>(".gp-actions")!;
   const readBtn = el('<button type="button" class="btn primary">Open in reader</button>');
   readBtn.addEventListener("click", () => emit("open-reader", paperId));
@@ -1060,17 +1221,49 @@ async function populatePanel(node: GraphNode) {
   detailBtn.addEventListener("click", () => openPaperDrawer(paperId));
   actions.appendChild(readBtn);
   actions.appendChild(detailBtn);
-  renderTabs(panel, [
-    {
-      key: "cites",
-      label: "Cites",
-      rows: cites,
-      cite: true,
-      empty: "This paper's references. None resolved into the corpus.",
-    },
-    { key: "citedby", label: "Cited by", rows: citedby, empty: "No corpus paper cites this one yet." },
-    { key: "similar", label: "Similar", rows: similar, empty: "No semantic neighbours in this slice." },
-  ]);
+  // Claim trace: the label names whichever end of the chain this paper becomes,
+  // so the action is legible before it is pressed.
+  const seedNode = G.seed ? G.byId.get(G.seed) : null;
+  const action = trace.traceAction(
+    { id: paperId, title: node.title || paperId },
+    seedNode ? { id: seedNode.paper_id, title: seedNode.title || seedNode.paper_id } : null,
+  );
+  const traceBtn = el('<button type="button" class="btn ghost">' + esc(action.label) + "</button>");
+  traceBtn.addEventListener("click", action.run);
+  actions.appendChild(traceBtn);
+  renderTabs(
+    panel,
+    [
+      {
+        key: "cites",
+        label: "Cites",
+        rows: cites,
+        cite: true,
+        failed: citesFailed,
+        empty: "This paper's references. None resolved into the corpus.",
+      },
+      {
+        key: "citedby",
+        label: "Cited by",
+        rows: citedby,
+        failed: citedByFailed,
+        empty: "No corpus paper cites this one yet.",
+      },
+      {
+        key: "similar",
+        label: "Similar",
+        rows: similar,
+        failed: similarFailed,
+        empty: "No semantic neighbours in this slice.",
+      },
+    ],
+    retry,
+  );
+}
+function failNote(retry: () => void) {
+  const note = el('<div class="gp-fail mono">couldn\'t load — <button type="button">retry</button></div>');
+  note.querySelector<HTMLButtonElement>("button")!.addEventListener("click", retry);
+  return note;
 }
 function similarRows(paperId: string, neighbors: NeighborRecord[] | null) {
   let similar: PanelRow[] = [];
@@ -1108,7 +1301,7 @@ function citeTitle(c: CitationRecord): string | null {
   if (s.length > 400 || !/[A-Za-z]{3,}/.test(s)) return null;
   return s.length > 140 ? s.slice(0, 139) + "…" : s;
 }
-function renderTabs(panel: HTMLElement, defs: TabDefinition[]) {
+function renderTabs(panel: HTMLElement, defs: TabDefinition[], retry: () => void) {
   const tabsEl = panel.querySelector<HTMLElement>(".gp-tabs")!;
   const body = panel.querySelector<HTMLElement>(".gp-body")!;
   tabsEl.innerHTML = "";
@@ -1119,14 +1312,16 @@ function renderTabs(panel: HTMLElement, defs: TabDefinition[]) {
       '<button type="button" class="gp-tab" role="tab">' +
         esc(d.label) +
         ' <span class="count mono">' +
-        d.rows.length +
+        (d.failed ? "—" : d.rows.length) +
         "</span></button>",
     );
     btn.addEventListener("click", () => activateTab(d.key));
     tabsEl.appendChild(btn);
     btn.dataset.tab = d.key;
     const sec = el('<div class="gp-tabpanel" role="tabpanel" hidden></div>');
-    if (!d.rows.length) {
+    if (d.failed) {
+      sec.appendChild(failNote(retry));
+    } else if (!d.rows.length) {
       sec.appendChild(el('<div class="gp-none">' + esc(d.empty) + "</div>"));
     } else {
       for (const r of d.rows.slice(0, 40)) sec.appendChild(cardEl(r, !!d.cite));
@@ -1343,7 +1538,7 @@ function toggleEdge(kind: "cites" | "semantic") {
   else setStageState(null);
 }
 export function seedFrom(paperId: string, title?: string | null) {
-  initGraph();
+  if (!initGraph()) return;
   G.pendingTitle = title || null;
   $<HTMLInputElement>("graph-seed-input").value = title || "";
   G.isolateCluster = null;
@@ -1366,55 +1561,8 @@ function reseedAnimated(paperId: string, title?: string | null) {
       G.zoomLayer.transition().delay(60).duration(260).style("opacity", 1);
     });
 }
-function wireTypeahead() {
-  const input = $<HTMLInputElement>("graph-seed-input");
-  const box = $("graph-suggest");
-  let searchToken = 0; // discard out-of-order typeahead responses
-  const search = debounce(async () => {
-    const token = ++searchToken;
-    const q = input.value.trim();
-    if (!q) {
-      box.hidden = true;
-      box.innerHTML = "";
-      return;
-    }
-    let papers: GraphNode[];
-    try {
-      papers = await api<GraphNode[]>("/papers?limit=8&query=" + encodeURIComponent(q));
-    } catch {
-      return;
-    }
-    if (token !== searchToken) return;
-    box.innerHTML = "";
-    if (!papers || !papers.length) {
-      box.innerHTML = '<div class="sg-empty">No matching papers.</div>';
-      box.hidden = false;
-      return;
-    }
-    for (const p of papers) {
-      const sub = [authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ");
-      const b = el(
-        '<button type="button"><span class="sg-title">' +
-          esc(p.title || p.paper_id) +
-          "</span>" +
-          (sub ? '<span class="sg-sub">' + esc(sub) + "</span>" : "") +
-          "</button>",
-      );
-      b.addEventListener("click", () => {
-        box.hidden = true;
-        box.innerHTML = "";
-        seedFrom(p.paper_id, p.title);
-      });
-      box.appendChild(b);
-    }
-    box.hidden = false;
-  }, 220);
-  input.addEventListener("input", search);
-  document.addEventListener("click", (e: MouseEvent) => {
-    if (!box.hidden && e.target instanceof Node && !box.contains(e.target) && e.target !== input) box.hidden = true;
-  });
-}
 export function suggestOpen() {
+  if (trace.closeTraceSuggest()) return true;
   const box = $("graph-suggest");
   if (!box.hidden) {
     box.hidden = true;
@@ -1422,8 +1570,13 @@ export function suggestOpen() {
   }
   return false;
 }
-// Esc handler (app.js): clear focus and/or close the panel.
+// Esc handler (app.js), one layer per press, innermost first: the chain rail,
+// then the trace bar that produced it (the bar owns the rail — its toggle closes
+// both — so the rail unwinds first and the endpoints survive one press), then
+// the detail panel and any emphasis left behind.
 export function panelOpen() {
+  if (trace.closePanel()) return true;
+  if (trace.closeBar()) return true;
   // Esc teardown: also unwinds a cluster isolate even with no panel/focus open.
   if (!$("graph-panel").hidden || G.focusId != null || G.isolateCluster != null) {
     closePanel();
@@ -1472,7 +1625,17 @@ export function init() {
     closePanel();
     loadGraph({ seed: null });
   });
-  wireTypeahead();
+  mountPaperTypeahead({
+    input: $<HTMLInputElement>("graph-seed-input"),
+    box: $("graph-suggest"),
+    onPick: (paper) => seedFrom(paper.paper_id, paper.title),
+  });
+  trace.init({
+    highlightPath,
+    railChanged: traceRailChanged,
+    closeDetail: closePanel,
+    reveal: revealOnCanvas,
+  });
   // 'f' fits the view — but not while typing into the seed box.
   document.addEventListener("keydown", (e: KeyboardEvent) => {
     if ($("view-graph").hidden) return;
@@ -1493,7 +1656,7 @@ export function init() {
   );
 }
 export function activate() {
-  initGraph();
+  if (!initGraph()) return;
   requestAnimationFrame(() => {
     resize();
     if (!G.loaded) loadGraph({ seed: null });

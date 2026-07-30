@@ -62,19 +62,77 @@ export function debounce<TArgs extends unknown[]>(fn: (...args: TArgs) => void, 
   };
 }
 
+// The two loading idioms: skeleton() for content whose shape is already known,
+// busyLine() for a stage-like wait whose result has no shape yet.
+
+// Widths are CSS lengths, one per line, chosen to echo the real layout.
+export function skeleton(widths: string[]): string {
+  return (
+    '<div class="skeleton-block" aria-hidden="true">' +
+    widths.map((w) => '<span class="skeleton-line" style="width:' + w + '"></span>').join("") +
+    "</div>"
+  );
+}
+
+// `trailing` is markup placed after the verb — the Cancel affordance search
+// needs, and nothing heavier than that.
+export function busyLine(verb: string, trailing = ""): string {
+  return '<div class="busy-line"><span class="spinner"></span>' + esc(verb) + trailing + "</div>";
+}
+
+// A toast may carry one action — the undo affordance that lets a destructive
+// gesture skip its confirm dialog. Showing a new action toast retires the old
+// one, so the action must be idempotent from the caller's side. A plain toast
+// waits its turn instead, rather than taking the undo button off screen while
+// the window it belongs to is still open.
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-export function toast(msg: string): void {
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+let actionLive = false;
+let queuedPlain: { msg: string; ms: number } | null = null;
+export function dismissToast(): void {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = null;
+  actionLive = false;
   const node = $("toast");
-  node.textContent = msg;
+  node.classList.remove("show");
+  if (hideTimer) clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    hideTimer = null;
+    if (!node.classList.contains("show")) node.hidden = true;
+  }, 200);
+  const next = queuedPlain;
+  queuedPlain = null;
+  if (next) toast(next.msg, undefined, next.ms);
+}
+export function toast(msg: string, action?: ToastAction, ms = 3400): void {
+  if (actionLive && !action) {
+    queuedPlain = { msg, ms }; // shown as soon as the action toast retires
+    return;
+  }
+  if (hideTimer) clearTimeout(hideTimer); // never let a retiring toast hide this one
+  hideTimer = null;
+  const node = $("toast");
+  node.replaceChildren(el('<span class="toast-msg">' + esc(msg) + "</span>"));
+  node.classList.toggle("has-action", !!action);
+  if (action) {
+    const button = el<HTMLButtonElement>(
+      '<button type="button" class="toast-action">' + esc(action.label) + "</button>",
+    );
+    button.addEventListener("click", () => {
+      dismissToast();
+      action.run();
+    });
+    node.appendChild(button);
+  }
+  actionLive = !!action;
   node.hidden = false;
   requestAnimationFrame(() => node.classList.add("show"));
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    node.classList.remove("show");
-    setTimeout(() => {
-      node.hidden = true;
-    }, 200);
-  }, 3400);
+  toastTimer = setTimeout(dismissToast, ms);
 }
 
 // One scrim shared by the drawer and the narrow-width overlays. The most
@@ -110,4 +168,51 @@ export const scrim = {
 export function statusLine(node: HTMLElement, msg: string, kind?: string): void {
   node.textContent = msg;
   node.className = "status-line" + (kind ? " " + kind : "");
+}
+
+export interface ConfirmOptions {
+  title: string;
+  body: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+// The single confirmation surface: a native <dialog> wearing the paper-editor's
+// chrome. Esc, the backdrop and Cancel all resolve false, so a dismissed dialog
+// is never mistaken for consent.
+export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
+  const dialog = $<HTMLDialogElement>("confirm-dialog");
+  const ok = $<HTMLButtonElement>("confirm-ok");
+  const cancel = $<HTMLButtonElement>("confirm-cancel");
+  $("confirm-title").textContent = opts.title;
+  $("confirm-body").textContent = opts.body;
+  ok.textContent = opts.confirmLabel || "Confirm";
+  cancel.textContent = opts.cancelLabel || "Cancel";
+  ok.className = "btn " + (opts.danger ? "danger" : "primary");
+  const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      ok.removeEventListener("click", onOk);
+      cancel.removeEventListener("click", onCancel);
+      dialog.removeEventListener("close", onDismiss);
+      dialog.removeEventListener("cancel", onDismiss);
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+      returnFocus?.focus();
+      resolve(value);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onDismiss = () => finish(false);
+    ok.addEventListener("click", onOk);
+    cancel.addEventListener("click", onCancel);
+    dialog.addEventListener("close", onDismiss);
+    dialog.addEventListener("cancel", onDismiss);
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    cancel.focus();
+  });
 }

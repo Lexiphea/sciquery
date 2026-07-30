@@ -50,6 +50,18 @@ class ChatSourceRegistry:
         with self._lock:
             self._active_token = token if token in self.entries else None
 
+    @property
+    def active_token(self) -> str | None:
+        """The token this turn's tool calls register against, if a turn is open.
+
+        A persistent conversation activates its own id (see
+        ``conversation_chat_events``), so this is how an internal tool route
+        recovers *which* conversation a tool call belongs to -- the tool call
+        itself carries no conversation id.
+        """
+        with self._lock:
+            return self._active_token
+
     def clear_active(self, token: str) -> None:
         with self._lock:
             if self._active_token == token:
@@ -122,9 +134,17 @@ def _numbered(items: list[dict[str, object]]) -> list[dict[str, object]]:
 def _find_source(
     sources: list[dict[str, object]], item: dict[str, object]
 ) -> dict[str, object] | None:
+    # A note (F14) is identified by its own id. Several notes can share a paper
+    # and none of them has a chunk, so the paper-level fallback below would
+    # collapse them into one marker.
+    note_id = item.get("note_id")
+    if note_id:
+        return next((source for source in sources if source.get("note_id") == note_id), None)
     chunk_id = item.get("chunk_id")
     paper_id = item.get("paper_id")
     for source in sources:
+        if source.get("note_id"):
+            continue
         if chunk_id and source.get("chunk_id") == chunk_id:
             return source
         if not chunk_id and paper_id and not source.get("chunk_id"):

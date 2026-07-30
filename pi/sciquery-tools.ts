@@ -57,4 +57,18 @@ export default function (pi: ExtensionAPI) {
       return post("/internal/chat-tools/similar-papers", params, signal);
     },
   });
+
+  pi.registerTool({
+    name: "search_my_notes",
+    label: "Search My Notes",
+    description:
+      "Search the reader's own notes on the papers they have read. Their thinking, not the literature — never a substitute for evidence from a paper.",
+    parameters: Type.Object({
+      query: Type.String(),
+      top_k: Type.Optional(Type.Number()),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/search-notes", params, signal);
+    },
+  });
 }

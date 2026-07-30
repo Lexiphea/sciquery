@@ -32,11 +32,39 @@
             <button type="button" data-sort="title" aria-pressed="false">Alphabetical <span aria-hidden="true">↑</span></button>
             <button type="button" data-sort="published" aria-pressed="false">Date Published <span aria-hidden="true">↓</span></button>
           </div>
+          <details class="lib-filters" id="lib-filters">
+            <summary>Filters<span class="lib-filters-active mono" id="lib-filters-active"></span></summary>
+            <div class="lib-filter-row">
+              <span class="lib-filter-label">Years</span>
+              <input id="lib-year-min" type="number" min="1000" max="3000" placeholder="from"
+                     inputmode="numeric" aria-label="Published from year">
+              <span class="dash" aria-hidden="true">–</span>
+              <input id="lib-year-max" type="number" min="1000" max="3000" placeholder="to"
+                     inputmode="numeric" aria-label="Published to year">
+            </div>
+            <div class="lib-filter-row">
+              <span class="lib-filter-label">Status</span>
+              <select id="lib-reading" aria-label="Filter by reading status">
+                <option value="">Any</option>
+                <option value="unread">Unread</option>
+                <option value="reading">Reading</option>
+                <option value="read">Read</option>
+              </select>
+            </div>
+          </details>
+          <div class="lib-head-foot">
+            <div class="lib-count mono" id="lib-count" role="status" aria-live="polite"></div>
+            <!-- The digest lives beside the library because that is what it feeds. -->
+            <button type="button" class="tool-btn lib-digest" id="digest-open"
+                    aria-haspopup="dialog" aria-expanded="false"
+                    title="Recent arXiv papers near your corpus, awaiting review">Digest<span
+                    class="digest-badge mono" id="digest-badge" hidden></span></button>
+          </div>
         </div>
         <div id="lib-list" class="lib-list" role="list" aria-label="Papers"></div>
         <div class="lib-foot">
           <label class="dropzone" id="read-drop" for="read-file" role="button" tabindex="0">
-            <span><strong>Add a PDF</strong> — drop it here or browse</span>
+            <span><strong>Add a PDF</strong> — drop it here or browse (max 50&nbsp;MB)</span>
             <input class="visually-hidden" id="read-file" type="file" accept="application/pdf,.pdf">
           </label>
           <div class="status-line" id="read-upload-status" role="status" aria-live="polite"></div>
@@ -49,6 +77,10 @@
                   aria-expanded="false" aria-controls="library">Library</button>
           <div class="reader-title" id="reader-title">No paper focused</div>
           <div class="reader-tools">
+            <button type="button" class="tool-btn" id="outline-toggle"
+                    aria-expanded="false" aria-controls="outline" hidden>Outline</button>
+            <button type="button" class="tool-btn" id="highlights-toggle"
+                    aria-expanded="false" aria-controls="highlights" hidden>Highlights</button>
             <span class="page-ind mono" id="page-ind" hidden>p. – / –</span>
             <span class="tool-group" id="zoom-tools" hidden>
               <button type="button" class="tool-btn" id="zoom-out" aria-label="Zoom out">&minus;</button>
@@ -59,9 +91,28 @@
                     aria-expanded="false" aria-controls="chat">Chat</button>
           </div>
         </div>
-        <div class="pdf-scroll" id="pdf-scroll" tabindex="0">
-          <div class="pdf-pages" id="pdf-pages"></div>
-          <div class="reader-state" id="reader-state"></div>
+        <div class="reader-body">
+          <aside class="outline" id="outline" aria-label="Section outline" hidden>
+            <div class="outline-head">
+              <span class="pane-label">Outline</span>
+              <button type="button" class="tool-btn" id="outline-close"
+                      aria-label="Hide the outline">&times;</button>
+            </div>
+            <div class="outline-body" id="outline-body"></div>
+          </aside>
+          <aside class="outline highlights" id="highlights"
+                 aria-label="Highlights and notes in this paper" hidden>
+            <div class="outline-head">
+              <span class="pane-label">Highlights &amp; notes</span>
+              <button type="button" class="tool-btn" id="highlights-close"
+                      aria-label="Hide the highlights and notes">&times;</button>
+            </div>
+            <div class="outline-body" id="highlights-body"></div>
+          </aside>
+          <div class="pdf-scroll" id="pdf-scroll" tabindex="0">
+            <div class="pdf-pages" id="pdf-pages"></div>
+            <div class="reader-state" id="reader-state"></div>
+          </div>
         </div>
       </div>
 
@@ -91,9 +142,50 @@
     <section id="view-ask" class="view view-ask" hidden>
       <div class="ask-col">
         <h1 class="ask-title">Ask the literature.</h1>
-        <p class="ask-lede">A grounded synthesis across the corpus — every claim traced to a source, or an honest account of why not.</p>
+        <p class="ask-lede" id="ask-lede">A conversation across the whole corpus — it searches as it goes, and every claim carries the paper it came from.</p>
 
-        <form id="ask-form" autocomplete="off">
+        <div class="seg ask-mode-seg" id="ask-mode-seg" role="group" aria-label="Ask mode">
+          <button type="button" data-ask-mode="chat" aria-pressed="true">Chat</button>
+          <button type="button" data-ask-mode="report" aria-pressed="false">Report</button>
+          <button type="button" data-ask-mode="search" aria-pressed="false">Search</button>
+        </div>
+
+        <section class="ask-chat" id="ask-chat" aria-label="Chat across the corpus">
+          <div class="chat-head">
+            <span class="pane-label" id="ask-chat-scope">Across the corpus</span>
+            <div class="chat-head-tools">
+              <button type="button" class="tool-btn" id="ask-compare-toggle"
+                      title="Chat about 2–3 chosen papers side by side">Compare papers</button>
+              <div class="chat-history" id="ask-chat-history-wrap">
+                <button type="button" class="tool-btn" id="ask-chat-history"
+                        aria-haspopup="true" aria-expanded="false" hidden>History</button>
+                <div class="suggest chat-history-menu" id="ask-chat-history-menu" role="menu" hidden></div>
+              </div>
+              <button type="button" class="tool-btn" id="ask-chat-clear"
+                      title="Start a new conversation" hidden>New</button>
+            </div>
+          </div>
+          <!-- Comparison scope: pick 2–3 papers, and the conversation is pinned to them. -->
+          <div class="compare-bar" id="ask-compare-bar" hidden>
+            <span class="compare-chips" id="ask-compare-chips"></span>
+            <div class="paper-pick compare-pick" id="ask-compare-pick">
+              <input id="ask-compare-input" type="search" placeholder="Add a paper…"
+                     aria-label="Add a paper to the comparison" autocomplete="off">
+              <div class="suggest" id="ask-compare-suggest" hidden></div>
+            </div>
+            <button type="button" class="btn primary" id="ask-compare-start" disabled>Compare</button>
+            <button type="button" class="tool-btn" id="ask-compare-cancel">Cancel</button>
+            <span class="compare-note" id="ask-compare-note"></span>
+          </div>
+          <div class="chat-log" id="ask-chat-log" aria-live="polite"></div>
+          <form class="chat-form" id="ask-chat-form">
+            <textarea id="ask-chat-input" rows="1" placeholder="Ask across every paper in the corpus…"
+                      aria-label="Ask across the corpus"></textarea>
+            <button type="submit" class="btn primary" id="ask-chat-send">Ask</button>
+          </form>
+        </section>
+
+        <form id="ask-form" autocomplete="off" hidden>
           <div class="ask-box">
             <input id="ask-query" type="search" required
                    placeholder="e.g. How does citation-graph expansion affect retrieval recall?">
@@ -115,6 +207,19 @@
               <input id="year-min" type="number" min="1900" max="2100" placeholder="from" inputmode="numeric" aria-label="Year from">
               <span class="dash">–</span>
               <input id="year-max" type="number" min="1900" max="2100" placeholder="to" inputmode="numeric" aria-label="Year to">
+            </div>
+            <!-- Search only: narrows retrieval itself to one paper, not just what is shown. -->
+            <div class="ctl ask-paper-ctl" id="ask-paper-ctl" hidden>
+              <span class="ctl-label">In one paper</span>
+              <div class="paper-pick" id="ask-paper-pick">
+                <input id="ask-paper-input" type="search" placeholder="Any paper…"
+                       aria-label="Limit the search to one paper" autocomplete="off">
+                <div class="suggest" id="ask-paper-suggest" hidden></div>
+              </div>
+              <span class="filter-chip" id="ask-paper-chip" hidden>
+                <span class="fc-text" id="ask-paper-chip-label"></span>
+                <button type="button" class="fc-x" id="ask-paper-clear" aria-label="Clear the paper filter">×</button>
+              </span>
             </div>
           </div>
 
@@ -138,6 +243,21 @@
                 <input id="top-k" type="number" min="1" max="50" value="10" inputmode="numeric">
               </div>
               <div class="field">
+                <label for="max-hops">Graph hops</label>
+                <select id="max-hops">
+                  <option value="0">0 — no graph expansion</option>
+                  <option value="1">1 hop</option>
+                  <option value="2" selected>2 hops</option>
+                  <option value="3">3 hops</option>
+                  <option value="4">4 hops</option>
+                  <option value="5">5 hops</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ask-venue">Venue</label>
+                <input id="ask-venue" class="wide" type="text" placeholder="any venue">
+              </div>
+              <div class="field">
                 <label for="output-format">Answer format</label>
                 <select id="output-format">
                   <option value="literature_summary" selected>Literature summary</option>
@@ -149,38 +269,39 @@
               </div>
             </div>
           </details>
-
-          <details class="fold" id="grow-fold">
-            <summary>Grow the corpus</summary>
-            <div class="fold-body grow-body">
-              <div class="grow-card">
-                <h3>Add a PDF</h3>
-                <label class="dropzone" id="ask-drop" for="ask-file" role="button" tabindex="0">
-                  <span><strong>Drop a PDF here</strong> or click to browse (max 50&nbsp;MB)</span>
-                  <input class="visually-hidden" id="ask-file" type="file" accept="application/pdf,.pdf">
-                </label>
-                <div class="status-line" id="ask-upload-status" role="status" aria-live="polite"></div>
-              </div>
-              <div class="grow-card">
-                <h3>Fetch from arXiv</h3>
-                <div class="inline-form">
-                  <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
-                  <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
-                  <button type="button" class="btn ghost" id="arxiv-add">Fetch</button>
-                </div>
-                <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
-              </div>
-              <div class="grow-card">
-                <h3>Expand from references</h3>
-                <p class="grow-note">Pull in the arXiv papers your corpus already cites, so dangling references resolve.</p>
-                <button type="button" class="btn ghost" id="expand-btn">Preview expansion</button>
-                <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
-              </div>
-            </div>
-          </details>
         </form>
 
-        <div id="ask-result" class="ask-result"></div>
+        <!-- Outside #ask-form so growing the corpus stays available in Chat mode. -->
+        <details class="fold" id="grow-fold">
+          <summary>Grow the corpus</summary>
+          <div class="fold-body grow-body">
+            <div class="grow-card">
+              <h3>Add a PDF</h3>
+              <label class="dropzone" id="ask-drop" for="ask-file" role="button" tabindex="0">
+                <span><strong>Drop a PDF here</strong> or click to browse (max 50&nbsp;MB)</span>
+                <input class="visually-hidden" id="ask-file" type="file" accept="application/pdf,.pdf">
+              </label>
+              <div class="status-line" id="ask-upload-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="grow-card">
+              <h3>Fetch from arXiv</h3>
+              <div class="inline-form">
+                <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
+                <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
+                <button type="button" class="btn ghost" id="arxiv-add">Fetch</button>
+              </div>
+              <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="grow-card">
+              <h3>Expand from references</h3>
+              <p class="grow-note">Pull in the arXiv papers your corpus already cites, so dangling references resolve.</p>
+              <button type="button" class="btn ghost" id="expand-btn">Preview expansion</button>
+              <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </details>
+
+        <div id="ask-result" class="ask-result" hidden></div>
       </div>
     </section>
 
@@ -210,7 +331,25 @@
               <input id="graph-conf" type="range" min="0" max="1" step="0.05" value="0" aria-label="Minimum edge confidence">
             </span>
           </label>
+          <button type="button" class="tool-btn trace-toggle" id="graph-trace-toggle" aria-expanded="false"
+                  aria-controls="graph-trace-bar">Trace</button>
           <button type="button" class="tool-btn" id="graph-reset">Reset</button>
+
+          <!-- Claim trace: two endpoints on their own toolbar row. -->
+          <div class="trace-bar" id="graph-trace-bar" hidden>
+            <div class="trace-field">
+              <input id="trace-from-input" type="search" placeholder="Trace from…"
+                     aria-label="Trace from paper" autocomplete="off">
+              <div class="suggest" id="trace-from-suggest" hidden></div>
+            </div>
+            <span class="trace-to-arrow" aria-hidden="true">→</span>
+            <div class="trace-field">
+              <input id="trace-to-input" type="search" placeholder="Trace to…"
+                     aria-label="Trace to paper" autocomplete="off">
+              <div class="suggest" id="trace-to-suggest" hidden></div>
+            </div>
+            <button type="button" class="tool-btn trace-go" id="trace-run">Trace</button>
+          </div>
         </div>
 
         <div class="graph-viewport" role="group" aria-label="Zoom">
@@ -233,11 +372,30 @@
       </div>
 
       <aside class="graph-panel" id="graph-panel" aria-label="Paper detail" hidden></aside>
+      <aside class="trace-panel" id="graph-trace-panel" aria-label="Claim chain" hidden></aside>
     </section>
   </main>
 
   <div class="scrim" id="scrim" hidden></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Paper detail" hidden></aside>
+  <!-- arXiv digest review queue (F15). A review surface, not an ingestion one:
+       every row waits for an explicit Accept. -->
+  <aside class="drawer digest-panel" id="digest-panel" role="dialog" aria-modal="true"
+         aria-labelledby="digest-heading" hidden>
+    <div class="drawer-head">
+      <div class="drawer-top">
+        <h2 class="drawer-title" id="digest-heading">arXiv digest</h2>
+        <button type="button" class="tool-btn" id="digest-close" aria-label="Close the digest">&times;</button>
+      </div>
+      <p class="drawer-sub">Recent arXiv listings in your corpus' categories, closest first. Nothing is added to the library until you accept it.</p>
+      <div class="digest-bar">
+        <button type="button" class="btn ghost" id="digest-fetch">Fetch now</button>
+        <span class="digest-scope mono" id="digest-scope"></span>
+      </div>
+      <div class="status-line" id="digest-status" role="status" aria-live="polite"></div>
+    </div>
+    <div class="drawer-body digest-body" id="digest-list"></div>
+  </aside>
   <dialog class="paper-edit-dialog" id="paper-edit-dialog" aria-labelledby="paper-edit-heading">
     <form id="paper-edit-form">
       <div class="paper-edit-head">
@@ -251,7 +409,11 @@
         <label>Publication year<input id="paper-edit-year" type="number" min="1000" max="3000"></label>
         <label>Venue or journal<input id="paper-edit-venue" maxlength="500"></label>
       </div>
-      <label>DOI<input id="paper-edit-doi" maxlength="500" placeholder="10.xxxx/…"></label>
+      <div class="paper-edit-row even">
+        <label>DOI<input id="paper-edit-doi" maxlength="500" placeholder="10.xxxx/…"></label>
+        <label>arXiv ID<input id="paper-edit-arxiv" maxlength="500" placeholder="2304.11060"></label>
+      </div>
+      <p class="paper-edit-note">Changing either identifier re-fetches this paper's metadata.</p>
       <div class="status-line" id="paper-edit-status" role="status" aria-live="polite"></div>
       <div class="paper-edit-actions">
         <button type="button" class="btn ghost" id="paper-edit-cancel">Cancel</button>
@@ -259,7 +421,19 @@
       </div>
     </form>
   </dialog>
+  <dialog class="paper-edit-dialog confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <div class="paper-edit-head"><h2 id="confirm-title"></h2></div>
+      <p class="confirm-body" id="confirm-body"></p>
+      <div class="paper-edit-actions">
+        <button type="button" class="btn ghost" id="confirm-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="confirm-ok">Confirm</button>
+      </div>
+    </form>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <!-- Tag buttons are generated from the tag vocabulary in highlights.ts. -->
+  <div class="hl-bar" id="hl-bar" role="toolbar" aria-label="Tag the selected passage" hidden></div>
 
   <script type="module" src="/static/js/app.js"></script>
 </body>

@@ -62,6 +62,10 @@ class Paper(Base):
     source_updated_at: Mapped[datetime | None] = mapped_column()
     arxiv_version: Mapped[str | None] = mapped_column(String)
     version_history: Mapped[list | None] = mapped_column(JSON)
+    # Local reading state, owned by the reader rather than by any source: where
+    # the paper sits in the unread/reading/read cycle and the page last opened.
+    reading_status: Mapped[str] = mapped_column(String, default="unread", server_default="unread")
+    last_page: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         default=_now, onupdate=_now, server_default=func.now()
@@ -82,6 +86,10 @@ class Conversation(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     paper_id: Mapped[str | None] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    # Multi-paper comparison scope: the 2-3 papers a comparison conversation is
+    # pinned to. Mutually exclusive with paper_id — a comparison is corpus-wide
+    # in the sense that no single paper owns it, with a declared focus instead.
+    paper_ids: Mapped[list | None] = mapped_column(JSON)
     title: Mapped[str] = mapped_column(String(80), default="New conversation")
     pi_session_id: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
@@ -101,6 +109,55 @@ class ConversationMessage(Base):
     sources: Mapped[list | None] = mapped_column(JSON)
     steps_summary: Mapped[list | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class Highlight(Base):
+    """A reader's tagged passage in a paper's PDF (F13).
+
+    Anchored by text quote, never by byte offset: the PDF is a content-addressed
+    blob that is never rewritten, so a highlight lives beside the file instead of
+    inside it. ``prefix``/``suffix`` are short slices of the surrounding text,
+    used only to pick the right occurrence when the quote appears more than once
+    on the page. A quote the reader can no longer find (a re-parse, a replaced
+    PDF) is orphaned — still listed, simply not painted.
+    """
+
+    __tablename__ = "highlights"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(Text)
+    prefix: Mapped[str | None] = mapped_column(String)
+    suffix: Mapped[str | None] = mapped_column(String)
+    tag: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class Note(Base):
+    """A reader's own written note on a paper, or on one of its highlights (F14).
+
+    Notes are the reader thinking, not evidence the corpus produced, so they are
+    embedded into their *own* index namespace (``notes``). Chat may retrieve and
+    cite them through ``search_my_notes``; ``/search`` and ``/synthesize`` have no
+    path into that namespace, which is what keeps a formal report from citing the
+    reader back at themselves.
+
+    ``highlight_id`` is nullable: a note either annotates one highlight or stands
+    alone on the paper. It is never a second copy of the quote -- the highlight
+    still owns the passage.
+    """
+
+    __tablename__ = "notes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    highlight_id: Mapped[str | None] = mapped_column(ForeignKey("highlights.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        default=_now, onupdate=_now, server_default=func.now()
+    )
 
 
 class PaperVersion(Base):
@@ -200,6 +257,35 @@ class ScheduledQuery(Base):
     last_run_at: Mapped[datetime | None] = mapped_column()
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class DigestItem(Base):
+    """One recent arXiv listing awaiting a human verdict (F15).
+
+    The digest is a review queue, not an ingestion path: a row here means the
+    paper was *seen* near the corpus, scored for closeness to it, and is waiting
+    for an explicit accept. ``arxiv_id`` is the normalized base id and is unique,
+    which is what keeps a later fetch from re-surfacing a dismissed candidate.
+    """
+
+    __tablename__ = "digest_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    arxiv_id: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(Text)
+    authors: Mapped[list | None] = mapped_column(JSON)
+    year: Mapped[int | None] = mapped_column(Integer)
+    abstract: Mapped[str | None] = mapped_column(Text)
+    categories: Mapped[list | None] = mapped_column(JSON)
+    # None when the corpus has no paper-level vectors to compare against yet.
+    score: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String, default="pending", server_default="pending")
+    fetched_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_digest_items_arxiv_id", "arxiv_id", unique=True),
+        Index("ix_digest_items_status", "status"),
+    )
 
 
 class EvaluationRun(Base):

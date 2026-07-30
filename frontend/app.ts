@@ -1,6 +1,7 @@
 // SciQuery shell: view switching, cross-view navigation, escape handling.
 
 import { on } from "./bus.js";
+import * as digest from "./digest.js";
 import { $, scrim } from "./dom.js";
 import * as read from "./read.js";
 
@@ -54,8 +55,23 @@ function isViewName(value: string | undefined): value is ViewName {
   return !!value && value in VIEWS;
 }
 
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// A CSS entrance animation replays whenever its element re-enters the render
+// tree, which a hidden view does every time it is shown again — so content
+// already on screen is marked settled on the way out.
+const SETTLING = ".turn, .ask-result .answer-block, .ask-result .no-answer, .ask-result .error-state";
+function markSettled(): void {
+  document.querySelectorAll<HTMLElement>(SETTLING).forEach((node) => {
+    node.classList.add("settled");
+  });
+}
+
 function showView(name: ViewName): void {
   if (current === name) return;
+  const firstView = current === null;
   current = name;
   const generation = ++navigationGeneration;
   try {
@@ -63,13 +79,22 @@ function showView(name: ViewName): void {
   } catch {
     /* sandboxed */
   }
-  for (const [key, view] of Object.entries(VIEWS) as Array<[ViewName, (typeof VIEWS)[ViewName]]>)
-    $(view.el).hidden = key !== name;
-  document.querySelectorAll<HTMLElement>(".nav-link").forEach((button) => {
-    if (button.dataset.view === name) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
-  void VIEWS[name].activate(() => current === name && navigationGeneration === generation);
+  // Everything the crossfade needs to cover happens synchronously in here; the
+  // lazy Ask/Graph imports are awaited inside activate(), well after the
+  // transition has captured both states, so a cold chunk never stretches it.
+  const swap = (): void => {
+    markSettled();
+    for (const [key, view] of Object.entries(VIEWS) as Array<[ViewName, (typeof VIEWS)[ViewName]]>)
+      $(view.el).hidden = key !== name;
+    document.querySelectorAll<HTMLElement>(".nav-link").forEach((button) => {
+      if (button.dataset.view === name) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    void VIEWS[name].activate(() => current === name && navigationGeneration === generation);
+  };
+  const startViewTransition = document.startViewTransition?.bind(document);
+  if (firstView || !startViewTransition || prefersReducedMotion()) swap();
+  else startViewTransition(swap);
 }
 
 function wireNav(): void {
@@ -84,6 +109,9 @@ function wireEscape(): void {
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (scrim.closeTop() || current !== "graph") return;
+    // One layer per press, innermost first: the graph's own typeaheads, then the
+    // chain rail, the trace bar, the detail panel and any leftover emphasis —
+    // graph.ts owns that order (suggestOpen / panelOpen).
     void loadGraphModule().then((graph) => {
       if (!graph.suggestOpen()) graph.panelOpen();
     });
@@ -92,6 +120,7 @@ function wireEscape(): void {
 
 async function boot(): Promise<void> {
   read.init();
+  digest.init();
   wireNav();
   wireEscape();
   on("open-reader", (paperId) => {
