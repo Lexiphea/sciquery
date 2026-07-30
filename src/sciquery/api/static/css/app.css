@@ -1148,9 +1148,43 @@ details.marginalia > summary:hover { color: var(--muted); }
 .drawer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .drawer-title { margin: 0 0 5px; font-family: var(--serif); font-size: 18px; font-weight: 600; line-height: 1.3; }
 .drawer-sub { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+/* Collected metadata rides the meta line as data, not prose: mono, faint, and
+   separated by the same middot the line already uses. */
+.drawer-stat { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.drawer-stat[data-sep]::before { content: "·"; margin: 0 6px; }
+/* Contested: the word is the signal and the colour only seconds it, so this
+   still reads as a warning with no colour vision at all. */
+.contested-mark {
+  margin-top: 7px; display: block; text-align: left;
+  font-size: 11.5px; color: var(--bad);
+}
+.contested-mark::before { content: "▲"; font-size: 8px; vertical-align: 1px; margin-right: 5px; }
+.contested-mark:hover { text-decoration: underline; text-underline-offset: 2px; }
 .drawer-ids { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 11.5px; }
 .drawer-ids a { font-family: var(--mono); font-size: 11px; }
 .drawer-ids .plain-id { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+/* Sits among the identifier links, but it goes nowhere: the semantic link
+   colours are reserved for things that navigate, so this stays plain ink. */
+.drawer-ids .id-action { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.drawer-ids .id-action:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+/* Lineage: quiet enough to skip, precise enough to cite. */
+.drawer-record { margin-top: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+/* The clipboard fallback is read and copied by hand, so every line has to be
+   visible: wrap rather than scroll sideways. */
+.bibtex-out {
+  margin: 8px 0 0; padding: 8px 10px; max-height: 190px; overflow-y: auto;
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.55;
+  background: var(--well); border: 1px solid var(--hair); border-radius: 4px;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+/* Keywords are labels, not controls — no hover, no press. The tail is. */
+.drawer-kw { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px; }
+.drawer-kw .kw {
+  padding: 1px 7px; font-size: 10.5px; color: var(--muted);
+  background: var(--well); border-radius: 999px;
+}
+.drawer-kw .kw-more { color: var(--faint); background: none; border: 1px solid var(--hair); }
+.drawer-kw .kw-more:hover { color: var(--ink); border-color: var(--hair-strong); }
 .drawer-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
 .drawer-abstract { margin-top: 12px; font-family: var(--serif); font-size: 13.5px; line-height: 1.6; }
 .drawer-tabs { flex: none; display: flex; gap: 2px; padding: 0 14px; border-bottom: 1px solid var(--hair); }
@@ -1158,6 +1192,24 @@ details.marginalia > summary:hover { color: var(--muted); }
 .drawer-tab .count { font-family: var(--mono); font-size: 10.5px; color: var(--faint); margin-left: 4px; }
 .drawer-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px 28px; }
+
+/* Intent filter: same multi-toggle grammar as the graph's cluster chips. Only
+   the two adversarial intents are painted; the routine four stay grey so the
+   colour keeps meaning something, and the chip text is always the label. */
+.intent-filter { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 13px; }
+.intent-chip {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 2px 9px; font-size: 11px; color: var(--muted);
+  background: var(--paper); border: 1px solid var(--hair); border-radius: 999px;
+  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.intent-chip .i-count { font-family: var(--mono); font-size: 10px; color: var(--faint); }
+.intent-chip:hover { color: var(--ink); border-color: var(--hair-strong); }
+.intent-chip[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); background: var(--well); }
+.intent-chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 32%, transparent); }
+.intent-chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 32%, transparent); }
+.intent-chip.warn[aria-pressed="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--paper)); }
+.intent-chip.bad[aria-pressed="true"] { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--paper)); }
 
 .ref-list { display: flex; flex-direction: column; gap: 12px; }
 .ref { padding-left: 11px; border-left: 2px solid var(--hair-strong); }
@@ -1167,12 +1219,33 @@ details.marginalia > summary:hover { color: var(--muted); }
 .ref-tags { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 5px; }
 .tag { font-family: var(--mono); font-size: 10px; padding: 0 6px; border: 1px solid var(--hair); border-radius: 3px; color: var(--faint); }
 .tag.resolved { color: var(--link); border-color: color-mix(in srgb, var(--link) 35%, transparent); }
+/* Intent leads a row's tags and matches its chip, so scanning the list and
+   scanning the filter row use the same vocabulary. */
+.tag.intent.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.tag.intent.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
 .ref-ctx { margin-top: 5px; font-family: var(--serif); font-style: italic; font-size: 12.5px; color: var(--muted); padding-left: 9px; border-left: 2px solid var(--hair); }
 .ref-ctx::before { content: "\201C"; }
 .ref-ctx::after { content: "\201D"; }
 .empty-tab { padding: 24px 12px; text-align: center; }
 .empty-tab .big { display: block; font-family: var(--serif); font-size: 14.5px; margin-bottom: 5px; }
 .empty-tab p { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+
+/* Papers like this — one line of title, one of provenance, and the signal that
+   surfaced it. No card: this is a list of doors, not a set of objects. */
+.sim-list { display: flex; flex-direction: column; }
+.sim-row {
+  display: block; text-align: left; padding: 9px 2px;
+  border-bottom: 1px solid var(--hair);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.sim-list .sim-row:last-child { border-bottom: 0; }
+.sim-row:hover { background: var(--well); }
+.sim-title { display: block; font-family: var(--serif); font-size: 13.5px; line-height: 1.4; color: var(--link); }
+.sim-row:hover .sim-title { text-decoration: underline; text-underline-offset: 2px; }
+.sim-meta { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+.sim-why { display: block; margin-top: 3px; font-family: var(--mono); font-size: 10px; color: var(--faint); }
+/* Failures that have a home on screen say so where they happened, quietly. */
+.quiet-fail { padding: 4px 2px; font-size: 12px; color: var(--muted); }
 
 .toast {
   position: fixed; left: 50%; bottom: 22px; z-index: 60;
@@ -1273,7 +1346,8 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer, .scrim, .toast, .view-read .library, .view-read .chat,
-  .dropzone, details.fold > summary::before, .linkLayer a { transition: none; }
+  .dropzone, details.fold > summary::before, .linkLayer a,
+  .intent-chip, .sim-row { transition: none; }
   .gnode, .gnode circle, .gnode text, .glink, .cluster-hull, .hull-labels .hlab,
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }
   .worklog-line .cursor::after { animation: none; width: auto; }
