@@ -869,10 +869,16 @@ function beginReading(paperId: string): void {
   });
 }
 // Where the reader got to, recorded a beat after they stop moving — scrolling
-// past forty pages is one position, not forty.
-const rememberPage = debounce(() => {
-  if (pdfPaperId && pdfDoc) patchReading(pdfPaperId, { lastPage: currentPage() });
+// past forty pages is one position, not forty. The paper and the page are read
+// when the scroll happens, not when the write fires: a switch inside the window
+// drops the write rather than stamping the outgoing paper's page onto the
+// incoming one, which would clobber its own stored resume point.
+const writeLastPage = debounce((paperId: string, page: number) => {
+  if (paperId === pdfPaperId) patchReading(paperId, { lastPage: page });
 }, 2000);
+function rememberPage(): void {
+  if (pdfPaperId && pdfDoc) writeLastPage(pdfPaperId, currentPage());
+}
 // =====================================================================
 // PDF viewer
 // =====================================================================
@@ -1433,6 +1439,7 @@ export function init() {
     refit: () => {
       if (pdfDoc && fitMode) rescale(fitScale(), true);
     },
+    viewerPaper: () => pdfPaperId,
   });
   // Library toggle: overlay at narrow widths, collapse-in-place at wide.
   const narrowMq = window.matchMedia("(max-width: 1099px)");

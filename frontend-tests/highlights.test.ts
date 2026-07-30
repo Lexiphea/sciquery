@@ -16,6 +16,8 @@ let jumps: number[];
 let refits: number;
 let nextId: number;
 let paperCounter = 0;
+// Which paper the pages in #pdf-pages belong to, as the reader would report it.
+let viewer: string | null;
 
 // The module owns document-level listeners, so it is initialised once for the
 // file; each test works on a fresh paper id instead of a fresh module.
@@ -28,6 +30,7 @@ beforeAll(async () => {
     refit: () => {
       refits += 1;
     },
+    viewerPaper: () => viewer,
   });
 });
 
@@ -37,6 +40,7 @@ beforeEach(() => {
   jumps = [];
   refits = 0;
   nextId = 0;
+  viewer = null;
   document.querySelector("#pdf-pages")?.replaceChildren();
   vi.stubGlobal(
     "fetch",
@@ -104,7 +108,11 @@ function renderPage(page: number, ...items: string[]): HTMLElement {
   document.querySelector("#pdf-pages")?.appendChild(pageEl);
   return pageEl;
 }
-async function focus(id: string): Promise<void> {
+// Focus a paper, with the viewer showing its pages unless a test says otherwise
+// — `focus(next, previous)` is a switch caught mid-flight, before the outgoing
+// paper's pages have been torn down.
+async function focus(id: string, showing: string | null = id): Promise<void> {
+  viewer = showing;
   highlights.focusHighlights(id);
   await vi.waitFor(() => expect(document.querySelector("#highlights-body .busy-line")).toBeNull());
 }
@@ -219,6 +227,50 @@ describe("anchoring a selection", () => {
     expect(bar?.hidden).toBe(true);
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     expect(rows()[0].querySelector(".hl-chip")?.textContent).toBe("claim");
+  });
+
+  it("refuses a selection that runs off the end of its page", async () => {
+    await focus(paperId());
+    const first = renderPage(1, "We show that attention");
+    const second = renderPage(2, "is all you need in this work.");
+    const range = document.createRange();
+    range.setStart(first.querySelectorAll("span")[0].firstChild as Text, 13);
+    range.setEnd(second.querySelectorAll("span")[0].firstChild as Text, 15);
+
+    // A mark belongs to one page: rather than quote the whole tail of the first,
+    // the capture is declined and no toolbar is offered.
+    expect(highlights.anchorFromRange(first, range)).toBeNull();
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    expect(document.querySelector<HTMLElement>("#hl-bar")?.hidden).toBe(true);
+  });
+
+  it("keeps a captured selection through a shifted keystroke elsewhere", async () => {
+    await focus(paperId());
+    const page = renderPage(4, "We show that attention", "is all you need in this work.");
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(selectRange(page, [0, 13], [1, 15]));
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    const bar = document.querySelector<HTMLElement>("#hl-bar");
+    expect(bar?.hidden).toBe(false);
+
+    // A capital typed in the composer: shiftKey is down, but the selection it
+    // could have grown is not in the paper.
+    const composer = document.querySelector<HTMLTextAreaElement>("#chat-input");
+    if (!composer) throw new Error("Missing #chat-input");
+    const caret = document.createRange();
+    caret.selectNodeContents(composer);
+    selection?.removeAllRanges();
+    selection?.addRange(caret);
+    composer.dispatchEvent(new KeyboardEvent("keyup", { key: "A", shiftKey: true, bubbles: true }));
+
+    expect(bar?.hidden).toBe(false);
+    bar?.querySelector<HTMLButtonElement>('.hl-tag[data-tag="claim"]')?.click();
+    await vi.waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0].quote).toBe("attention is all you need");
   });
 
   it("ignores a selection that is not inside a page's text layer", async () => {
@@ -342,6 +394,38 @@ describe("the highlights pane", () => {
     expect(rows()[0].dataset.orphan).toBe("true");
     expect(rows()[0].title).toContain("no longer in the PDF");
     expect(page.querySelector(".highlightLayer")).toBeNull();
+  });
+
+  it("says nothing about the next paper's quotes while the last paper is on screen", async () => {
+    const outgoing = paperId();
+    await focus(outgoing);
+    renderPage(2, "the words of the paper being left behind");
+
+    // The switch caught mid-flight: the next paper's list has arrived, its pages
+    // have not. They are the only pages that can account for its quotes.
+    stored = [CLAIM];
+    await focus(paperId(), outgoing);
+
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].dataset.orphan).toBe("false");
+    expect(document.querySelector("#pdf-pages .highlightLayer")).toBeNull();
+  });
+
+  it("forgets where a re-ingested paper's quotes were, orphan marks and all", async () => {
+    const id = paperId();
+    stored = [CLAIM];
+    await focus(id);
+    const page = renderPage(2, "nothing like the passage that was highlighted");
+    highlights.paintPageHighlights(page);
+    expect(rows()[0].dataset.orphan).toBe("true");
+
+    // Re-uploading moves the text: the old verdict is not evidence about the new
+    // parse, and the pages it was reached from are gone.
+    document.querySelector("#pdf-pages")?.replaceChildren();
+    viewer = null;
+    highlights.forgetHighlights(id);
+
+    await vi.waitFor(() => expect(rows()[0]?.dataset.orphan).toBe("false"));
   });
 
   it("clears the pane and its toggle when no paper is focused", async () => {
