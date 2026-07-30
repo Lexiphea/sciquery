@@ -1,6 +1,7 @@
 // SciQuery shell: view switching, cross-view navigation, escape handling.
 
 import { on } from "./bus.js";
+import * as digest from "./digest.js";
 import { $, scrim } from "./dom.js";
 import * as read from "./read.js";
 
@@ -116,6 +117,7 @@ function wireEscape(): void {
 
 async function boot(): Promise<void> {
   read.init();
+  digest.init();
   wireNav();
   wireEscape();
   on("open-reader", (paperId) => {

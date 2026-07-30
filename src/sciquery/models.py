@@ -64,9 +64,7 @@ class Paper(Base):
     version_history: Mapped[list | None] = mapped_column(JSON)
     # Local reading state, owned by the reader rather than by any source: where
     # the paper sits in the unread/reading/read cycle and the page last opened.
-    reading_status: Mapped[str] = mapped_column(
-        String, default="unread", server_default="unread"
-    )
+    reading_status: Mapped[str] = mapped_column(String, default="unread", server_default="unread")
     last_page: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -210,6 +208,35 @@ class ScheduledQuery(Base):
     last_run_at: Mapped[datetime | None] = mapped_column()
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class DigestItem(Base):
+    """One recent arXiv listing awaiting a human verdict (F15).
+
+    The digest is a review queue, not an ingestion path: a row here means the
+    paper was *seen* near the corpus, scored for closeness to it, and is waiting
+    for an explicit accept. ``arxiv_id`` is the normalized base id and is unique,
+    which is what keeps a later fetch from re-surfacing a dismissed candidate.
+    """
+
+    __tablename__ = "digest_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    arxiv_id: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(Text)
+    authors: Mapped[list | None] = mapped_column(JSON)
+    year: Mapped[int | None] = mapped_column(Integer)
+    abstract: Mapped[str | None] = mapped_column(Text)
+    categories: Mapped[list | None] = mapped_column(JSON)
+    # None when the corpus has no paper-level vectors to compare against yet.
+    score: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String, default="pending", server_default="pending")
+    fetched_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_digest_items_arxiv_id", "arxiv_id", unique=True),
+        Index("ix_digest_items_status", "status"),
+    )
 
 
 class EvaluationRun(Base):

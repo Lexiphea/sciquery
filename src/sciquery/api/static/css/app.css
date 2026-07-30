@@ -1727,3 +1727,81 @@ details.marginalia > summary:hover { color: var(--muted); }
    could not start. Quiet — it explains, it does not warn. */
 .compare-note { flex: 1 1 100%; font-size: 11.5px; font-style: italic; color: var(--faint); }
 .compare-note:empty { display: none; }
+
+/* ==================================================================
+   ARXIV DIGEST REVIEW QUEUE (F15) — Read · library
+   The panel borrows the drawer wholesale (same slide-in, same shared scrim):
+   it is the same kind of surface, one thing at a time over the whole app. What
+   is new here is the row — a candidate, its closeness to the corpus as a quiet
+   meter in the retrieval bars' grammar, and two verdicts. Nothing is styled to
+   look like a paper the library already holds, because it does not hold it yet.
+   ================================================================== */
+
+/* The affordance sits under the library's count, on the same baseline. */
+.lib-head-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lib-head-foot .lib-count { margin-top: 0; }
+.lib-digest { flex: none; gap: 5px; }
+/* The badge is a count, not an alert: mono and quiet, like every other number. */
+.digest-badge {
+  min-width: 15px; padding: 0 3px; border-radius: 999px;
+  font-size: 9.5px; line-height: 14px; text-align: center;
+  color: var(--accent-ink); background: var(--accent);
+}
+
+.digest-panel .drawer-head { padding-bottom: 14px; }
+.digest-bar { margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.digest-bar .btn { height: 30px; padding: 0 13px; font-size: 12.5px; }
+/* Which categories the last fetch actually looked at — provenance, not a control. */
+.digest-scope { font-size: 10.5px; color: var(--faint); }
+.digest-scope:empty { display: none; }
+#digest-status:empty { display: none; }
+.digest-body { padding-top: 4px; }
+
+.dg-list { display: flex; flex-direction: column; }
+.dg-row { padding: 14px 0 15px; border-bottom: 1px solid var(--hair); }
+.dg-row:first-child { padding-top: 6px; }
+.dg-title {
+  display: block; font-family: var(--serif); font-size: 14.5px; font-weight: 600;
+  line-height: 1.35; color: var(--ink); text-decoration: none;
+}
+.dg-title:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.dg-sub { margin-top: 3px; font-size: 11.5px; color: var(--faint); }
+
+/* Closeness, in the retrieval bars' grammar: label, quiet fill, number. */
+.dg-meter { margin-top: 9px; display: grid; grid-template-columns: 76px minmax(40px, 1fr) 44px; gap: 8px; align-items: center; }
+.dg-meter-lbl { font-size: 10px; color: var(--muted); }
+.dg-bar { height: 3px; background: var(--hair); border-radius: 2px; overflow: hidden; }
+.dg-fill { display: block; height: 100%; background: var(--jump); }
+.dg-val { font-size: 10px; color: var(--faint); text-align: right; }
+/* No index to be near: say it in words rather than draw an empty bar. */
+.dg-meter.unscored { display: block; font-size: 10px; color: var(--faint); }
+
+.dg-abstract { margin-top: 9px; }
+.dg-abstract > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint);
+}
+.dg-abstract > summary::-webkit-details-marker { display: none; }
+.dg-abstract > summary::before { content: "›"; font-size: 13px; line-height: 1; transition: transform 0.12s ease; }
+.dg-abstract[open] > summary::before { transform: rotate(90deg); }
+.dg-abstract > summary:hover { color: var(--ink); }
+.dg-abstract p { margin: 7px 0 0; font-family: var(--serif); font-size: 13px; line-height: 1.6; color: var(--muted); }
+
+.dg-actions { margin-top: 11px; display: flex; gap: 8px; }
+.dg-actions .btn { height: 30px; padding: 0 14px; font-size: 12.5px; }
+/* Accepted: the row stays put so the queue does not jump under the reader, and
+   loses its emphasis so what is left to review still reads first. */
+.dg-row.accepted .dg-title { color: var(--muted); font-weight: 500; }
+.dg-row.accepted .dg-meter { opacity: 0.5; }
+.dg-added { margin-top: 11px; font-size: 11.5px; color: var(--ok); }
+.dg-added::before { content: "✓"; font-size: 10px; margin-right: 6px; }
+
+.dg-empty { padding: 30px 4px; text-align: center; }
+.dg-empty .big { display: block; font-family: var(--serif); font-size: 14.5px; margin-bottom: 5px; }
+.dg-empty p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .dg-meter { grid-template-columns: minmax(40px, 1fr) 44px; }
+  .dg-meter-lbl { display: none; }
+}
