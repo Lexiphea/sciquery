@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -131,11 +131,41 @@ class PaperOut(BaseModel):
     doi: str | None = None
     arxiv_id: str | None = None
     source: str | None = None
+    source_url: str | None = None
+    pdf_url: str | None = None
     field_of_study: str | None = None
     external_ids: dict[str, str] = Field(default_factory=dict)
     keywords: list[str] = Field(default_factory=list)
     version: str | None = None
     content_hash: str | None = None
+    # Ingestion lineage collected at ingest/enrichment time (FR-013/FR-014).
+    # ``version_history`` entries are ``{version, seen_at, source_updated_at}``.
+    license: str | None = None
+    arxiv_version: str | None = None
+    version_history: list[dict[str, Any]] = Field(default_factory=list)
+    # Provider-reported citation count, read out of the newest SourceRecord
+    # payload on single-paper reads. Left null by list responses so ``GET
+    # /papers`` never fans out over per-paper source payloads.
+    cited_by_count: int | None = None
+
+
+SimilarRelation = Literal["vector", "semantic", "cites", "cited_by"]
+
+
+class SimilarPaperOut(BaseModel):
+    """One neighbour of a paper, with the signal that surfaced it.
+
+    ``score`` is the fused vector/edge similarity where a signal supplied one;
+    citation-only neighbours carry no score.
+    """
+
+    paper_id: str
+    title: str | None = None
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    venue: str | None = None
+    relation: SimilarRelation
+    score: float | None = None
 
 
 class PaperUpdate(BaseModel):

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
+from sciquery.api.similar import find_similar_papers
 from sciquery.identifiers import normalize_arxiv, normalize_doi
 from sciquery.ingestion.enrich import enrich_metadata
 from sciquery.ingestion.pipeline import rebuild_ingestion_indexes
@@ -30,7 +31,7 @@ from sciquery.models import (
     ParserRun,
     SourceRecord,
 )
-from sciquery.schemas import ChunkOut, PaperMetadata, PaperOut, PaperUpdate
+from sciquery.schemas import ChunkOut, PaperMetadata, PaperOut, PaperUpdate, SimilarPaperOut
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -87,7 +88,7 @@ def get_paper(paper_id: str, state: StateDep) -> PaperOut:
         paper = session.get(Paper, paper_id)
         if paper is None:
             raise HTTPException(status_code=404, detail="Paper not found")
-        return _paper_out(paper)
+        return _paper_out(paper, _cited_by_count(session, paper_id))
 
 
 @router.patch("/{paper_id}", response_model=PaperOut)
@@ -159,7 +160,7 @@ def update_paper(paper_id: str, update: PaperUpdate, state: StateDep) -> PaperOu
                 venue=paper.venue,
                 doi=paper.doi,
             )
-        patched = _paper_out(paper)
+        patched = _paper_out(paper, _cited_by_count(session, paper_id))
         current = _paper_metadata(paper)
 
     # The flag gates automatic enrichment (upload and this PATCH); the explicit
@@ -238,7 +239,7 @@ def _apply_enrichment(
                 venue=paper.venue,
                 doi=paper.doi,
             )
-        return _paper_out(paper)
+        return _paper_out(paper, _cited_by_count(session, paper_id))
 
 
 @router.delete("/{paper_id}", status_code=204, response_class=Response)
@@ -385,13 +386,24 @@ def get_neighbors(
     ]
 
 
+@router.get("/{paper_id}/similar", response_model=list[SimilarPaperOut])
+def get_similar_papers(
+    paper_id: str,
+    *,
+    limit: Annotated[int, Query(ge=1, le=50)] = 8,
+    state: StateDep,
+) -> list[SimilarPaperOut]:
+    """Papers related to ``paper_id`` by vector similarity or graph adjacency."""
+    return find_similar_papers(state, paper_id, limit)
+
+
 def _require_paper(state: AppState, paper_id: str) -> None:
     with state.session_factory() as session:
         if session.get(Paper, paper_id) is None:
             raise HTTPException(status_code=404, detail="Paper not found")
 
 
-def _paper_out(paper: Paper) -> PaperOut:
+def _paper_out(paper: Paper, cited_by_count: int | None = None) -> PaperOut:
     return PaperOut(
         paper_id=paper.paper_id,
         title=paper.title,
@@ -402,12 +414,38 @@ def _paper_out(paper: Paper) -> PaperOut:
         doi=paper.doi,
         arxiv_id=paper.arxiv_id,
         source=paper.source,
+        source_url=paper.source_url,
+        pdf_url=paper.pdf_url,
         field_of_study=paper.field_of_study,
         external_ids=paper.external_ids or {},
         keywords=paper.keywords or [],
         version=paper.version,
         content_hash=paper.content_hash,
+        license=paper.license,
+        arxiv_version=paper.arxiv_version,
+        version_history=paper.version_history or [],
+        cited_by_count=cited_by_count,
     )
+
+
+def _cited_by_count(session: Session, paper_id: str) -> int | None:
+    """Provider-reported citation count from this paper's newest source payload.
+
+    Enrichment already stores the complete provider response on ``SourceRecord``
+    (OpenAlex reports ``cited_by_count``), so the count is read back on demand
+    rather than denormalised onto ``Paper``. Single-paper reads only: it costs one
+    extra query, and the list endpoint must not fan out over full payloads.
+    """
+    payloads = session.scalars(
+        select(SourceRecord.raw_payload)
+        .where(SourceRecord.paper_id == paper_id)
+        .order_by(SourceRecord.fetched_at.desc())
+    ).all()
+    for payload in payloads:
+        count = payload.get("cited_by_count") if isinstance(payload, dict) else None
+        if isinstance(count, int):
+            return count
+    return None
 
 
 def _paper_metadata(paper: Paper) -> PaperMetadata:

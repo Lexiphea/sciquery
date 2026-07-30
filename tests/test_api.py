@@ -60,6 +60,7 @@ from sciquery.models import (
     Paper,
     ParserRun,
     SearchRun,
+    SourceRecord,
     SynthesisJob,
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
@@ -299,6 +300,95 @@ def test_health_papers_and_404(api_world: ApiWorld) -> None:
     assert api_world.client.get("/papers/p1/citations").json()[0]["cited_paper_id"] == "p2"
     assert api_world.client.get("/papers/p1/cited-by").json()[0]["citing_paper_id"] == "p3"
     assert api_world.client.get("/papers/missing").status_code == 404
+
+
+def test_similar_papers_fuses_vector_and_graph_signals(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        _required(session.get(Paper, "p2")).venue = "SIGIR"
+        session.commit()
+
+    items = api_world.client.get("/papers/p1/similar").json()
+
+    assert {item["paper_id"] for item in items} >= {"p2", "p3"}
+    assert "p1" not in {item["paper_id"] for item in items}
+    by_id = {item["paper_id"]: item for item in items}
+    assert set(by_id["p2"]) == {
+        "paper_id",
+        "title",
+        "authors",
+        "year",
+        "venue",
+        "relation",
+        "score",
+    }
+    assert by_id["p2"]["title"] == "Citation Graphs"
+    assert by_id["p2"]["authors"] == ["Grace"]
+    assert by_id["p2"]["year"] == 2022
+    assert by_id["p2"]["venue"] == "SIGIR"
+    # p2 is cited by p1; p3 is both a citing paper and a semantic neighbour, and
+    # the more specific semantic relation wins.
+    assert by_id["p2"]["relation"] == "cites"
+    assert by_id["p3"]["relation"] == "semantic"
+    scores = [item["score"] for item in items]
+    assert scores == sorted(scores, key=lambda score: -(score or 0.0))
+    assert len(api_world.client.get("/papers/p1/similar", params={"limit": 1}).json()) == 1
+    assert api_world.client.get("/papers/missing/similar").status_code == 404
+
+
+def test_similar_papers_rank_by_relation_without_vectors(
+    api_world: ApiWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # With no ANN vector the ranking falls back to the relation: an unscored
+    # citation edge outranks a weak semantic edge, and a neighbour reached over
+    # both edge types still reports the more specific ``semantic`` relation.
+    graph = NetworkXKnowledgeGraph()
+    for paper_id in ("p1", "p2", "p3", "p4"):
+        graph.add_paper_node(paper_id)
+    graph.add_citation_edge("p1", "p3")
+    graph.add_semantic_edge("p1", "p2", 0.5)
+    graph.add_citation_edge("p4", "p1")
+    graph.add_semantic_edge("p1", "p4", 0.4)
+    api_world.state.set_graph(graph)
+    monkeypatch.setattr(api_world.state.index_manager, "get_vector", lambda *_: None)
+
+    items = api_world.client.get("/papers/p1/similar").json()
+
+    assert [item["paper_id"] for item in items] == ["p3", "p2", "p4"]
+    assert [item["relation"] for item in items] == ["cites", "semantic", "semantic"]
+    assert [item["score"] for item in items] == [None, 0.5, 0.4]
+
+
+def test_paper_detail_exposes_source_lineage_and_citation_count(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        paper = _required(session.get(Paper, "p3"))
+        paper.source_url = "https://openalex.org/W1"
+        paper.pdf_url = "https://example.org/p3.pdf"
+        paper.license = "cc-by"
+        paper.arxiv_version = "v2"
+        paper.version_history = [
+            {"version": "v1", "seen_at": "2026-01-01T00:00:00+00:00", "source_updated_at": None}
+        ]
+        session.add(
+            SourceRecord(paper_id="p3", source="openalex", raw_payload={"cited_by_count": 42})
+        )
+        session.commit()
+
+    detail = api_world.client.get("/papers/p3").json()
+    listed = {item["paper_id"]: item for item in api_world.client.get("/papers").json()}
+
+    assert detail["source_url"] == "https://openalex.org/W1"
+    assert detail["pdf_url"] == "https://example.org/p3.pdf"
+    assert detail["license"] == "cc-by"
+    assert detail["arxiv_version"] == "v2"
+    assert detail["version_history"] == [
+        {"version": "v1", "seen_at": "2026-01-01T00:00:00+00:00", "source_updated_at": None}
+    ]
+    assert detail["cited_by_count"] == 42
+    # No source payload at all, and list rows never fan out over payloads.
+    assert api_world.client.get("/papers/p1").json()["cited_by_count"] is None
+    assert listed["p3"]["license"] == "cc-by"
+    assert listed["p3"]["cited_by_count"] is None
 
 
 def test_paper_details_can_be_edited(api_world: ApiWorld) -> None:
