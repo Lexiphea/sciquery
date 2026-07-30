@@ -1688,8 +1688,9 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 /* ---------- the chain on the canvas ---------- */
 
-/* Drawn only when the whole chain is in the current slice (see graph.ts), so an
-   accented run of edges always means the path that was traced. */
+/* Only the part of the chain the current slice holds is drawn — a hop needs both
+   its papers on screen (see derivePath in graph.ts) — so an accented run of edges
+   always means the path that was traced. */
 .gnode.path-node circle { stroke: var(--accent); stroke-width: 2.5px; }
 .glink.path-edge { stroke: var(--accent); stroke-opacity: 0.95; stroke-width: 2px; }
 

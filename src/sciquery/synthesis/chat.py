@@ -169,9 +169,8 @@ def _comparison_context(papers: list[dict[str, object]]) -> str:
     """The system prompt for a comparison conversation.
 
     The scope is closed: exactly the listed papers, no corpus-wide broadening.
-    ``search_paper`` already takes an arbitrary ``paper_id`` (see the pi
-    extension's tool schema), so no tool-side change is needed — the model is
-    told to call it once per paper instead of reaching for ``search_corpus``.
+    ``search_paper`` takes an arbitrary ``paper_id``, so the model is told to
+    call it once per paper instead of reaching for ``search_corpus``.
     """
     roster = "\n".join(
         f"- {paper['paper_id']} — “{paper.get('title') or 'Untitled'}” "
