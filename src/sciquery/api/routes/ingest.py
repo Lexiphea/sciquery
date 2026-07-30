@@ -994,7 +994,10 @@ def _rebuild_vector_indexes(state: AppState) -> None:
                 state.settings.paper_embedding_model,
             )
         session.commit()
-        _save_namespaces(state, CORPUS_NAMESPACES)
+        # Same lock the incremental path holds: a rebuild and an upload must not
+        # write the same namespace files concurrently.
+        with state.index_write_lock:
+            _save_namespaces(state, CORPUS_NAMESPACES)
         registry = EmbeddingRegistry(state.settings.index_dir)
         _set_registry_entry(state, registry, "chunks", chunk_vectors, len(chunk_rows))
         _set_registry_entry(state, registry, "papers", paper_vectors, len(papers))
