@@ -285,6 +285,44 @@ it("ignores Enter in the composer while this paper's answer is streaming", async
   expect(document.querySelector<HTMLElement>("#toast")?.hidden).toBe(true);
 });
 
+// A stream outliving its paper would go on talking to a conversation the server
+// has just deleted.
+it("stops a live stream when its paper is deleted", async () => {
+  let aborted = false;
+  mockApi({
+    papers: [
+      { paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025 },
+      { paper_id: "paper-2", title: "Another Paper", authors: [], year: 2024 },
+    ],
+    stream: (send, _close, signal) => {
+      send('event: answer_delta\ndata: {"text":"Half an answer"}\n\n');
+      signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+    },
+  });
+  await openChat();
+  const send = document.querySelector<HTMLButtonElement>("#chat-send");
+  if (!send) throw new Error("Chat fixture is incomplete");
+
+  ask("What is the contribution?");
+  await vi.waitFor(() => expect(send.textContent).toBe("Stop"));
+  await vi.waitFor(() => expect(document.querySelector(".turn-a")?.textContent).toContain("Half an answer"));
+
+  const deleteFrom = (row: HTMLElement): void => {
+    row.querySelector<HTMLButtonElement>(".lib-item-menu-button")?.click();
+    row.querySelector<HTMLButtonElement>(".paper-delete")?.click();
+  };
+  deleteFrom(document.querySelectorAll<HTMLElement>(".lib-item-wrap")[0]);
+  // A second delete commits the first out of its undo window without a six-second
+  // wait — the same path the timer takes.
+  deleteFrom(document.querySelectorAll<HTMLElement>(".lib-item-wrap")[0]);
+
+  await vi.waitFor(() => expect(aborted).toBe(true));
+  // The send control speaks for whatever is on screen, and nothing is.
+  await vi.waitFor(() => expect(send.textContent).toBe("Ask"));
+});
+
 it("reports a stop that lands before any text arrives", async () => {
   mockApi({ stream: () => {} });
   await openChat();

@@ -238,6 +238,29 @@ describe("reading position", () => {
       vi.useRealTimers();
     }
   });
+
+  it("drops the position when the reader leaves before the debounce fires", async () => {
+    await openReader();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const scroll = document.querySelector<HTMLElement>("#pdf-scroll");
+      if (!scroll) throw new Error("Missing #pdf-scroll");
+      scroll.dispatchEvent(new Event("scroll"));
+
+      // Away to another paper inside the window. paper-2 resumes at page 4, which
+      // is the proof its PDF is the one on screen when the write comes due.
+      document.querySelectorAll<HTMLButtonElement>(".lib-item")[1]?.click();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(document.querySelector(".toast-msg")?.textContent).toBe("Picked up at page 4.");
+
+      await vi.advanceTimersByTimeAsync(1700);
+      // paper-1's page was never written, and paper-2 was certainly not told it
+      // is wherever paper-1 was left — that would clobber its own resume point.
+      expect(patches().filter(([, body]) => "last_page" in body)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("section outline grouping", () => {
