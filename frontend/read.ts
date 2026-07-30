@@ -50,6 +50,7 @@ interface PdfJsModule {
 }
 type LibrarySort = "added" | "title" | "published";
 type SortDirection = "asc" | "desc";
+type ReadingStatus = "unread" | "reading" | "read";
 
 function assertPdfJs(value: unknown): asserts value is PdfJsModule {
   const module = record(value);
@@ -126,6 +127,64 @@ let observer: IntersectionObserver | null = null;
 let renderSeq = 0; // invalidates in-flight renders on reload/zoom
 const renderTasks = new Set<PdfRenderTask>(); // in-flight PDF.js RenderTasks, cancellable
 // =====================================================================
+// Reading state
+// =====================================================================
+// Reader-owned, not source metadata: the server carries `reading_status` and
+// `last_page` on every paper payload, parsePaper drops both, and they are kept
+// here instead — one cache the library marker, the ⋮ menu and the resume
+// prompt all read from, so none of them waits on a request.
+interface ReadingState {
+  status: ReadingStatus;
+  lastPage: number | null;
+}
+const readingStates = new Map<string, ReadingState>();
+const READING_WORD: Record<ReadingStatus, string> = { unread: "Unread", reading: "Reading", read: "Read" };
+function isReadingStatus(value: unknown): value is ReadingStatus {
+  return value === "unread" || value === "reading" || value === "read";
+}
+function absorbReadingState(value: unknown): void {
+  for (const entry of Array.isArray(value) ? value : [value]) {
+    const item = record(entry);
+    if (!item || typeof item.paper_id !== "string") continue;
+    readingStates.set(item.paper_id, {
+      status: isReadingStatus(item.reading_status) ? item.reading_status : "unread",
+      lastPage: typeof item.last_page === "number" ? item.last_page : null,
+    });
+  }
+}
+function readingOf(paperId: string): ReadingState {
+  return readingStates.get(paperId) ?? { status: "unread", lastPage: null };
+}
+const readToggleLabel = (status: ReadingStatus): string => (status === "read" ? "Mark as unread" : "Mark as read");
+// Reading state never joins the metadata editor's dirty-field body — it travels
+// on its own PATCH carrying only what moved, so an automatic "now reading" can
+// never freeze a metadata field against future enrichment. Fire-and-forget: the
+// cache and the row move first, and a failed request costs nothing worth a toast.
+function patchReading(paperId: string, patch: Partial<ReadingState>): void {
+  const current = readingOf(paperId);
+  const next: ReadingState = { ...current, ...patch };
+  const body: Record<string, JsonValue> = {};
+  if (next.status !== current.status) body.reading_status = next.status;
+  if (next.lastPage !== current.lastPage) body.last_page = next.lastPage;
+  if (!Object.keys(body).length) return;
+  readingStates.set(paperId, next);
+  markReading(paperId);
+  void api("/papers/" + encodeURIComponent(paperId), { method: "PATCH", body }).catch(() => {});
+}
+// Repaints the one row that changed rather than reloading the list: a reload
+// during the undo window would have to re-filter pending deletes, and the
+// gesture that moved the state is far too small to earn that.
+function markReading(paperId: string): void {
+  const item = libraryItem(paperId);
+  if (!item) return;
+  const status = readingOf(paperId).status;
+  item.dataset.reading = status;
+  const word = item.querySelector(".li-reading");
+  if (word) word.textContent = READING_WORD[status];
+  const toggle = item.parentElement?.querySelector<HTMLButtonElement>(".paper-read-toggle");
+  if (toggle) toggle.textContent = readToggleLabel(status);
+}
+// =====================================================================
 // Library
 // =====================================================================
 let libToken = 0; // discard out-of-order library search responses
@@ -148,9 +207,12 @@ function libraryYears(): { min: number | null; max: number | null } {
     max: num($<HTMLInputElement>("lib-year-max").value),
   };
 }
+function libraryReading(): string {
+  return $<HTMLSelectElement>("lib-reading").value;
+}
 function libraryFiltered(): boolean {
   const years = libraryYears();
-  return !!libraryQuery() || years.min !== null || years.max !== null;
+  return !!libraryQuery() || !!libraryReading() || years.min !== null || years.max !== null;
 }
 function libraryPath(query?: string, offset = 0): string {
   const params = new URLSearchParams({
@@ -163,6 +225,8 @@ function libraryPath(query?: string, offset = 0): string {
   const years = libraryYears();
   if (years.min !== null) params.set("year_min", String(years.min));
   if (years.max !== null) params.set("year_max", String(years.max));
+  const reading = libraryReading();
+  if (reading) params.set("reading_status", reading);
   return "/papers?" + params.toString();
 }
 // Says whether the list is everything, so a round 50 is never read as a total.
@@ -176,11 +240,13 @@ function updateLibraryCount(): void {
   const shown = $("lib-list").querySelectorAll(".lib-item").length;
   $("lib-count").textContent = libraryCountLine(shown, libraryComplete, libraryFiltered());
 }
+function libraryYearRange(): string {
+  const years = libraryYears();
+  return years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
+}
 // The fold stays shut once a filter is set unless it says so on its summary.
 function updateFilterSummary(): void {
-  const years = libraryYears();
-  const label = years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
-  $("lib-filters-active").textContent = label;
+  $("lib-filters-active").textContent = [libraryYearRange(), libraryReading()].filter(Boolean).join(" · ");
 }
 function updateSortButtons() {
   document.querySelectorAll<HTMLElement>(".lib-sort button").forEach((button) => {
@@ -209,7 +275,9 @@ async function loadLibrary(query?: string): Promise<void> {
   const token = ++libToken;
   const list = $("lib-list");
   try {
-    const papers = parsePapers(await api<unknown>(libraryPath(query)));
+    const listed = await api<unknown>(libraryPath(query));
+    absorbReadingState(listed);
+    const papers = parsePapers(listed);
     if (token !== libToken) return;
     renderLibrary(papers, query);
   } catch (e) {
@@ -234,6 +302,17 @@ function showLibrarySkeleton(): void {
 function livePapers(papers: PaperSummary[]): PaperSummary[] {
   return pendingDeletes.size ? papers.filter((p) => !pendingDeletes.has(p.paper_id)) : papers;
 }
+// An empty list names the filters that emptied it, so it is never mistaken for
+// an empty corpus.
+export function libraryEmptyLine(query: string, range: string, reading: string): string {
+  const bits = [query ? "“" + query + "”" : "", range ? "the years " + range : ""].filter(Boolean);
+  if (bits.length) return "No papers" + (reading ? " marked " + reading : "") + " match " + bits.join(" in ") + ".";
+  if (reading) return "No papers are marked " + reading + ".";
+  return "The library is empty. Add a PDF below, or grow the corpus from the Ask view.";
+}
+function libraryEmptyMessage(query?: string): string {
+  return esc(libraryEmptyLine(query || "", libraryYearRange(), libraryReading()));
+}
 function renderLibrary(fetched: PaperSummary[], query?: string): void {
   const list = $("lib-list");
   pdfBadgeObserver?.disconnect();
@@ -245,21 +324,7 @@ function renderLibrary(fetched: PaperSummary[], query?: string): void {
   libraryComplete = fetched.length < LIB_PAGE;
   const papers = livePapers(fetched);
   if (!papers.length) {
-    const years = libraryYears();
-    const range = years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
-    list.appendChild(
-      el(
-        '<div class="lib-empty">' +
-          (query || range
-            ? "No papers match " +
-              [query ? "“" + esc(query) + "”" : "", range ? "the years " + esc(range) : ""]
-                .filter(Boolean)
-                .join(" in ") +
-              "."
-            : "The library is empty. Add a PDF below, or grow the corpus from the Ask view.") +
-          "</div>",
-      ),
-    );
+    list.appendChild(el('<div class="lib-empty">' + libraryEmptyMessage(query) + "</div>"));
     updateLibraryCount();
     return;
   }
@@ -269,14 +334,21 @@ function appendLibrary(papers: PaperSummary[]): void {
   const list = $("lib-list");
   for (const p of papers) {
     const row = el('<div class="lib-item-wrap" role="listitem"></div>');
+    const reading = readingOf(p.paper_id).status;
     const item = el(
-      '<button type="button" class="lib-item">' +
+      '<button type="button" class="lib-item" data-reading="' +
+        reading +
+        '">' +
         '<span class="li-title">' +
         esc(p.title || p.paper_id) +
         "</span>" +
         '<span class="li-sub">' +
         esc([authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ") || p.paper_id) +
-        "</span></button>",
+        // The gutter mark and the muted title are the visual half of this; the
+        // word is the half a screen reader gets.
+        '<span class="visually-hidden li-reading">' +
+        READING_WORD[reading] +
+        "</span></span></button>",
     );
     const menuButton = el<HTMLButtonElement>(
       '<button type="button" class="lib-item-menu-button" title="Paper options" ' +
@@ -287,6 +359,9 @@ function appendLibrary(papers: PaperSummary[]): void {
     const menu = el(
       '<div class="suggest paper-menu" role="menu" hidden>' +
         '<button type="button" class="paper-edit" role="menuitem">Edit details</button>' +
+        '<button type="button" class="paper-read-toggle" role="menuitem">' +
+        readToggleLabel(reading) +
+        "</button>" +
         '<button type="button" class="paper-refetch" role="menuitem">Re-fetch metadata</button>' +
         '<a role="menuitem" target="_blank" rel="noopener">Open PDF in new tab</a>' +
         '<button type="button" class="paper-delete" role="menuitem">Delete paper</button></div>',
@@ -302,6 +377,12 @@ function appendLibrary(papers: PaperSummary[]): void {
       paperEditorReturnFocus = menuButton;
       closePaperMenu();
       openPaperEditor(p);
+    });
+    menu.querySelector<HTMLButtonElement>(".paper-read-toggle")?.addEventListener("click", () => {
+      closePaperMenu(true);
+      const next: ReadingStatus = readingOf(p.paper_id).status === "read" ? "unread" : "read";
+      patchReading(p.paper_id, { status: next });
+      toast(next === "read" ? "Marked as read." : "Marked as unread.");
     });
     const refetch = menu.querySelector<HTMLButtonElement>(".paper-refetch");
     refetch?.addEventListener("click", () => void refetchMetadata(p, menu, refetch));
@@ -340,7 +421,9 @@ async function loadMoreLibrary(): Promise<void> {
   const row = $("lib-list").querySelector<HTMLElement>(".lib-more-row");
   if (row) row.innerHTML = busyLine("loading more…");
   try {
-    const papers = parsePapers(await api<unknown>(libraryPath(libraryQuery(), libraryOffset)));
+    const listed = await api<unknown>(libraryPath(libraryQuery(), libraryOffset));
+    absorbReadingState(listed);
+    const papers = parsePapers(listed);
     if (token !== libToken) return;
     libraryOffset += papers.length;
     libraryComplete = papers.length < LIB_PAGE;
@@ -604,12 +687,15 @@ const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
 function libraryQuery(): string {
   return $<HTMLInputElement>("lib-search").value.trim();
 }
-function libraryRow(paperId: string): HTMLElement | null {
+function libraryItem(paperId: string): HTMLElement | null {
   return (
-    Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item"))
-      .find((candidate) => candidate.dataset.paperId === paperId)
-      ?.closest(".lib-item-wrap") ?? null
+    Array.from($("lib-list").querySelectorAll<HTMLElement>(".lib-item")).find(
+      (candidate) => candidate.dataset.paperId === paperId,
+    ) ?? null
   );
+}
+function libraryRow(paperId: string): HTMLElement | null {
+  return libraryItem(paperId)?.closest(".lib-item-wrap") ?? null;
 }
 function deletePaper(paper: PaperSummary): void {
   // One pending delete at a time: a second gesture commits the first, so the
@@ -652,8 +738,12 @@ async function commitDelete(paperId: string): Promise<void> {
   // "show more" would page past a paper.
   if (libraryOffset > 0) libraryOffset -= 1;
   paperChat.forget(paperId);
+  outlines.delete(paperId);
+  readingStates.delete(paperId);
   if (focusedId !== paperId) return;
   focusedId = null;
+  setOutlineOpen(false);
+  $("outline-toggle").hidden = true;
   try {
     localStorage.removeItem("sciquery.read.paper");
   } catch {
@@ -703,21 +793,46 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
   const title = $("reader-title");
   title.textContent = (meta && meta.title) || paperId;
   title.classList.add("focused");
-  if (!meta || !meta.title) {
-    api("/papers/" + encodeURIComponent(paperId))
-      .then((value: unknown) => {
-        const p = parsePaper(value);
-        if (!p) return;
-        if (focusedId === paperId) {
-          title.textContent = p.title || paperId;
-        }
-      })
-      .catch(() => {});
-  }
+  // The list carries reading state for every row it drew; a paper reached from
+  // anywhere else (a drawer, the graph, a fresh upload) has none, and guessing
+  // "unread" there would restart a paper that was already finished.
+  const detail: Promise<unknown> | null =
+    !meta || !meta.title || !readingStates.has(paperId)
+      ? api("/papers/" + encodeURIComponent(paperId)).catch(() => null)
+      : null;
+  void detail?.then((value: unknown) => {
+    absorbReadingState(value);
+    const p = parsePaper(value);
+    if (p && focusedId === paperId) title.textContent = p.title || paperId;
+  });
   paperChat.show(paperId);
   void paperChat.hydrate(paperId);
+  focusOutline(paperId);
   await loadPdf(paperId);
+  await detail;
+  if (focusedId === paperId) beginReading(paperId);
 }
+// Opening a paper is the gesture that starts it. The resume offer only exists
+// where it can be acted on — the pages have to be built for a jump to land.
+function beginReading(paperId: string): void {
+  const state = readingOf(paperId);
+  if (state.status === "unread") patchReading(paperId, { status: "reading" });
+  const page = state.lastPage;
+  if (!page || page <= 1 || !pageWrappers.length) return;
+  jumpToPage(page);
+  toast("Picked up at page " + page + ".", {
+    label: "Start from the beginning",
+    run: () => {
+      jumpToPage(1);
+      patchReading(paperId, { lastPage: 1 });
+    },
+  });
+}
+// Where the reader got to, recorded a beat after they stop moving — scrolling
+// past forty pages is one position, not forty.
+const rememberPage = debounce(() => {
+  if (pdfPaperId && pdfDoc) patchReading(pdfPaperId, { lastPage: currentPage() });
+}, 2000);
 // =====================================================================
 // PDF viewer
 // =====================================================================
@@ -1061,6 +1176,108 @@ async function jumpToDestination(target: LinkTarget): Promise<void> {
   jumpToPage(target.page, offset);
 }
 // =====================================================================
+// Section outline
+// =====================================================================
+// The chunk list read as a table of contents: consecutive chunks sharing a
+// section are one entry, and the entry's page is the first one it covers.
+export interface OutlineEntry {
+  name: string;
+  page: number | null;
+  unlabeled: boolean;
+}
+function sectionName(item: Record<string, unknown>): string | null {
+  const raw = item.section_name ?? item.section;
+  const name = typeof raw === "string" ? raw.trim() : "";
+  return name || null;
+}
+export function outlineSections(value: unknown): OutlineEntry[] {
+  const entries: OutlineEntry[] = [];
+  let group: string | null | undefined;
+  for (const raw of Array.isArray(value) ? value : []) {
+    const item = record(raw);
+    if (!item) continue;
+    const name = sectionName(item);
+    const page = typeof item.page_start === "number" ? item.page_start : null;
+    const last = entries[entries.length - 1];
+    // Same section as the chunk before it: the entry already exists, and only
+    // borrows a page if the chunk that opened it had none.
+    if (last && name === group) {
+      last.page ??= page;
+      continue;
+    }
+    group = name;
+    // Unlabeled chunks are usually the title block and abstract the section
+    // detector could not name; later ones are gaps in it.
+    entries.push({ name: name ?? (entries.length ? "unlabeled" : "front matter"), page, unlabeled: name === null });
+  }
+  return entries;
+}
+const outlines = new Map<string, OutlineEntry[]>();
+let outlineOpen = false;
+let outlineToken = 0; // drops a fetch whose paper is no longer focused
+function renderOutline(entries: OutlineEntry[]): void {
+  const body = $("outline-body");
+  body.innerHTML = "";
+  if (!entries.length) {
+    body.appendChild(el('<div class="state-quiet">No sections were detected in this paper.</div>'));
+    return;
+  }
+  for (const entry of entries) {
+    const row = el<HTMLButtonElement>(
+      '<button type="button" class="outline-row"' +
+        (entry.unlabeled ? ' data-unlabeled="true"' : "") +
+        '><span class="ol-name">' +
+        esc(entry.name) +
+        '</span><span class="ol-page mono">' +
+        (entry.page === null ? "" : entry.page) +
+        "</span></button>",
+    );
+    const page = entry.page;
+    if (page === null) row.disabled = true;
+    else row.addEventListener("click", () => jumpToPage(page));
+    body.appendChild(row);
+  }
+}
+async function loadOutline(paperId: string): Promise<void> {
+  const cached = outlines.get(paperId);
+  if (cached) {
+    renderOutline(cached);
+    return;
+  }
+  const token = ++outlineToken;
+  const body = $("outline-body");
+  body.innerHTML = busyLine("reading the sections…");
+  try {
+    const entries = outlineSections(await api<unknown>("/papers/" + encodeURIComponent(paperId) + "/chunks"));
+    if (token !== outlineToken) return;
+    outlines.set(paperId, entries);
+    renderOutline(entries);
+  } catch (error) {
+    if (token !== outlineToken) return;
+    body.innerHTML = '<div class="state-quiet">Could not load the outline. ' + esc(errorMessage(error)) + "</div>";
+  }
+}
+// Off by default and per-session, not per-paper: a reader who wants the
+// structure of one paper usually wants it for the next one too. Opening it
+// narrows the viewer, so a fitted page is refitted to what is left.
+function setOutlineOpen(open: boolean): void {
+  outlineOpen = open;
+  $("outline").hidden = !open;
+  $("outline-toggle").setAttribute("aria-expanded", String(open));
+  if (open && focusedId) void loadOutline(focusedId);
+  if (pdfDoc && fitMode) rescale(fitScale(), true);
+}
+function focusOutline(paperId: string): void {
+  outlineToken += 1;
+  $("outline-toggle").hidden = false;
+  if (outlineOpen) void loadOutline(paperId);
+  else $("outline-body").innerHTML = "";
+}
+function forgetOutline(paperId: string): void {
+  outlines.delete(paperId);
+  if (outlineOpen && focusedId === paperId) void loadOutline(paperId);
+}
+// =====================================================================
 // Overlays (narrow widths)
 // =====================================================================
 function toggleOverlay(id: string, btnId: string): void {
@@ -1117,8 +1334,11 @@ export function init() {
     void loadLibrary(libraryQuery());
   }, 300);
   for (const id of ["lib-year-min", "lib-year-max"]) $(id).addEventListener("input", filterChanged);
+  $("lib-reading").addEventListener("change", filterChanged);
   wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
     forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
+    // Re-ingesting rewrites the chunks the outline was built from.
+    forgetOutline(data.paper_id);
     libraryLoaded = true;
     loadLibrary(libraryQuery());
     // Route through requestFocus so an in-flight chat stream is confirmed or
@@ -1154,6 +1374,12 @@ export function init() {
       if (pdfDoc) $("page-ind").textContent = "p. " + currentPage() + " / " + pdfDoc.numPages;
     }, 80),
   );
+  $("pdf-scroll").addEventListener("scroll", rememberPage);
+  $("outline-toggle").addEventListener("click", () => setOutlineOpen(!outlineOpen));
+  $("outline-close").addEventListener("click", () => {
+    setOutlineOpen(false);
+    $("outline-toggle").focus();
+  });
   // Library toggle: overlay at narrow widths, collapse-in-place at wide.
   const narrowMq = window.matchMedia("(max-width: 1099px)");
   $("lib-toggle").addEventListener("click", () => {
@@ -1182,7 +1408,10 @@ export function init() {
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
 export function preloadLibrary(): Promise<PaperSummary[]> {
-  initialLibrary ??= api<unknown>(libraryPath("")).then(parsePapers);
+  initialLibrary ??= api<unknown>(libraryPath("")).then((listed) => {
+    absorbReadingState(listed);
+    return parsePapers(listed);
+  });
   return initialLibrary;
 }
 export function forgetPreloadedLibrary(): void {
