@@ -1513,6 +1513,129 @@ def test_conversation_mid_turn_error_persists_no_messages(api_world: ApiWorld) -
         assert conversation.updated_at == updated_at
 
 
+class _StaticPiChat:
+    """Pi chat double that emits one ``done`` event with a fixed final text."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.recovery_prompt: str | None = None
+
+    async def stream(
+        self,
+        prompt: PiPrompt,
+        *,
+        session_id: OptionalPiPrompt = None,
+        recovery_prompt: OptionalPiPrompt = None,
+        on_acquired: PiCallback | None = None,
+        on_released: PiCallback | None = None,
+    ) -> AsyncGenerator[dict[str, str], None]:
+        del prompt, session_id, on_released
+        await _run_pi_callback(on_acquired)
+        self.recovery_prompt = _resolve_optional_prompt(recovery_prompt)
+        yield {"type": "done", "text": self.text}
+
+    async def close(self) -> None:
+        return None
+
+
+def _seed_messages(api_world: ApiWorld, conversation_id: str, turns: list[tuple[str, str]]) -> None:
+    now = datetime.now(UTC)
+    with api_world.session_factory() as session:
+        for offset, (role, text) in enumerate(turns):
+            session.add(
+                ConversationMessage(
+                    conversation_id=conversation_id,
+                    role=role,
+                    text=text,
+                    created_at=now + timedelta(microseconds=offset),
+                )
+            )
+        session.commit()
+
+
+def test_conversation_empty_answer_errors_and_persists_nothing(api_world: ApiWorld) -> None:
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = _StaticPiChat("   ")  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Do not persist this"},
+    )
+
+    events = _read_sse(response.iter_lines())
+    assert [name for name, _payload in events] == ["status", "error", "done"]
+    error = next(payload for name, payload in events if name == "error")
+    assert isinstance(error["message"], str) and error["message"]
+    assert not any(name == "answer" for name, _payload in events)
+    with api_world.session_factory() as session:
+        messages = session.scalars(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id
+            )
+        ).all()
+        assert messages == []
+        assert _required(session.get(Conversation, conversation_id)).title == "New conversation"
+
+
+def test_conversation_retry_reuses_unanswered_user_message(api_world: ApiWorld) -> None:
+    api_world.state.settings.llm_provider = "pi"
+    api_world.state._pi_rpc_chat = _StaticPiChat("Answer at last.")  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+    _seed_messages(api_world, conversation_id, [("user", "Retry me"), ("assistant", "")])
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Retry me"},
+    )
+
+    assert response.status_code == 200
+    _read_sse(response.iter_lines())
+    with api_world.session_factory() as session:
+        messages = session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation_id)
+            .order_by(ConversationMessage.created_at, ConversationMessage.id)
+        ).all()
+    assert [(item.role, item.text) for item in messages] == [
+        ("user", "Retry me"),
+        ("assistant", "Answer at last."),
+    ]
+
+
+def test_conversation_history_skips_empty_assistant_messages(api_world: ApiWorld) -> None:
+    api_world.state.settings.llm_provider = "pi"
+    pi_chat = _StaticPiChat("Third answer.")
+    api_world.state._pi_rpc_chat = pi_chat  # noqa: SLF001
+    conversation_id = api_world.client.post("/conversations", json={}).json()["id"]
+    _seed_messages(
+        api_world,
+        conversation_id,
+        [
+            ("user", "Old question"),
+            ("assistant", ""),
+            ("user", "Second question"),
+            ("assistant", "Second answer"),
+        ],
+    )
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={"conversation_id": conversation_id, "message": "Third question"},
+    )
+
+    assert response.status_code == 200
+    _read_sse(response.iter_lines())
+    recovery_prompt = _required(pi_chat.recovery_prompt)
+    transcript = recovery_prompt.split("Recovered conversation transcript:\n", 1)[1]
+    transcript = transcript.split("\n\nNew user question:", 1)[0]
+    assert transcript.splitlines() == [
+        "user: Old question",
+        "user: Second question",
+        "assistant: Second answer",
+    ]
+
+
 def _read_sse(lines: Iterable[str]) -> list[tuple[str, dict[str, object]]]:
     events: list[tuple[str, dict[str, object]]] = []
     event_name: str | None = None
