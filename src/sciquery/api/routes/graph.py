@@ -6,7 +6,7 @@ from typing import Annotated
 
 import networkx as nx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
@@ -15,7 +15,8 @@ from sciquery.graph.knowledge_graph import (
     SEMANTICALLY_SIMILAR_TO,
     NetworkXKnowledgeGraph,
 )
-from sciquery.models import Paper
+from sciquery.models import Citation, Paper
+from sciquery.schemas import ClaimHopOut, ClaimPaperOut, ClaimPathOut, PathDirection
 
 router = APIRouter(prefix="/graph", tags=["graph"])
 StateDep = Annotated[AppState, Depends(get_state)]
@@ -31,6 +32,11 @@ _EDGE_LABEL: dict[str, str] = {CITES: "citation", SEMANTICALLY_SIMILAR_TO: "sema
 # Per-node fan-out bound for ego expansion; keeps a hub from flooding the view
 # before the node cap applies.
 _EGO_FAN_OUT = 40
+
+# Claim chains stay short to stay legible: beyond a few hops the provenance
+# story is no longer one a reader can follow.
+_DEFAULT_MAX_HOPS = 6
+_MAX_HOPS_CAP = 10
 
 _TITLE_STOPWORDS = {
     "a",
@@ -136,6 +142,134 @@ def explore_graph(
         "clusters": _cluster_nodes(nodes, edges),
         "truncated": truncated,
     }
+
+
+@router.get("/path")
+def claim_path(
+    *,
+    state: StateDep,
+    from_paper: Annotated[str, Query(alias="from", min_length=1)],
+    to_paper: Annotated[str, Query(alias="to", min_length=1)],
+    max_hops: Annotated[int, Query(ge=1, le=_MAX_HOPS_CAP)] = _DEFAULT_MAX_HOPS,
+) -> ClaimPathOut:
+    """Claim chain: the citation path between two papers.
+
+    Every hop names the citing and cited paper and quotes the sentence that did
+    the citing, so a claim can be traced back through the literature to its
+    source. Citation edges only -- a chain of "semantically similar" hops is not
+    provenance. A pair with no chain is a 200 with ``reachable: false``; the
+    absence of a path is an answer, not an error.
+    """
+    _require_paper(state, from_paper)
+    _require_paper(state, to_paper)
+
+    graph = state.active_graph
+    path = graph.citation_path(from_paper, to_paper, max_hops=max_hops) if graph else []
+    hops = _claim_hops(state, graph, path) if graph and path else []
+    return ClaimPathOut(
+        from_paper_id=from_paper,
+        to_paper_id=to_paper,
+        reachable=bool(path),
+        direction=_path_direction(hops),
+        hop_count=len(hops),
+        max_hops=max_hops,
+        path=path,
+        hops=hops,
+    )
+
+
+def _claim_hops(
+    state: AppState,
+    graph: NetworkXKnowledgeGraph,
+    path: list[str],
+) -> list[ClaimHopOut]:
+    # Orient each step by the real citation edge: the walk may run against it
+    # when the only chain between the two papers points the other way.
+    oriented = [
+        (step, next_step) if graph.graph.has_edge(step, next_step, key=CITES) else (next_step, step)
+        for step, next_step in zip(path, path[1:], strict=False)
+    ]
+    papers = _claim_papers(state, path)
+    evidence = _citation_evidence(state, oriented)
+
+    hops: list[ClaimHopOut] = []
+    for (citing, cited), step in zip(oriented, path[:-1], strict=True):
+        row, others = evidence.get((citing, cited), (None, 0))
+        hops.append(
+            ClaimHopOut(
+                citing=papers[citing],
+                cited=papers[cited],
+                direction="forward" if citing == step else "reverse",
+                citation_id=row.citation_id if row else None,
+                context_sentence=row.context_sentence if row else None,
+                section_name=row.section_name if row else None,
+                intent=row.intent if row else None,
+                resolution_confidence=row.resolution_confidence if row else None,
+                other_citations=others,
+            )
+        )
+    return hops
+
+
+def _claim_papers(state: AppState, paper_ids: list[str]) -> dict[str, ClaimPaperOut]:
+    with state.session_factory() as session:
+        rows = session.execute(
+            select(Paper.paper_id, Paper.title, Paper.year).where(Paper.paper_id.in_(paper_ids))
+        ).all()
+    found = {
+        row.paper_id: ClaimPaperOut(paper_id=row.paper_id, title=row.title, year=row.year)
+        for row in rows
+    }
+    # Graph-only nodes have no `Paper` row; they still belong on the chain.
+    return {
+        paper_id: found.get(paper_id, ClaimPaperOut(paper_id=paper_id)) for paper_id in paper_ids
+    }
+
+
+def _citation_evidence(
+    state: AppState,
+    pairs: list[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[Citation, int]]:
+    """Best citation row per (citing, cited) pair, with the count of the rest."""
+    if not pairs:
+        return {}
+    with state.session_factory() as session:
+        rows = (
+            session.execute(
+                select(Citation).where(
+                    or_(
+                        *(
+                            and_(
+                                Citation.citing_paper_id == citing,
+                                Citation.cited_paper_id == cited,
+                            )
+                            for citing, cited in pairs
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    grouped: dict[tuple[str, str], list[Citation]] = {}
+    for row in rows:
+        if row.cited_paper_id is not None:
+            grouped.setdefault((row.citing_paper_id, row.cited_paper_id), []).append(row)
+    best: dict[tuple[str, str], tuple[Citation, int]] = {}
+    for pair, group in grouped.items():
+        group.sort(key=lambda row: (-(row.resolution_confidence or 0.0), row.citation_id))
+        best[pair] = (group[0], len(group) - 1)
+    return best
+
+
+def _path_direction(hops: list[ClaimHopOut]) -> PathDirection | None:
+    directions = {hop.direction for hop in hops}
+    if not directions:
+        return None
+    if directions == {"forward"}:
+        return "forward"
+    return "reverse" if directions == {"reverse"} else "mixed"
 
 
 def _require_paper(state: AppState, paper_id: str) -> None:

@@ -4440,3 +4440,192 @@ def test_graph_explore_frontend_uses_the_public_bundle(api_world: ApiWorld) -> N
     assert 'id="view-graph"' in shell
     assert "/graph/explore" in _frontend_chunk(api_world, "graph")
     assert api_world.client.get("/static/vendor/d3.v7.min.js").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Claim chains: GET /graph/path
+# ---------------------------------------------------------------------------
+
+# Reuses api_world's graph (citations p1->p2, p3->p1, p3->p2; p4 isolated) plus
+# its citation rows: x1 for p1->p2 and x2 for p3->p1. p3->p2 has no row.
+
+
+def _claim_chain(
+    api_world: ApiWorld, source: str, target: str, **params: object
+) -> dict[str, object]:
+    response = api_world.client.get("/graph/path", params={"from": source, "to": target, **params})
+    assert response.status_code == 200
+    return response.json()
+
+
+def _hops(chain: dict[str, object]) -> list[dict[str, object]]:
+    return cast(list[dict[str, object]], chain["hops"])
+
+
+def _paper_id(hop: dict[str, object], role: str) -> object:
+    return cast(dict[str, object], hop[role])["paper_id"]
+
+
+def test_claim_path_forward_hop_carries_citation_evidence(api_world: ApiWorld) -> None:
+    assert _claim_chain(api_world, "p1", "p2") == {
+        "from_paper_id": "p1",
+        "to_paper_id": "p2",
+        "reachable": True,
+        "direction": "forward",
+        "hop_count": 1,
+        "max_hops": 6,
+        "path": ["p1", "p2"],
+        "hops": [
+            {
+                "citing": {"paper_id": "p1", "title": "Neural Retrieval", "year": 2024},
+                "cited": {"paper_id": "p2", "title": "Citation Graphs", "year": 2022},
+                "direction": "forward",
+                "citation_id": "x1",
+                "context_sentence": "Neural retrieval cites graph work.",
+                "section_name": None,
+                "intent": None,
+                "resolution_confidence": 0.9,
+                "other_citations": 0,
+            }
+        ],
+    }
+
+
+def test_claim_path_walks_against_the_citation_when_only_the_reverse_exists(
+    api_world: ApiWorld,
+) -> None:
+    # p2 cites nothing, so the only chain to p3 is p3's own citation of p2: the
+    # walk runs against the edge. That edge has no Citation row, so no quote.
+    data = _claim_chain(api_world, "p2", "p3")
+
+    assert data["path"] == ["p2", "p3"]
+    assert data["direction"] == "reverse"
+    hop = _hops(data)[0]
+    assert _paper_id(hop, "citing") == "p3"
+    assert _paper_id(hop, "cited") == "p2"
+    assert hop["direction"] == "reverse"
+    assert hop["citation_id"] is None
+    assert hop["context_sentence"] is None
+    assert hop["other_citations"] == 0
+
+
+def test_claim_path_multi_hop_chain_reports_mixed_direction(api_world: ApiWorld) -> None:
+    # p4 -> p2 <- p1: reaching p1 from p4 follows one citation forwards and one
+    # backwards, which is a mixed chain rather than a single direction.
+    api_world.state.graph.add_citation_edge("p4", "p2")
+    with api_world.session_factory() as session:
+        session.add(
+            Citation(
+                citation_id="x3",
+                citing_paper_id="p4",
+                cited_paper_id="p2",
+                context_sentence="Bayesian primer cites graph work.",
+                section_name="related work",
+                intent="background",
+                resolution_confidence=0.8,
+            )
+        )
+        session.commit()
+
+    data = _claim_chain(api_world, "p4", "p1")
+
+    assert data["path"] == ["p4", "p2", "p1"]
+    assert data["hop_count"] == 2
+    assert data["direction"] == "mixed"
+    first, second = _hops(data)
+    assert first["direction"] == "forward"
+    assert first["section_name"] == "related work"
+    assert first["intent"] == "background"
+    assert first["resolution_confidence"] == 0.8
+    assert second["direction"] == "reverse"
+    assert _paper_id(second, "citing") == "p1"
+    assert second["citation_id"] == "x1"
+
+
+def test_claim_path_max_hops_bounds_the_chain(api_world: ApiWorld) -> None:
+    api_world.state.graph.add_citation_edge("p4", "p2")
+
+    capped = _claim_chain(api_world, "p4", "p1", max_hops=1)
+    assert capped["reachable"] is False
+    assert capped["max_hops"] == 1
+    assert capped["path"] == []
+
+    allowed = _claim_chain(api_world, "p4", "p1", max_hops=2)
+    assert allowed["reachable"] is True
+    assert allowed["hop_count"] == 2
+
+    for out_of_range in (0, 11):
+        response = api_world.client.get(
+            "/graph/path", params={"from": "p1", "to": "p2", "max_hops": out_of_range}
+        )
+        assert response.status_code == 422
+
+
+def test_claim_path_unreachable_pair_is_a_clean_200(api_world: ApiWorld) -> None:
+    # p4 is a graph node with no citation edges at all.
+    assert _claim_chain(api_world, "p1", "p4") == {
+        "from_paper_id": "p1",
+        "to_paper_id": "p4",
+        "reachable": False,
+        "direction": None,
+        "hop_count": 0,
+        "max_hops": 6,
+        "path": [],
+        "hops": [],
+    }
+
+
+def test_claim_path_hop_picks_the_highest_confidence_citation_row(api_world: ApiWorld) -> None:
+    with api_world.session_factory() as session:
+        session.add_all(
+            [
+                Citation(
+                    citation_id="x3",
+                    citing_paper_id="p1",
+                    cited_paper_id="p2",
+                    context_sentence="Strongest evidence sentence.",
+                    section_name="results",
+                    intent="uses",
+                    resolution_confidence=0.98,
+                ),
+                Citation(
+                    citation_id="x4",
+                    citing_paper_id="p1",
+                    cited_paper_id="p2",
+                    context_sentence="Weaker duplicate.",
+                    resolution_confidence=0.2,
+                ),
+            ]
+        )
+        session.commit()
+
+    hop = _hops(_claim_chain(api_world, "p1", "p2"))[0]
+    assert hop["citation_id"] == "x3"
+    assert hop["context_sentence"] == "Strongest evidence sentence."
+    assert hop["section_name"] == "results"
+    assert hop["resolution_confidence"] == 0.98
+    # x1 and x4 also cite p2 from p1 but lost the confidence ranking.
+    assert hop["other_citations"] == 2
+
+
+def test_claim_path_unknown_paper_404(api_world: ApiWorld) -> None:
+    missing_from = api_world.client.get("/graph/path", params={"from": "missing", "to": "p1"})
+    missing_to = api_world.client.get("/graph/path", params={"from": "p1", "to": "missing"})
+    assert missing_from.status_code == 404
+    assert missing_to.status_code == 404
+
+
+def test_claim_path_without_a_built_graph_is_unreachable(api_world: ApiWorld) -> None:
+    empty_state = AppState(
+        settings=api_world.state.settings,
+        session_factory=api_world.session_factory,
+        graph=NetworkXKnowledgeGraph(),
+        retriever=api_world.state.retriever,
+        llm_provider=MockLLMProvider(["unused [S1]."]),
+    )
+    client = TestClient(create_app(empty_state))
+
+    data = client.get("/graph/path", params={"from": "p1", "to": "p2"}).json()
+    assert data["reachable"] is False
+    assert data["hops"] == []
+    assert data["direction"] is None
