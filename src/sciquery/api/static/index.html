@@ -42,6 +42,15 @@
               <input id="lib-year-max" type="number" min="1000" max="3000" placeholder="to"
                      inputmode="numeric" aria-label="Published to year">
             </div>
+            <div class="lib-filter-row">
+              <span class="lib-filter-label">Status</span>
+              <select id="lib-reading" aria-label="Filter by reading status">
+                <option value="">Any</option>
+                <option value="unread">Unread</option>
+                <option value="reading">Reading</option>
+                <option value="read">Read</option>
+              </select>
+            </div>
           </details>
           <div class="lib-count mono" id="lib-count" role="status" aria-live="polite"></div>
         </div>
@@ -61,6 +70,8 @@
                   aria-expanded="false" aria-controls="library">Library</button>
           <div class="reader-title" id="reader-title">No paper focused</div>
           <div class="reader-tools">
+            <button type="button" class="tool-btn" id="outline-toggle"
+                    aria-expanded="false" aria-controls="outline" hidden>Outline</button>
             <span class="page-ind mono" id="page-ind" hidden>p. – / –</span>
             <span class="tool-group" id="zoom-tools" hidden>
               <button type="button" class="tool-btn" id="zoom-out" aria-label="Zoom out">&minus;</button>
@@ -71,9 +82,19 @@
                     aria-expanded="false" aria-controls="chat">Chat</button>
           </div>
         </div>
-        <div class="pdf-scroll" id="pdf-scroll" tabindex="0">
-          <div class="pdf-pages" id="pdf-pages"></div>
-          <div class="reader-state" id="reader-state"></div>
+        <div class="reader-body">
+          <aside class="outline" id="outline" aria-label="Section outline" hidden>
+            <div class="outline-head">
+              <span class="pane-label">Outline</span>
+              <button type="button" class="tool-btn" id="outline-close"
+                      aria-label="Hide the outline">&times;</button>
+            </div>
+            <div class="outline-body" id="outline-body"></div>
+          </aside>
+          <div class="pdf-scroll" id="pdf-scroll" tabindex="0">
+            <div class="pdf-pages" id="pdf-pages"></div>
+            <div class="reader-state" id="reader-state"></div>
+          </div>
         </div>
       </div>
 
