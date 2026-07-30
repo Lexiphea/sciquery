@@ -188,9 +188,34 @@ const MODE_LEDE: Record<AskMode, string> = {
   search: "The corpus ranked passage by passage, each hit showing the retrieval channels that found it.",
 };
 const MODE_KEY = "sciquery.ask.mode";
-// The corpus conversation is the panel's only scope, so its key is a constant.
+// Chat mode has two scopes: the whole corpus, and a comparison pinned to the
+// 2-3 papers the reader chose. Each keeps its own transcript, so leaving a
+// comparison gives the corpus conversation back untouched.
 const CORPUS = "corpus";
+const COMPARE = "compare";
 let askMode: AskMode = "chat";
+let chatScope: string = CORPUS;
+
+// =====================================================================
+// Comparison scope
+// =====================================================================
+interface PaperPick {
+  id: string;
+  title: string;
+}
+// "off" — corpus only. "picking" — the bar is open, choosing papers. "active" —
+// a comparison conversation is on screen.
+type CompareState = "off" | "picking" | "active";
+const COMPARE_MAX = 3;
+let compareState: CompareState = "off";
+// The chips in the bar. While a comparison is active these are its papers.
+let comparePick: PaperPick[] = [];
+let compareActive: PaperPick[] | null = null;
+let compareNote = "";
+
+function compareLabel(papers: PaperPick[]): string {
+  return papers.map((paper) => paper.title).join(" vs ");
+}
 
 const corpusChat = new ChatPanel({
   ids: {
@@ -203,10 +228,22 @@ const corpusChat = new ChatPanel({
     historyMenu: "ask-chat-history-menu",
     historyWrap: "ask-chat-history-wrap",
   },
-  emptyHtml:
-    'A conversation across every paper in the corpus.<span class="hint">Ask what the literature agrees on, where it splits, what is missing…</span>',
+  emptyHtml: (key) =>
+    key === COMPARE && compareActive
+      ? "Comparing " +
+        esc(compareLabel(compareActive)) +
+        '.<span class="hint">Ask how their methods, data or conclusions differ — answers stay inside these papers.</span>'
+      : 'A conversation across every paper in the corpus.<span class="hint">Ask what the literature agrees on, where it splits, what is missing…</span>',
   // A corpus conversation is exactly a conversation with no paper.
   paperIdFor: () => null,
+  // A comparison declares its papers instead; the server pins the scope to them.
+  paperIdsFor: (key) => (key === COMPARE && compareActive ? compareActive.map((paper) => paper.id) : null),
+  // "New" in a comparison has nowhere to go but back to the corpus.
+  onNew: (key) => {
+    if (key !== COMPARE) return false;
+    leaveComparison(false);
+    return true;
+  },
   // The stateless {paper_id, messages[]} shape has no corpus form: without a
   // stored conversation there is nothing to ask.
   statelessFallback: false,
@@ -222,6 +259,107 @@ const corpusChat = new ChatPanel({
   },
   openPaper: (paperId) => emit("open-reader", paperId),
 });
+
+// The bar is the whole of the comparison's state on screen: which papers, and
+// whether they are still being chosen.
+function renderCompareBar(): void {
+  $("ask-compare-bar").hidden = compareState === "off";
+  $("ask-compare-toggle").hidden = compareState !== "off";
+  const chips = $("ask-compare-chips");
+  chips.innerHTML = "";
+  for (const paper of comparePick) {
+    const chip = el(
+      '<span class="filter-chip"><span class="fc-text">' +
+        esc(paper.title) +
+        '</span><button type="button" class="fc-x" aria-label="Remove ' +
+        esc(paper.title) +
+        ' from the comparison">×</button></span>',
+    );
+    chip.querySelector<HTMLButtonElement>(".fc-x")?.addEventListener("click", () => {
+      dropComparePaper(paper.id);
+    });
+    chips.appendChild(chip);
+  }
+  const picking = compareState === "picking";
+  $("ask-compare-pick").hidden = !picking || comparePick.length >= COMPARE_MAX;
+  $("ask-compare-start").hidden = !picking;
+  $<HTMLButtonElement>("ask-compare-start").disabled = comparePick.length < 2;
+  $("ask-compare-cancel").textContent = picking ? "Cancel" : "Leave comparison";
+  $("ask-compare-note").textContent = compareHint();
+}
+// The bar's one line of guidance: why a comparison could not start, or how many
+// more papers it wants. An active comparison needs neither.
+function compareHint(): string {
+  if (compareNote) return compareNote;
+  if (compareState !== "picking") return "";
+  if (comparePick.length < 2) return "Pick 2–3 papers to compare.";
+  return comparePick.length >= COMPARE_MAX ? "Three papers is the limit." : "";
+}
+function openComparePicker(): void {
+  compareState = "picking";
+  compareNote = "";
+  renderCompareBar();
+  $<HTMLInputElement>("ask-compare-input").focus();
+}
+function addComparePaper(paper: PaperHit): void {
+  $<HTMLInputElement>("ask-compare-input").value = "";
+  closeSuggest("ask-compare-suggest");
+  if (comparePick.length >= COMPARE_MAX || comparePick.some((picked) => picked.id === paper.paper_id)) {
+    renderCompareBar();
+    return;
+  }
+  comparePick = [...comparePick, { id: paper.paper_id, title: paper.title || paper.paper_id }];
+  compareNote = "";
+  renderCompareBar();
+}
+// Dropping a chip changes which papers are being compared, so it cannot leave a
+// stale conversation on screen: the comparison ends and the reduced set goes back
+// to the picker. Dropping the last one closes the picker altogether.
+function dropComparePaper(paperId: string): void {
+  comparePick = comparePick.filter((paper) => paper.id !== paperId);
+  leaveComparison(comparePick.length > 0);
+}
+// Return to the plain corpus conversation. `keepPicking` leaves the bar open on
+// whatever chips remain; otherwise the bar closes and the chips go with it.
+function leaveComparison(keepPicking: boolean): void {
+  compareActive = null;
+  compareState = keepPicking ? "picking" : "off";
+  if (!keepPicking) comparePick = [];
+  chatScope = CORPUS;
+  $("ask-chat-scope").textContent = "Across the corpus";
+  renderCompareBar();
+  corpusChat.show(CORPUS);
+  void corpusChat.hydrate(CORPUS);
+}
+async function startComparison(): Promise<void> {
+  if (comparePick.length < 2) return;
+  compareActive = [...comparePick];
+  compareState = "active";
+  chatScope = COMPARE;
+  compareNote = "";
+  $("ask-chat-scope").textContent = "Comparing: " + compareLabel(compareActive);
+  closeSuggest("ask-compare-suggest");
+  renderCompareBar();
+  // Each comparison is its own scope, not a continuation of the last one.
+  corpusChat.forget(COMPARE);
+  corpusChat.show(COMPARE);
+  const convId = await corpusChat.startConversation(COMPARE);
+  if (!convId) {
+    // A comparison exists only as a stored conversation, so a server that cannot
+    // hold one cannot compare. Say so quietly and hand the corpus back.
+    compareNote = "This server cannot hold a comparison — its chat provider has no stored conversations.";
+    leaveComparison(true);
+    return;
+  }
+  $("ask-chat-input").focus();
+}
+function wireCompare(): void {
+  $("ask-compare-toggle").addEventListener("click", openComparePicker);
+  wirePaperTypeahead("ask-compare-input", "ask-compare-suggest", addComparePaper);
+  $("ask-compare-start").addEventListener("click", () => void startComparison());
+  $("ask-compare-cancel").addEventListener("click", () => leaveComparison(false));
+  renderCompareBar();
+}
 
 function isAskMode(value: string | undefined): value is AskMode {
   return value === "chat" || value === "report" || value === "search";
@@ -266,13 +404,13 @@ function setAskMode(mode: AskMode): void {
     $(id).classList.toggle("primary", primary);
     $(id).classList.toggle("ghost", !primary);
   }
-  if (mode === "chat") corpusChat.show(CORPUS);
+  if (mode === "chat") corpusChat.show(chatScope);
 }
 // Attaching the transcript is free; fetching it is not, so only entering the
 // mode — never merely wiring it up — goes to the server.
 function enterChat(): void {
-  corpusChat.show(CORPUS);
-  void corpusChat.hydrate(CORPUS);
+  corpusChat.show(chatScope);
+  void corpusChat.hydrate(chatScope);
   $("ask-chat-input").focus();
 }
 
@@ -733,34 +871,23 @@ function plural(n: number, noun: string): string {
 // the chip is the whole of its state — nothing is remembered across reloads.
 let paperFilter: { id: string; title: string } | null = null;
 
-function closePaperSuggest(): void {
-  const box = $("ask-paper-suggest");
+function closeSuggest(boxId: string): void {
+  const box = $(boxId);
   box.hidden = true;
   box.innerHTML = "";
 }
-function setPaperFilter(next: { id: string; title: string } | null): void {
-  paperFilter = next;
-  $<HTMLInputElement>("ask-paper-input").value = "";
-  $<HTMLInputElement>("ask-paper-input").hidden = !!next;
-  $("ask-paper-chip").hidden = !next;
-  if (next) $("ask-paper-chip-label").textContent = next.title;
-  closePaperSuggest();
-  // Changing the filter is a request to see the narrowed ranking, so it runs —
-  // but only once there is a question to run, and never on top of a live search.
-  if ($<HTMLInputElement>("ask-query").value.trim()) {
-    abortSearch();
-    void runSearch();
-  }
-}
-function wirePaperFilter(): void {
-  const input = $<HTMLInputElement>("ask-paper-input");
-  const box = $("ask-paper-suggest");
+// One paper typeahead: type, see matching papers, pick one. Both the Search
+// mode's one-paper filter and the comparison picker are this — only what a pick
+// means differs.
+function wirePaperTypeahead(inputId: string, boxId: string, pick: (paper: PaperHit) => void): void {
+  const input = $<HTMLInputElement>(inputId);
+  const box = $(boxId);
   let token = 0; // discard out-of-order typeahead responses
   const search = debounce(async () => {
     const mine = ++token;
     const q = input.value.trim();
     if (!q) {
-      closePaperSuggest();
+      closeSuggest(boxId);
       return;
     }
     let papers: PaperHit[];
@@ -791,19 +918,19 @@ function wirePaperFilter(): void {
           "</button>",
       );
       button.addEventListener("click", () => {
-        setPaperFilter({ id: p.paper_id, title: p.title || p.paper_id });
+        pick(p);
       });
       box.appendChild(button);
     }
     box.hidden = false;
   }, 220);
   input.addEventListener("input", search);
-  // The box lives inside #ask-form, so Enter would otherwise fire the search
-  // with a half-typed paper name and no filter set. Take the first suggestion
-  // instead — that is what the reader is looking at.
+  // Enter must never fall through to the enclosing form with a half-typed paper
+  // name and nothing picked. Take the first suggestion instead — that is what
+  // the reader is looking at.
   input.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Escape") {
-      closePaperSuggest();
+      closeSuggest(boxId);
       return;
     }
     if (event.key !== "Enter") return;
@@ -814,6 +941,25 @@ function wirePaperFilter(): void {
     if (!box.hidden && event.target instanceof Node && !box.contains(event.target) && event.target !== input) {
       box.hidden = true;
     }
+  });
+}
+function setPaperFilter(next: { id: string; title: string } | null): void {
+  paperFilter = next;
+  $<HTMLInputElement>("ask-paper-input").value = "";
+  $<HTMLInputElement>("ask-paper-input").hidden = !!next;
+  $("ask-paper-chip").hidden = !next;
+  if (next) $("ask-paper-chip-label").textContent = next.title;
+  closeSuggest("ask-paper-suggest");
+  // Changing the filter is a request to see the narrowed ranking, so it runs —
+  // but only once there is a question to run, and never on top of a live search.
+  if ($<HTMLInputElement>("ask-query").value.trim()) {
+    abortSearch();
+    void runSearch();
+  }
+}
+function wirePaperFilter(): void {
+  wirePaperTypeahead("ask-paper-input", "ask-paper-suggest", (p) => {
+    setPaperFilter({ id: p.paper_id, title: p.title || p.paper_id });
   });
   $("ask-paper-clear").addEventListener("click", () => {
     setPaperFilter(null);
@@ -1138,6 +1284,7 @@ export function init(): void {
   });
   $("search-btn").addEventListener("click", runSearch);
   wirePaperFilter();
+  wireCompare();
   corpusChat.init();
   $("ask-mode-seg")
     .querySelectorAll<HTMLButtonElement>("button")

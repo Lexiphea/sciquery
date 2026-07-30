@@ -34,6 +34,7 @@ async def conversation_chat_events(
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
     session_factory: Any,
+    compared_papers: list[dict[str, object]] | None = None,
 ) -> AsyncGenerator[ChatEvent, None]:
     steps: list[dict[str, object]] = []
     turn: dict[str, Any] = {}
@@ -53,7 +54,7 @@ async def conversation_chat_events(
                 prefetched = await _prefetch_paper_sources(
                     source_registry, conversation_id, retriever, message, paper
                 )
-            static_context = _conversation_static_context(paper, prefetched)
+            static_context = _conversation_static_context(paper, prefetched, compared_papers)
             turn.update(
                 first_turn=first_turn,
                 pi_session_id=pi_session_id,
@@ -145,7 +146,10 @@ def _load_conversation_state(
 def _conversation_static_context(
     paper: dict[str, object] | None,
     prefetched: list[dict[str, object]],
+    compared_papers: list[dict[str, object]] | None = None,
 ) -> str:
+    if compared_papers:
+        return _comparison_context(compared_papers)
     instructions = (
         "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
         "with [S#] using source_id values from excerpts and tool results. Use search_paper "
@@ -158,6 +162,48 @@ def _conversation_static_context(
         f"{instructions} Answer directly from the abstract or excerpts when sufficient.\n\n"
         f"{_paper_context_block(paper, prefetched)}"
     )
+
+
+def _comparison_context(papers: list[dict[str, object]]) -> str:
+    """The system prompt for a comparison conversation.
+
+    The scope is closed: exactly the listed papers, no corpus-wide broadening.
+    ``search_paper`` already takes an arbitrary ``paper_id`` (see the pi
+    extension's tool schema), so no tool-side change is needed — the model is
+    told to call it once per paper instead of reaching for ``search_corpus``.
+    """
+    roster = "\n".join(
+        f"- {paper['paper_id']} — “{paper.get('title') or 'Untitled'}” "
+        f"({_paper_authors(paper)}; {paper.get('year') or 'year unknown'})"
+        for paper in papers
+    )
+    return (
+        "System instructions:\n"
+        f"You are comparing exactly these {len(papers)} papers and no others. Ground every claim "
+        "in retrieved evidence and cite it with [S#] using the source_id values in tool results.\n"
+        "\nPapers under comparison:\n"
+        f"{roster}\n\n"
+        "Call search_paper once per paper you need evidence from, passing that paper's paper_id "
+        "from the list above — one call per paper, not one call for the set. Do not use "
+        "search_corpus: papers outside this list are out of scope. Answer point by point, name "
+        "which of these papers each point comes from, and say plainly when a paper does not "
+        "address a point rather than filling the gap from elsewhere."
+    )
+
+
+def comparison_title(titles: list[str | None], limit: int = 80) -> str:
+    """Name a comparison conversation after the papers it compares.
+
+    The stored title is what the history menu shows, so it is built once at
+    creation rather than resolved per row on the client.
+    """
+    shortened = [_clip(title or "Untitled", 28) for title in titles]
+    return _clip("Comparing: " + " vs ".join(shortened), limit)
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _paper_context_block(
@@ -272,7 +318,10 @@ def _persist_turn(
                 created_at=now + timedelta(microseconds=1),
             )
         )
-        if first_turn:
+        # A comparison conversation is already named after the papers it compares;
+        # that name is what identifies it in history, so the question never
+        # overwrites it.
+        if first_turn and not conversation.paper_ids:
             conversation.title = " ".join(user_text.split())[:80] or "New conversation"
         conversation.updated_at = now
         session.commit()

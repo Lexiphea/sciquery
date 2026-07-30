@@ -34,6 +34,9 @@ _SQLITE_ADDITIVE_COLUMNS = (
     # Reading state: the default backfills pre-existing rows as unread.
     ("papers", "reading_status", "VARCHAR DEFAULT 'unread'"),
     ("papers", "last_page", "INTEGER"),
+    # Multi-paper comparison chat (F16): pre-existing conversations stay
+    # single-paper or corpus-wide, which a NULL paper_ids already says.
+    ("conversations", "paper_ids", "JSON"),
     ("citations", "venue", "VARCHAR"),
     ("citations", "resolution_method", "VARCHAR"),
     ("evaluation_runs", "code_commit", "VARCHAR"),
