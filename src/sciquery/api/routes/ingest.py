@@ -73,6 +73,14 @@ StateDep = Annotated[AppState, Depends(get_state)]
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 PDF_TYPES = {"application/pdf", "application/x-pdf"}
 
+# The vector namespaces ingestion derives from the corpus. ``notes`` (F14) is
+# deliberately absent: it is written on the request path by ``api/notes.py`` from
+# rows ingestion never reads, so a rebuild that saved its own copy would push a
+# process-local -- and after a fresh load, empty -- snapshot over note vectors it
+# never rebuilt, deleting them from disk.
+CORPUS_NAMESPACES = ("chunks", "papers", "citation_contexts")
+GENERAL_NAMESPACE = "general_papers"
+
 
 # Reviewed arXiv category allowlist (ARXIV-SOURCE-SPEC.md). Category choice is
 # part of research scope and must not be silently expanded.
@@ -866,7 +874,7 @@ def _index_paper_incrementally(state: AppState, paper_id: str) -> None:
         with state.session_factory() as session:
             _add_paper_vectors(state, session, paper_id)
             session.commit()
-        state.index_manager.save_all(Path(state.settings.index_dir))
+        _save_namespaces(state, (*CORPUS_NAMESPACES, GENERAL_NAMESPACE))
         _rebuild_keyword_indexes(state)
         state.add_paper_to_graph(paper_id)
         state.refresh_retrieval()
@@ -986,12 +994,24 @@ def _rebuild_vector_indexes(state: AppState) -> None:
                 state.settings.paper_embedding_model,
             )
         session.commit()
-        state.index_manager.save_all(Path(state.settings.index_dir))
+        _save_namespaces(state, CORPUS_NAMESPACES)
         registry = EmbeddingRegistry(state.settings.index_dir)
         _set_registry_entry(state, registry, "chunks", chunk_vectors, len(chunk_rows))
         _set_registry_entry(state, registry, "papers", paper_vectors, len(papers))
         _set_registry_entry(state, registry, "citation_contexts", context_vectors, len(citations))
         state.refresh_retrieval()
+
+
+def _save_namespaces(state: AppState, namespaces: Sequence[str]) -> None:
+    """Persist exactly the namespaces the caller just rebuilt.
+
+    Narrower than ``save_all`` on purpose -- see ``CORPUS_NAMESPACES``. Ingestion
+    and the note-writing request path share these files, and each must only write
+    what it owns.
+    """
+    index_dir = Path(state.settings.index_dir)
+    for namespace in namespaces:
+        state.index_manager.save_namespace(index_dir, namespace)
 
 
 def _rebuild_namespace(
@@ -1047,15 +1067,15 @@ def _rebuild_general_baseline_index(state: AppState) -> None:
         paper_ids = [paper.paper_id for paper in papers]
         texts = [f"{paper.title or ''} {paper.abstract or ''}".strip() for paper in papers]
         if not paper_ids:
-            state.index_manager.rebuild("general_papers")
-            state.index_manager.save_all(Path(state.settings.index_dir))
+            state.index_manager.rebuild(GENERAL_NAMESPACE)
+            _save_namespaces(state, (GENERAL_NAMESPACE,))
             state.refresh_retrieval()
             return
         vectors = state.general_embedder.embed_texts(texts)
-        state.index_manager.rebuild("general_papers", paper_ids, vectors)
-        state.index_manager.save_all(Path(state.settings.index_dir))
+        state.index_manager.rebuild(GENERAL_NAMESPACE, paper_ids, vectors)
+        _save_namespaces(state, (GENERAL_NAMESPACE,))
         EmbeddingRegistry(state.settings.index_dir).set_entry(
-            "general_papers",
+            GENERAL_NAMESPACE,
             getattr(state.general_embedder, "model_name", state.settings.general_embedding_model),
             int(vectors.shape[1]),
             count=len(paper_ids),

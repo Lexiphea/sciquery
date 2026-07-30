@@ -22,6 +22,8 @@ from sciquery.api.container import AppState
 from sciquery.api.notes import search_notes
 from sciquery.config import Settings
 from sciquery.db import init_db
+from sciquery.index import IndexManager
+from sciquery.ingestion.pipeline import rebuild_ingestion_indexes
 from sciquery.models import Base, Highlight, Note, Paper
 from sciquery.schemas import NOTE_MAX_CHARS
 from sciquery.synthesis.chat_sources import ChatSourceRegistry
@@ -199,6 +201,35 @@ def test_notes_are_embedded_on_create_reindexed_on_update_and_removed_on_delete(
     api_world.client.delete(f"/papers/p1/notes/{created['id']}")
     assert _note_count(api_world) == 0
     assert search_notes(api_world.state, "citation graph", 5) == []
+
+
+def test_a_corpus_rebuild_never_writes_over_the_notes_namespace(
+    api_world: ApiWorld,  # noqa: F811
+) -> None:
+    """A rebuild persists from its own process' IndexManager, which has no reason
+    to hold the note vectors the API process wrote on the request path.
+
+    Saving every namespace pushed that snapshot over the notes files -- and a
+    worker that had only just loaded them holds *nothing* there, so the note was
+    deleted from disk and lost for every process that reloaded afterwards. The
+    stale snapshot is simulated by emptying the namespace in memory after the note
+    is durably written, which is exactly what a fresh worker holds.
+    """
+    note = api_world.client.post(
+        "/papers/p1/notes", json={"text": "bayesian statistics reading"}
+    ).json()
+    index_dir = Path(api_world.state.settings.index_dir)
+    assert (index_dir / "notes" / "id_map.json").exists()
+
+    api_world.state.index_manager.rebuild("notes")
+    rebuild_ingestion_indexes(api_world.state)
+
+    reloaded = IndexManager()
+    reloaded.load_all(index_dir)
+    assert note["id"] in reloaded.namespaces["notes"].entity_to_int
+    # The namespaces the rebuild owns were still written.
+    for namespace in ("papers", "chunks"):
+        assert reloaded.namespaces[namespace].index.count > 0
 
 
 def test_notes_namespace_is_unreachable_from_search_and_synthesize(

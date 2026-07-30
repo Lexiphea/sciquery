@@ -32,6 +32,7 @@ from sciquery.ingestion import digest as digest_module
 from sciquery.ingestion.digest import corpus_categories, digest_query, fetch_digest
 from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.models import Base, Chunk, DigestItem, Paper
+from sciquery.parsing.base import ParsedPaper, Section
 from sciquery.schemas import PaperMetadata
 
 TERMS = ("retrieval", "graph", "citation", "bayesian", "protein", "climate")
@@ -483,6 +484,57 @@ def test_a_failed_accept_leaves_the_candidate_pending(world: DigestWorld) -> Non
         item_id,
         _item_id(world, "2401.00004"),
     ]
+
+
+class PdfArxivAdapter(MockArxivAdapter):
+    """Same feeds, but the PDF actually arrives, so parsing runs."""
+
+    def fetch_pdf(self, meta: object, dest_dir: Path) -> Path | None:
+        del meta
+        path = Path(dest_dir) / "candidate.pdf"
+        path.write_bytes(b"%PDF-1.4\ncandidate\n%%EOF")
+        return path
+
+
+def test_an_accept_whose_parse_fails_stays_retryable(world: DigestWorld) -> None:
+    """The runner stores metadata before it parses, so a thrown parser leaves a
+    metadata-only Paper row behind a failed job.
+
+    Reading that row as success would mark the candidate "added to your library"
+    with nothing indexed and no way back into the queue. The job's verdict is what
+    decides, so the row stays pending -- and accepting again once the parser works
+    lands the paper for real.
+    """
+    _seed_queue(world)
+    item_id = _item_id(world, "2401.00003")
+    world.state.source_adapters["arxiv"] = PdfArxivAdapter({"*": LISTING})
+
+    def exploding_parser(_pdf_path: Path) -> object:
+        raise RuntimeError("pdfminer fell over")
+
+    world.state.parser = exploding_parser
+
+    failed = world.client.post(f"/digest/{item_id}/accept")
+
+    assert failed.status_code == 502
+    with world.session_factory() as session:
+        assert session.get(DigestItem, item_id).status == "pending"  # type: ignore[union-attr]
+    # Still in the pending slice, so the reader can retry it from the queue.
+    assert item_id in {item["id"] for item in world.client.get("/digest").json()["items"]}
+    assert world.client.get("/digest").json()["counts"]["accepted"] == 0
+
+    # The parser is fixed; the same candidate now accepts.
+    world.state.parser = lambda _path: ParsedPaper(
+        title="Graph Citation Retrieval",
+        sections=[Section(name="Abstract", text="Citation graph retrieval, revisited.")],
+    )
+    retried = world.client.post(f"/digest/{item_id}/accept")
+
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "accepted"
+    assert retried.json()["paper_id"]
+    with world.session_factory() as session:
+        assert session.get(DigestItem, item_id).status == "accepted"  # type: ignore[union-attr]
 
 
 def test_dismissal_is_permanent(world: DigestWorld) -> None:

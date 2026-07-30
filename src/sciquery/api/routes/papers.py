@@ -274,13 +274,25 @@ def delete_paper(paper_id: str, state: StateDep) -> Response:
         if paper is None:
             return Response(status_code=204)
         pdf_hash = paper.pdf_hash
-        conversation_ids = select(Conversation.id).where(Conversation.paper_id == paper_id)
+        # Every conversation whose scope named this paper goes with it. A
+        # comparison carries its scope in ``paper_ids``, and it was validated
+        # against all of them: dropping the deleted one would leave it comparing
+        # fewer papers than the reader asked for, and an emptied roster reads
+        # downstream as corpus scope. Both forms are matched in Python -- the
+        # roster is a JSON column, and this runs once per deletion.
+        doomed_conversation_ids = [
+            conversation_id
+            for conversation_id, scope_paper_id, scope_paper_ids in session.execute(
+                select(Conversation.id, Conversation.paper_id, Conversation.paper_ids)
+            )
+            if scope_paper_id == paper_id or paper_id in (scope_paper_ids or ())
+        ]
         session.execute(
             delete(ConversationMessage).where(
-                ConversationMessage.conversation_id.in_(conversation_ids)
+                ConversationMessage.conversation_id.in_(doomed_conversation_ids)
             )
         )
-        session.execute(delete(Conversation).where(Conversation.paper_id == paper_id))
+        session.execute(delete(Conversation).where(Conversation.id.in_(doomed_conversation_ids)))
         # Reader-owned annotations (F13/F14). Notes go before highlights: a note
         # may reference one. Their ids are kept so the notes namespace can be
         # cleaned up after the transaction commits.
