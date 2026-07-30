@@ -2118,6 +2118,41 @@ def test_citations_endpoint_joins_titles_and_reports_resolution(api_world: ApiWo
     assert unresolved["citation_marker"] == "7"
 
 
+def test_citations_recover_an_arxiv_id_for_unresolved_references(api_world: ApiWorld) -> None:
+    """A ``Citation`` row has no arXiv column, so the id is recovered from the
+    reference text or an arXiv DOI -- and reported as null when neither says
+    anything, because the graph panel turns it into an "add from arXiv" button.
+    """
+    with api_world.session_factory() as session:
+        session.add_all(
+            [
+                Citation(
+                    citation_id="x-prose",
+                    citing_paper_id="p1",
+                    raw_reference="Vaswani et al. Attention is all you need. arXiv:1706.03762v5.",
+                ),
+                Citation(
+                    citation_id="x-doi",
+                    citing_paper_id="p1",
+                    raw_reference="Doe et al. A preprint known only by its DOI. 2024.",
+                    doi="10.48550/arXiv.2401.09999",
+                ),
+                Citation(
+                    citation_id="x-nothing",
+                    citing_paper_id="p1",
+                    raw_reference="Roe. An unfindable technical report. 1998.",
+                ),
+            ]
+        )
+        session.commit()
+
+    by_id = {row["citation_id"]: row for row in api_world.client.get("/papers/p1/citations").json()}
+
+    assert by_id["x-prose"]["arxiv_id"] == "1706.03762"
+    assert by_id["x-doi"]["arxiv_id"] == "2401.09999"
+    assert by_id["x-nothing"]["arxiv_id"] is None
+
+
 def test_cited_by_endpoint_returns_incoming_citing_context(api_world: ApiWorld) -> None:
     rows = api_world.client.get("/papers/p1/cited-by").json()
     assert len(rows) == 1

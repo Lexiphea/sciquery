@@ -67,6 +67,10 @@ it("does not activate a lazy view after navigation moves elsewhere", async () =>
 
   graphButton.click();
   readButton.click();
+  // Settle the lazy chunk the graph click started before the environment goes
+  // away: a fixed delay is a race, and the loser is a module initialising
+  // against a torn-down document.
+  await import("../frontend/graph.js");
   await new Promise((resolve) => window.setTimeout(resolve, 20));
 
   expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith("/graph/explore"))).toBe(false);

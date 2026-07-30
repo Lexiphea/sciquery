@@ -4,11 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
 from sciquery.models import Highlight, Paper
-from sciquery.schemas import HighlightCreate, HighlightOut
+from sciquery.schemas import HighlightCreate, HighlightOut, HighlightUpdate
 
 # Highlights hang off a paper but own no metadata: they are reader state stored
 # beside the PDF blob, never written into it. See ``Highlight`` for why the
@@ -54,14 +55,29 @@ def create_highlight(paper_id: str, request: HighlightCreate, state: StateDep) -
         return _out(highlight)
 
 
+def _owned(session: Session, paper_id: str, highlight_id: str) -> Highlight:
+    highlight = session.get(Highlight, highlight_id)
+    # Scoped to the paper in the path: a highlight id from another paper is
+    # not found here, so the URL never lies about what it addresses.
+    if highlight is None or highlight.paper_id != paper_id:
+        raise HTTPException(status_code=404, detail="Highlight not found")
+    return highlight
+
+
+@router.patch("/{paper_id}/highlights/{highlight_id}", response_model=HighlightOut)
+def update_highlight(
+    paper_id: str, highlight_id: str, request: HighlightUpdate, state: StateDep
+) -> HighlightOut:
+    with state.session_factory() as session:
+        highlight = _owned(session, paper_id, highlight_id)
+        highlight.tag = request.tag
+        session.commit()
+        return _out(highlight)
+
+
 @router.delete("/{paper_id}/highlights/{highlight_id}")
 def delete_highlight(paper_id: str, highlight_id: str, state: StateDep) -> dict[str, str]:
     with state.session_factory() as session:
-        highlight = session.get(Highlight, highlight_id)
-        # Scoped to the paper in the path: a highlight id from another paper is
-        # not found here, so the URL never lies about what it addresses.
-        if highlight is None or highlight.paper_id != paper_id:
-            raise HTTPException(status_code=404, detail="Highlight not found")
-        session.delete(highlight)
+        session.delete(_owned(session, paper_id, highlight_id))
         session.commit()
     return {"status": "deleted"}

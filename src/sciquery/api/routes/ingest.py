@@ -28,6 +28,7 @@ from sciquery.ingestion import upsert_paper
 from sciquery.ingestion._filenames import safe_filename
 from sciquery.ingestion.base import BaseSourceAdapter
 from sciquery.ingestion.dedup import normalize_title
+from sciquery.ingestion.digest import ingest_accepted
 from sciquery.ingestion.enrich import can_enrich, enrich_metadata
 from sciquery.ingestion.expand import (
     EXPANSION_SOURCE,
@@ -44,7 +45,7 @@ from sciquery.ingestion.pipeline import (
 from sciquery.models import Chunk, Citation, IngestionJob, Paper, ScheduledQuery
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.parsing.pipeline import record_parser_run
-from sciquery.parsing.references import MIN_UNRESOLVED_CITATION_CONFIDENCE
+from sciquery.parsing.references import MIN_UNRESOLVED_CITATION_CONFIDENCE, extract_arxiv_id
 from sciquery.parsing.resolve import (
     AMBIGUITY_MARGIN,
     CONFIDENCE_ARXIV,
@@ -96,6 +97,12 @@ class SourceIngestRequest(BaseModel):
     categories: list[str] = Field(default_factory=list)
     date_from: date | None = None
     date_to: date | None = None
+
+
+class ArxivIngestRequest(BaseModel):
+    """One arXiv identifier, in any form a reference list writes it."""
+
+    arxiv_id: str
 
 
 class ExpandRequest(BaseModel):
@@ -414,6 +421,43 @@ def ingest_source(
     job_id = _create_ingestion_job(state, adapter.source_name, query, request.max_results)
     _enqueue_source_job(state, adapter, request.source, job_id, background_tasks)
     return {"job_id": job_id}
+
+
+@router.post("/ingest/arxiv")
+def ingest_arxiv_id(request: ArxivIngestRequest, state: StateDep) -> dict[str, object]:
+    """Ingest a single arXiv paper by id and return it, synchronously.
+
+    ``/ingest/source`` is the wrong shape for this: it enqueues a background
+    *query* and hands back a job id, so a caller wanting one known paper would
+    have to poll and then guess which of the results is theirs. This runs the
+    same machinery the digest accept runs -- ``ingest_accepted``, i.e. the
+    shared job runner against an ``id:`` query, so the arXiv throttle, retry
+    taxonomy, PDF validation, parsing and incremental indexing all apply -- and
+    blocks until there is a paper id to return.
+
+    Idempotent: a paper the library already holds is returned as it stands,
+    without a fetch, so a double click cannot ingest twice. Like the accept,
+    failure is read off the *job*, never off the presence of a ``Paper`` row,
+    and is reported honestly as a 502 rather than a paper id the caller cannot
+    open.
+    """
+    extracted = extract_arxiv_id(request.arxiv_id.strip())
+    arxiv_id = normalize_arxiv(extracted) if extracted else None
+    if arxiv_id is None:
+        raise HTTPException(status_code=422, detail="Not a usable arXiv id")
+
+    with state.session_factory() as session:
+        existing = session.scalar(select(Paper.paper_id).where(Paper.arxiv_id_key == arxiv_id))
+    if existing is not None:
+        return {"paper_id": existing, "arxiv_id": arxiv_id, "created": False}
+
+    paper_id = ingest_accepted(state, arxiv_id)
+    if paper_id is None:
+        raise HTTPException(
+            status_code=502,
+            detail="Fetching this paper from arXiv failed; nothing was added.",
+        )
+    return {"paper_id": paper_id, "arxiv_id": arxiv_id, "created": True}
 
 
 @router.post("/ingest/expand")

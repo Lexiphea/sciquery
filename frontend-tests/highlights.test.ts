@@ -56,6 +56,12 @@ beforeEach(() => {
         stored.push(created);
         return Promise.resolve(Response.json({ ...created, paper_id: match[1] }, { status: 201 }));
       }
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as { tag: Highlight["tag"] };
+        stored = stored.map((item) => (item.id === match[2] ? { ...item, tag: body.tag } : item));
+        const patched = stored.find((item) => item.id === match[2]);
+        return Promise.resolve(Response.json({ ...patched, paper_id: match[1] }));
+      }
       if (init?.method === "DELETE") {
         stored = stored.filter((item) => item.id !== match[2]);
         return Promise.resolve(Response.json({ status: "deleted" }));
@@ -273,6 +279,104 @@ describe("anchoring a selection", () => {
     expect(posted()[0].quote).toBe("attention is all you need");
   });
 
+  // The rest of a rendered page: the canvas the glyphs are drawn on, the link
+  // hitboxes, and the marks already painted. All three are siblings of the text
+  // layer, and a selection boundary can land in any of them.
+  function paintLayers(pageEl: HTMLElement): { link: HTMLElement; marks: HTMLElement } {
+    pageEl.insertBefore(document.createElement("canvas"), pageEl.firstChild);
+    const link = document.createElement("div");
+    link.className = "linkLayer";
+    const hitbox = document.createElement("a");
+    hitbox.textContent = "[12]";
+    link.appendChild(hitbox);
+    pageEl.insertBefore(link, pageEl.querySelector(".textLayer"));
+    const marks = document.createElement("div");
+    marks.className = "highlightLayer";
+    const mark = document.createElement("div");
+    mark.className = "hl-mark";
+    marks.appendChild(mark);
+    pageEl.appendChild(marks);
+    return { link, marks };
+  }
+  function select(range: Range): void {
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+  const barHidden = (): boolean | undefined => document.querySelector<HTMLElement>("#hl-bar")?.hidden;
+
+  it("refuses a selection whose end landed on the page instead of in its text", async () => {
+    await focus(paperId());
+    const page = renderPage(1, "We show that attention", "is all you need in this work.");
+    paintLayers(page);
+    const range = document.createRange();
+    range.setStart(page.querySelectorAll(".textLayer span")[0].firstChild as Text, 13);
+    // Releasing the drag over the marks already painted on the page: an element
+    // boundary with no text after it, which used to resolve to the end of the
+    // page and quote everything from "attention" to the bottom of it.
+    range.setEnd(page, page.childNodes.length);
+
+    expect(highlights.anchorFromRange(page, range)).toBeNull();
+    select(range);
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    expect(barHidden()).toBe(true);
+  });
+
+  it("refuses a selection that reached into the paint over the page", async () => {
+    await focus(paperId());
+    const page = renderPage(1, "We show that attention", "is all you need in this work.");
+    const { link, marks } = paintLayers(page);
+    const range = document.createRange();
+    range.setStart(page.querySelectorAll(".textLayer span")[0].firstChild as Text, 13);
+    range.setEnd(link.querySelectorAll("a")[0].firstChild as Text, 4);
+
+    expect(highlights.anchorFromRange(page, range)).toBeNull();
+    select(range);
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    expect(barHidden()).toBe(true);
+
+    // Same for a boundary in the marks: they are paint, not passage.
+    const onMark = document.createRange();
+    onMark.setStart(page.querySelectorAll(".textLayer span")[0].firstChild as Text, 13);
+    onMark.setEnd(marks.querySelectorAll(".hl-mark")[0], 0);
+    expect(highlights.anchorFromRange(page, onMark)).toBeNull();
+  });
+
+  it("refuses a select-all", async () => {
+    await focus(paperId());
+    const page = renderPage(1, "We show that attention", "is all you need in this work.");
+    const range = document.createRange();
+    range.selectNodeContents(document.body);
+
+    expect(highlights.anchorFromRange(page, range)).toBeNull();
+    select(range);
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    expect(barHidden()).toBe(true);
+  });
+
+  it("refuses a triple-click that took the whole text layer", () => {
+    const page = renderPage(3, "We show that attention", "is all you need in this work.");
+    const layer = page.querySelector(".textLayer");
+    if (!layer) throw new Error("Missing text layer");
+    const range = document.createRange();
+    range.selectNodeContents(layer);
+    // A page is not a passage, however short the page is.
+    expect(highlights.anchorFromRange(page, range)).toBeNull();
+  });
+
+  it("refuses a passage longer than a highlight can be", () => {
+    const page = renderPage(5, "the model recovers the signal without supervision. ".repeat(20));
+    const text = page.querySelectorAll("span")[0].firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 900);
+    expect(highlights.anchorFromRange(page, range)).toBeNull();
+
+    // A passage inside the cap is still a highlight.
+    range.setEnd(text, 120);
+    expect(highlights.anchorFromRange(page, range)?.quote).toHaveLength(120);
+  });
+
   it("ignores a selection that is not inside a page's text layer", async () => {
     await focus(paperId());
     const outside = document.createElement("p");
@@ -381,6 +485,72 @@ describe("the highlights pane", () => {
         .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")
         .map(([url]) => String(url)),
     ).toEqual([expect.stringMatching(/\/highlights\/h1$/)]);
+  });
+
+  it("re-tags a highlight from its chip, and repaints the mark", async () => {
+    stored = [CLAIM];
+    await focus(paperId());
+    const page = renderPage(2, "We show that attention is all you need in this work.");
+    highlights.paintPageHighlights(page);
+    expect(page.querySelector(".hl-mark")?.getAttribute("data-tag")).toBe("claim");
+    expect(rows()[0].querySelector(".hl-tagpick")).toBeNull();
+
+    rows()[0].querySelector<HTMLButtonElement>(".hl-chip")?.click();
+    const picker = rows()[0].querySelector(".hl-tagpick");
+    expect(Array.from(picker?.querySelectorAll(".hl-tag") ?? []).map((b) => b.textContent)).toEqual([
+      "claim",
+      "method",
+      "result",
+      "question",
+      "todo",
+    ]);
+
+    picker?.querySelector<HTMLButtonElement>('.hl-tag[data-tag="result"]')?.click();
+
+    // Applied at once, like a delete: the chip, the mark and the picker all
+    // settle before the request does.
+    expect(rows()[0].querySelector(".hl-chip")?.textContent).toBe("result");
+    expect(rows()[0].querySelector(".hl-tagpick")).toBeNull();
+    expect(page.querySelector(".hl-mark")?.getAttribute("data-tag")).toBe("result");
+    await vi.waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH"),
+      ).toHaveLength(1),
+    );
+    const [url, init] = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, request]) => (request as RequestInit | undefined)?.method === "PATCH")[0];
+    expect(String(url)).toMatch(/\/highlights\/h1$/);
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ tag: "result" });
+  });
+
+  it("closes the tag picker without writing when nothing changes", async () => {
+    stored = [CLAIM];
+    await focus(paperId());
+
+    rows()[0].querySelector<HTMLButtonElement>(".hl-chip")?.click();
+    rows()[0].querySelector<HTMLButtonElement>('.hl-tagpick .hl-tag[data-tag="claim"]')?.click();
+    expect(rows()[0].querySelector(".hl-tagpick")).toBeNull();
+
+    // And pressing the chip twice is a change of mind about opening it.
+    rows()[0].querySelector<HTMLButtonElement>(".hl-chip")?.click();
+    expect(rows()[0].querySelector(".hl-tagpick")).not.toBeNull();
+    rows()[0].querySelector<HTMLButtonElement>(".hl-chip")?.click();
+    expect(rows()[0].querySelector(".hl-tagpick")).toBeNull();
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH"),
+    ).toEqual([]);
+  });
+
+  it("offers delete on every row without waiting to be hovered", async () => {
+    stored = [CLAIM, TODO];
+    await focus(paperId());
+    // The affordance is part of the row, not of its hover state.
+    for (const row of rows()) {
+      const remove = row.querySelector<HTMLButtonElement>(".hl-del");
+      expect(remove?.getAttribute("aria-label")).toBe("Delete this highlight");
+      expect(remove?.hidden).toBe(false);
+    }
   });
 
   it("keeps listing a highlight whose quote the page has lost, and marks it", async () => {

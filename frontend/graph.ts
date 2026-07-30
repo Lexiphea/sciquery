@@ -12,7 +12,7 @@ import * as d3 from "d3";
 // round-trip. Depth and seed still refetch.
 import { api } from "./api.js";
 import { emit } from "./bus.js";
-import { $, authorsLine, busyLine, debounce, el, esc, num, skeleton } from "./dom.js";
+import { $, authorsLine, busyLine, debounce, el, esc, num, skeleton, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import * as trace from "./trace.js";
 import { mountPaperTypeahead } from "./typeahead.js";
@@ -70,6 +70,11 @@ interface PanelRow {
   title: string;
   year?: number | string | null;
   ctx?: string | null;
+  // Only unresolved references carry these: the arXiv id recovered from the
+  // reference text, and whether this session is what put the paper in the
+  // library (which is what earns the "in library" chip).
+  arxivId?: string | null;
+  added?: boolean;
 }
 interface TabDefinition {
   key: string;
@@ -86,6 +91,11 @@ interface CitationRecord {
   raw_reference?: string | null;
   year?: number | null;
   context_sentence?: string | null;
+  arxiv_id?: string | null;
+}
+interface IngestedPaper {
+  paper_id: string;
+  created: boolean;
 }
 interface CitedByRecord {
   citing_paper_id?: string | null;
@@ -1192,7 +1202,15 @@ async function populatePanel(node: GraphNode) {
   }
   // Build the three lists, keeping only rows with a usable title.
   const cites = (citesRes.status === "fulfilled" ? citesRes.value || [] : [])
-    .map((c): PanelRow => ({ id: c.cited_paper_id, title: citeTitle(c) || "", year: c.year, ctx: c.context_sentence }))
+    .map(
+      (c): PanelRow => ({
+        id: c.cited_paper_id,
+        title: citeTitle(c) || "",
+        year: c.year,
+        ctx: c.context_sentence,
+        arxivId: c.arxiv_id,
+      }),
+    )
     .filter((r) => Boolean(r.title));
   const citedby = (citedByRes.status === "fulfilled" ? citedByRes.value || [] : [])
     .map((c): PanelRow => ({ id: c.citing_paper_id, title: c.citing_title || c.citing_paper_id || "", year: c.year }))
@@ -1344,27 +1362,8 @@ function renderTabs(panel: HTMLElement, defs: TabDefinition[], retry: () => void
   activateTab(first.key);
 }
 function cardEl(r: PanelRow, isCite = false) {
-  const inCorpus = !!r.id;
-  const card = el('<div class="gp-card ' + (inCorpus ? "xref" : "plain") + '"></div>');
-  const main = el('<div class="gp-card-main"></div>');
-  const title = inCorpus
-    ? el('<button type="button" class="gp-card-title">' + esc(r.title) + "</button>")
-    : el('<span class="gp-card-title">' + esc(r.title) + "</span>");
-  main.appendChild(title);
-  if (r.year) main.appendChild(el('<span class="gp-card-year mono">' + esc(r.year) + "</span>"));
-  if (!inCorpus) main.appendChild(el('<span class="gp-tag">not in library</span>'));
-  card.appendChild(main);
-  if (inCorpus) {
-    title.addEventListener("click", () => showInGraph(r.id!, r.title));
-    const acts = el('<div class="gp-card-actions"></div>');
-    const show = el('<button type="button" class="gp-mini">Show in graph</button>');
-    show.addEventListener("click", () => showInGraph(r.id!, r.title));
-    const read = el('<button type="button" class="gp-mini">Reader</button>');
-    read.addEventListener("click", () => emit("open-reader", r.id!));
-    acts.appendChild(show);
-    acts.appendChild(read);
-    card.appendChild(acts);
-  }
+  const card = el('<div class="gp-card"></div>');
+  fillCard(card, r);
   if (isCite && r.ctx) {
     const chev = el(
       '<button type="button" class="gp-card-expand" aria-expanded="false">' +
@@ -1380,6 +1379,75 @@ function cardEl(r: PanelRow, isCite = false) {
     card.appendChild(ctx);
   }
   return card;
+}
+// Everything above the context expander: the title line, plus the actions a
+// paper in the library earns. Re-run in place once an arXiv add lands, so the
+// row that was a dead reference becomes a live cross-reference without
+// reloading the panel out from under the reader.
+function fillCard(card: HTMLElement, r: PanelRow) {
+  card.querySelector(".gp-card-main")?.remove();
+  card.querySelector(".gp-card-actions")?.remove();
+  const inCorpus = !!r.id;
+  card.classList.toggle("xref", inCorpus);
+  card.classList.toggle("plain", !inCorpus);
+  const main = el('<div class="gp-card-main"></div>');
+  const title = inCorpus
+    ? el('<button type="button" class="gp-card-title">' + esc(r.title) + "</button>")
+    : el('<span class="gp-card-title">' + esc(r.title) + "</span>");
+  main.appendChild(title);
+  if (r.year) main.appendChild(el('<span class="gp-card-year mono">' + esc(r.year) + "</span>"));
+  const head = document.createDocumentFragment();
+  head.appendChild(main);
+  if (!inCorpus) {
+    main.appendChild(addChip(card, r));
+    card.prepend(head);
+    return;
+  }
+  // Only a row this session added says so; rows that were always resolved need
+  // no chip to explain themselves.
+  if (r.added) main.appendChild(el('<span class="gp-tag">in library</span>'));
+  title.addEventListener("click", () => showInGraph(r.id!, r.title));
+  const acts = el('<div class="gp-card-actions"></div>');
+  const show = el('<button type="button" class="gp-mini">Show in graph</button>');
+  show.addEventListener("click", () => showInGraph(r.id!, r.title));
+  const read = el('<button type="button" class="gp-mini">Reader</button>');
+  read.addEventListener("click", () => emit("open-reader", r.id!));
+  acts.appendChild(show);
+  acts.appendChild(read);
+  head.appendChild(acts);
+  card.prepend(head);
+}
+// A reference that names no arXiv id keeps the plain chip: no affordance for a
+// paper there is no way to fetch.
+function addChip(card: HTMLElement, r: PanelRow) {
+  if (!r.arxivId) return el('<span class="gp-tag">not in library</span>');
+  const btn = el<HTMLButtonElement>('<button type="button" class="gp-tag gp-add">add from arXiv</button>');
+  btn.addEventListener("click", () => {
+    void addFromArxiv(card, r, btn);
+  });
+  return btn;
+}
+// Adding runs a real ingestion — fetch, PDF, parse, index — so the chip carries
+// the busy idiom for the seconds it takes instead of pretending it was instant.
+async function addFromArxiv(card: HTMLElement, r: PanelRow, btn: HTMLButtonElement) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.add("busy");
+  btn.textContent = "adding…";
+  let added: IngestedPaper;
+  try {
+    added = await api<IngestedPaper>("/ingest/arxiv", { method: "POST", body: { arxiv_id: r.arxivId! } });
+  } catch (error: unknown) {
+    btn.disabled = false;
+    btn.classList.remove("busy");
+    btn.textContent = "add from arXiv";
+    toast(error instanceof Error ? error.message : String(error));
+    return;
+  }
+  r.id = added.paper_id;
+  r.added = true;
+  fillCard(card, r);
+  toast(added.created ? "Added from arXiv." : "Already in your library.");
 }
 // =====================================================================
 // Legend — links line + interactive cluster chips

@@ -99,7 +99,30 @@ def test_highlights_are_scoped_to_their_paper(client: TestClient) -> None:
     assert client.get("/papers/p2/highlights").json() == []
     # The id exists, but not under this paper — the URL must not address it.
     assert client.delete(f"/papers/p2/highlights/{created['id']}").status_code == 404
+    assert (
+        client.patch(f"/papers/p2/highlights/{created['id']}", json={"tag": "todo"}).status_code
+        == 404
+    )
     assert client.get("/papers/p1/highlights").json()[0]["id"] == created["id"]
+
+
+def test_retagging_a_highlight_keeps_its_passage(client: TestClient) -> None:
+    created = client.post("/papers/p1/highlights", json=BODY).json()
+    patched = client.patch(f"/papers/p1/highlights/{created['id']}", json={"tag": "result"})
+    assert patched.status_code == 200
+    assert patched.json()["tag"] == "result"
+    # A re-tag is a change of mind about the passage, not a new passage.
+    assert patched.json()["id"] == created["id"]
+    assert patched.json()["quote"] == created["quote"]
+    assert patched.json()["page"] == created["page"]
+    assert client.get("/papers/p1/highlights").json()[0]["tag"] == "result"
+
+
+@pytest.mark.parametrize("body", [{"tag": "important"}, {"tag": ""}, {}, {"quote": "elsewhere"}])
+def test_invalid_retags_are_rejected(client: TestClient, body: dict[str, object]) -> None:
+    created = client.post("/papers/p1/highlights", json=BODY).json()
+    assert client.patch(f"/papers/p1/highlights/{created['id']}", json=body).status_code == 422
+    assert client.get("/papers/p1/highlights").json()[0]["tag"] == "claim"
 
 
 def test_unknown_paper_is_not_found(client: TestClient) -> None:
@@ -109,6 +132,7 @@ def test_unknown_paper_is_not_found(client: TestClient) -> None:
 
 def test_unknown_highlight_is_not_found(client: TestClient) -> None:
     assert client.delete("/papers/p1/highlights/nope").status_code == 404
+    assert client.patch("/papers/p1/highlights/nope", json={"tag": "todo"}).status_code == 404
 
 
 @pytest.mark.parametrize(
