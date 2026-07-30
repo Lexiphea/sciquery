@@ -375,6 +375,56 @@ it("returns to the corpus conversation when the comparison is left, keeping its 
   expect(sent("/conversations").length).toBe(1);
 });
 
+// Every comparison lives under the same panel key, so a turn from the one that
+// was left must not settle onto the one that replaced it.
+it("keeps a left comparison's settling turn off the next comparison", async () => {
+  // One entry per /chat/stream call, each held open until the test ends it.
+  const streams: Array<{ close: () => void }> = [];
+  mockApi({
+    papers: COMPARE_PAPERS,
+    stream: (send, close) => {
+      streams.push({ close });
+      send('event: answer_delta\ndata: {"text":"Half an answer"}\n\n');
+    },
+  });
+  await openCorpusChat();
+  await vi.waitFor(() => expect(sent("/conversations?paper_id=").length).toBe(1));
+  const send = $<HTMLButtonElement>("#ask-chat-send");
+
+  // The comparison's conversation is let resolve before the question: a question
+  // asked inside the creation is its own story, told in chat.test.ts.
+  const started = async (titles: string[], nth: number): Promise<void> => {
+    await beginComparison(titles);
+    await vi.waitFor(() => expect(sent("/conversations").length).toBe(nth));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  await started(["Neural Retrieval", "Citation Graphs"], 1);
+  askCorpus("How do their methods differ?");
+  await vi.waitFor(() => expect(send.textContent).toBe("Stop"));
+  await vi.waitFor(() => expect($("#ask-chat-log .turn-a").textContent).toContain("Half an answer"));
+
+  // Left mid-stream, and a different pair compared instead.
+  $("#ask-compare-cancel").click();
+  expect(send.textContent).toBe("Ask");
+  await started(["Neural Retrieval", "Survey of Retrieval"], 2);
+  expect(sent("/conversations")[1]).toEqual({ paper_ids: ["p1", "p3"] });
+  askCorpus("Where do they agree?");
+  await vi.waitFor(() => expect(streams.length).toBe(2));
+  await vi.waitFor(() => expect(send.textContent).toBe("Stop"));
+
+  // Only now does the abandoned stream end. Its turn has nowhere to settle: the
+  // Stop control still belongs to the comparison on screen, whose transcript
+  // holds its own question and nothing else.
+  streams[0].close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(send.textContent).toBe("Stop");
+  expect(document.querySelectorAll("#ask-chat-log .turn")).toHaveLength(1);
+  expect($("#ask-chat-log .turn-q").textContent).toBe("Where do they agree?");
+  expect(document.querySelector("#ask-chat-log .turn-err")).toBeNull();
+});
+
 it("drops a chip back into the picker, and says so when the server cannot hold a comparison", async () => {
   mockApi({ papers: COMPARE_PAPERS, noNewConversations: true });
   await openCorpusChat();

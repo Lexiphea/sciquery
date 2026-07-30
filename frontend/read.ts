@@ -177,10 +177,20 @@ const READING_WORD: Record<ReadingStatus, string> = { unread: "Unread", reading:
 function isReadingStatus(value: unknown): value is ReadingStatus {
   return value === "unread" || value === "reading" || value === "read";
 }
-function absorbReadingState(value: unknown): void {
+// One chain of pending writes per paper, and a clock the finished ones tick.
+const readingWrites = new Map<string, Promise<unknown>>();
+let readingWriteClock = 0;
+const readingWritten = new Map<string, number>();
+// A response carries the reading state the server held when it answered, so it
+// is only news for papers the reader has not written since the request went out:
+// absorbing it for the rest would put a status back that the reader just
+// changed. `issuedAt` is the write clock read at that moment; a paper is skipped
+// when a local write has landed for it since, or is still on its way.
+function absorbReadingState(value: unknown, issuedAt: number): void {
   for (const entry of Array.isArray(value) ? value : [value]) {
     const item = record(entry);
     if (!item || typeof item.paper_id !== "string") continue;
+    if (readingWrites.has(item.paper_id) || (readingWritten.get(item.paper_id) ?? 0) > issuedAt) continue;
     readingStates.set(item.paper_id, {
       status: isReadingStatus(item.reading_status) ? item.reading_status : "unread",
       lastPage: typeof item.last_page === "number" ? item.last_page : null,
@@ -193,8 +203,11 @@ function readingOf(paperId: string): ReadingState {
 const readToggleLabel = (status: ReadingStatus): string => (status === "read" ? "Mark as unread" : "Mark as read");
 // Reading state never joins the metadata editor's dirty-field body — it travels
 // on its own PATCH carrying only what moved, so an automatic "now reading" can
-// never freeze a metadata field against future enrichment. Fire-and-forget: the
-// cache and the row move first, and a failed request costs nothing worth a toast.
+// never freeze a metadata field against future enrichment. Fire-and-forget as
+// far as the reader is concerned: the cache and the row move first, and a failed
+// request costs nothing worth a toast. The writes for one paper are chained,
+// though — mark read then unread quickly and whichever commits last is what the
+// record keeps, so they have to reach the server in the order they were made.
 function patchReading(paperId: string, patch: Partial<ReadingState>): void {
   const current = readingOf(paperId);
   const next: ReadingState = { ...current, ...patch };
@@ -204,7 +217,16 @@ function patchReading(paperId: string, patch: Partial<ReadingState>): void {
   if (!Object.keys(body).length) return;
   readingStates.set(paperId, next);
   markReading(paperId);
-  void api("/papers/" + encodeURIComponent(paperId), { method: "PATCH", body }).catch(() => {});
+  const write = () => api("/papers/" + encodeURIComponent(paperId), { method: "PATCH", body }).catch(() => {});
+  const pending = readingWrites.get(paperId);
+  // Nothing in flight for this paper: the gesture goes out on the spot, and only
+  // a second one inside the first's flight has to wait its turn.
+  const queued = pending ? pending.then(write) : write();
+  readingWrites.set(paperId, queued);
+  void queued.then(() => {
+    readingWritten.set(paperId, ++readingWriteClock);
+    if (readingWrites.get(paperId) === queued) readingWrites.delete(paperId);
+  });
 }
 // Repaints the one row that changed rather than reloading the list: a reload
 // during the undo window would have to re-filter pending deletes, and the
@@ -213,6 +235,15 @@ function markReading(paperId: string): void {
   const item = libraryItem(paperId);
   if (!item) return;
   const status = readingOf(paperId).status;
+  // Under a reading filter the row has just stopped being one of the matches, so
+  // it leaves the list the way a deleted row leaves it — repainting it in place
+  // would list it under a filter it no longer answers to.
+  const filter = libraryReading();
+  if (filter && filter !== status) {
+    libraryRow(paperId)?.remove();
+    updateLibraryCount();
+    return;
+  }
   item.dataset.reading = status;
   const word = item.querySelector(".li-reading");
   if (word) word.textContent = READING_WORD[status];
@@ -309,11 +340,12 @@ async function loadLibrary(query?: string): Promise<void> {
   forgetPreloadedLibrary();
   const token = ++libToken;
   const list = $("lib-list");
+  const readAt = readingWriteClock;
   try {
     const listed = await api<unknown>(libraryPath(query));
-    absorbReadingState(listed);
     const papers = parsePapers(listed);
     if (token !== libToken) return;
+    absorbReadingState(listed, readAt);
     renderLibrary(papers, query);
   } catch (e) {
     if (token !== libToken) return;
@@ -455,11 +487,12 @@ async function loadMoreLibrary(): Promise<void> {
   const token = libToken;
   const row = $("lib-list").querySelector<HTMLElement>(".lib-more-row");
   if (row) row.innerHTML = busyLine("loading more…");
+  const readAt = readingWriteClock;
   try {
     const listed = await api<unknown>(libraryPath(libraryQuery(), libraryOffset));
-    absorbReadingState(listed);
     const papers = parsePapers(listed);
     if (token !== libToken) return;
+    absorbReadingState(listed, readAt);
     libraryOffset += papers.length;
     libraryComplete = papers.length < LIB_PAGE;
     appendLibrary(livePapers(papers));
@@ -776,6 +809,7 @@ async function commitDelete(paperId: string): Promise<void> {
   outlines.delete(paperId);
   forgetHighlights(paperId);
   readingStates.delete(paperId);
+  readingWritten.delete(paperId);
   if (focusedId !== paperId) return;
   focusedId = null;
   setOutlineOpen(false);
@@ -833,12 +867,13 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
   // The list carries reading state for every row it drew; a paper reached from
   // anywhere else (a drawer, the graph, a fresh upload) has none, and guessing
   // "unread" there would restart a paper that was already finished.
+  const readAt = readingWriteClock;
   const detail: Promise<unknown> | null =
     !meta || !meta.title || !readingStates.has(paperId)
       ? api("/papers/" + encodeURIComponent(paperId)).catch(() => null)
       : null;
   void detail?.then((value: unknown) => {
-    absorbReadingState(value);
+    absorbReadingState(value, readAt);
     const p = parsePaper(value);
     if (p && focusedId === paperId) title.textContent = p.title || paperId;
   });
@@ -1472,8 +1507,9 @@ export function init() {
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
 export function preloadLibrary(): Promise<PaperSummary[]> {
+  const readAt = readingWriteClock;
   initialLibrary ??= api<unknown>(libraryPath("")).then((listed) => {
-    absorbReadingState(listed);
+    absorbReadingState(listed, readAt);
     return parsePapers(listed);
   });
   return initialLibrary;
