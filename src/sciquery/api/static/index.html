@@ -32,6 +32,18 @@
             <button type="button" data-sort="title" aria-pressed="false">Alphabetical <span aria-hidden="true">↑</span></button>
             <button type="button" data-sort="published" aria-pressed="false">Date Published <span aria-hidden="true">↓</span></button>
           </div>
+          <details class="lib-filters" id="lib-filters">
+            <summary>Filters<span class="lib-filters-active mono" id="lib-filters-active"></span></summary>
+            <div class="lib-filter-row">
+              <span class="lib-filter-label">Years</span>
+              <input id="lib-year-min" type="number" min="1000" max="3000" placeholder="from"
+                     inputmode="numeric" aria-label="Published from year">
+              <span class="dash" aria-hidden="true">–</span>
+              <input id="lib-year-max" type="number" min="1000" max="3000" placeholder="to"
+                     inputmode="numeric" aria-label="Published to year">
+            </div>
+          </details>
+          <div class="lib-count mono" id="lib-count" role="status" aria-live="polite"></div>
         </div>
         <div id="lib-list" class="lib-list" role="list" aria-label="Papers"></div>
         <div class="lib-foot">
@@ -136,6 +148,21 @@
               <div class="field">
                 <label for="top-k">Sources</label>
                 <input id="top-k" type="number" min="1" max="50" value="10" inputmode="numeric">
+              </div>
+              <div class="field">
+                <label for="max-hops">Graph hops</label>
+                <select id="max-hops">
+                  <option value="0">0 — no graph expansion</option>
+                  <option value="1">1 hop</option>
+                  <option value="2" selected>2 hops</option>
+                  <option value="3">3 hops</option>
+                  <option value="4">4 hops</option>
+                  <option value="5">5 hops</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ask-venue">Venue</label>
+                <input id="ask-venue" class="wide" type="text" placeholder="any venue">
               </div>
               <div class="field">
                 <label for="output-format">Answer format</label>
@@ -251,7 +278,11 @@
         <label>Publication year<input id="paper-edit-year" type="number" min="1000" max="3000"></label>
         <label>Venue or journal<input id="paper-edit-venue" maxlength="500"></label>
       </div>
-      <label>DOI<input id="paper-edit-doi" maxlength="500" placeholder="10.xxxx/…"></label>
+      <div class="paper-edit-row even">
+        <label>DOI<input id="paper-edit-doi" maxlength="500" placeholder="10.xxxx/…"></label>
+        <label>arXiv ID<input id="paper-edit-arxiv" maxlength="500" placeholder="2304.11060"></label>
+      </div>
+      <p class="paper-edit-note">Changing either identifier re-fetches this paper's metadata.</p>
       <div class="status-line" id="paper-edit-status" role="status" aria-live="polite"></div>
       <div class="paper-edit-actions">
         <button type="button" class="btn ghost" id="paper-edit-cancel">Cancel</button>

@@ -446,7 +446,39 @@ details.marginalia > summary:hover { color: var(--muted); }
 .lib-sort button[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
 .lib-sort button span { font-family: var(--mono); }
 .lib-sort button[aria-pressed="false"] span { display: none; }
+/* Filters and the count line are marginalia in the library head: mono, quiet,
+   and never wider than the search box they sit under. */
+.lib-filters { margin-top: 7px; }
+.lib-filters > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: inline-flex; align-items: baseline; gap: 5px;
+  font-size: 10.5px; color: var(--muted);
+}
+.lib-filters > summary::-webkit-details-marker { display: none; }
+.lib-filters > summary::before { content: "›"; color: var(--faint); font-size: 13px; line-height: 1; transition: transform 0.12s ease; }
+.lib-filters[open] > summary::before { transform: rotate(90deg); }
+.lib-filters > summary:hover { color: var(--ink); }
+.lib-filters-active { font-size: 10px; color: var(--accent); }
+.lib-filter-row { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
+.lib-filter-label {
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint);
+}
+.lib-filter-row input { width: 58px; padding: 3px 5px; font-family: var(--mono); font-size: 11px; }
+.lib-filter-row .dash { color: var(--faint); font-size: 11px; }
+.lib-count { margin-top: 7px; font-size: 11px; color: var(--faint); }
+.lib-count:empty { display: none; }
+
 .lib-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 8px; }
+/* The end of the list, not a control bar: it sits in the scroll where a reader
+   who has run out of rows is already looking. */
+.lib-more-row { display: flex; flex-direction: column; gap: 5px; padding: 10px 14px 4px; }
+.lib-more {
+  align-self: flex-start;
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  border: 1px solid var(--hair); border-radius: 4px; padding: 4px 9px; background: transparent;
+}
+.lib-more:hover { color: var(--accent); border-color: var(--hair-strong); background: var(--paper); }
+.lib-more-err { font-size: 11px; color: var(--bad); }
 .lib-item-wrap { position: relative; border-bottom: 1px solid var(--hair); }
 .lib-item {
   display: block; width: 100%; text-align: left;
@@ -494,6 +526,11 @@ details.marginalia > summary:hover { color: var(--muted); }
 }
 .paper-menu :is(button, a):last-child { border-bottom: 0; }
 .paper-menu :is(button, a):hover { background: var(--well); }
+.paper-menu :is(button, a):disabled { color: var(--faint); background: transparent; cursor: default; }
+/* A re-fetch waits inside the menu that asked for it, so the gesture keeps a
+   visible home instead of vanishing into a background request. */
+.paper-menu .busy-line { padding: 7px 11px; font-size: 11px; border-top: 1px solid var(--hair); }
+.paper-menu .busy-line .spinner { width: 10px; height: 10px; }
 .paper-menu .paper-delete { color: var(--bad); }
 .paper-menu .paper-delete:hover { background: color-mix(in srgb, var(--bad) 8%, var(--paper)); }
 .paper-edit-dialog {
@@ -509,11 +546,16 @@ details.marginalia > summary:hover { color: var(--muted); }
 .paper-edit-dialog label span { color: var(--faint); font-size: 10.5px; font-weight: 400; }
 .paper-edit-dialog input { width: 100%; }
 .paper-edit-row { display: grid; grid-template-columns: 140px 1fr; gap: 12px; }
+/* Two identifiers of equal weight, so neither field gets the narrow track. */
+.paper-edit-row.even { grid-template-columns: 1fr 1fr; }
+.paper-edit-dialog #paper-edit-arxiv { font-family: var(--mono); }
+/* One note for the pair, rather than the same hint twice. */
+.paper-edit-note { margin: -6px 0 0; font-size: 10.5px; color: var(--faint); }
 .paper-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
 /* The one confirmation surface, wearing the paper editor's chrome. */
 .confirm-dialog { width: min(420px, calc(100vw - 32px)); }
 .confirm-body { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
-@media (max-width: 520px) { .paper-edit-row { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .paper-edit-row, .paper-edit-row.even { grid-template-columns: 1fr; } }
 .reader-tools { flex: none; display: flex; align-items: center; gap: 10px; }
 .page-ind { font-size: 11px; color: var(--muted); }
 
@@ -698,6 +740,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .adv-grid .field > label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
 .adv-grid select, .adv-grid input { font-size: 12.5px; }
 .adv-grid input { width: 80px; }
+.adv-grid input.wide { width: 190px; }
 
 .grow-body { display: flex; flex-direction: column; gap: 16px; }
 .grow-card h3 { margin: 0 0 7px; font-family: var(--serif); font-size: 14px; font-weight: 600; }
@@ -835,6 +878,25 @@ details.marginalia > summary:hover { color: var(--muted); }
 /* The drawer head is a flex row shared with the close button. */
 .drawer-top > .skeleton-block { flex: 1; padding-top: 4px; }
 .gp-body > .skeleton-block { gap: 14px; }
+
+/* Retrieval receipt: why a row ranked where it did. Quieter than the Advanced
+   fold it borrows its chevron from — this is marginalia on a single row, not a
+   section of the page. */
+.retr-fold { margin-top: 6px; }
+.retr-fold > summary { font-family: var(--mono); font-size: 10.5px; font-weight: 400; color: var(--faint); }
+.retr-fold > summary:hover { color: var(--muted); }
+.retr-fold > summary::before { font-size: 13px; }
+.retr-body { margin-top: 6px; padding: 9px 11px; display: grid; gap: 8px; max-width: 620px; }
+.retr-why { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.retr-loc { font-size: 10.5px; color: var(--faint); }
+/* Hairline bars, no chart: a label, a rule, a number. */
+.chan-bars { display: grid; gap: 4px; }
+.chan-row { display: grid; grid-template-columns: 92px minmax(40px, 220px) 46px; gap: 8px; align-items: center; }
+.chan-lbl { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chan-bar { height: 3px; background: var(--hair); border-radius: 2px; overflow: hidden; }
+.chan-fill { display: block; height: 100%; background: var(--jump); }
+.chan-fill.neg { background: var(--faint); }
+.chan-val { font-size: 10px; color: var(--faint); text-align: right; }
 
 .degrade-note { margin: 2px 0 8px; font-size: 11px; color: var(--warn); }
 .result-row .r-snippet {
@@ -1346,7 +1408,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer, .scrim, .toast, .view-read .library, .view-read .chat,
-  .dropzone, details.fold > summary::before, .linkLayer a,
+  .dropzone, details.fold > summary::before, .lib-filters > summary::before, .linkLayer a,
   .intent-chip, .sim-row { transition: none; }
   .gnode, .gnode circle, .gnode text, .glink, .cluster-hull, .hull-labels .hlab,
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }

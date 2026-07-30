@@ -141,6 +141,78 @@ it("states retrieval degradations above the results", async () => {
   expect(note).toContain("novel_code");
 });
 
+it("discloses the retrieval breakdown per row, and only where there is one", async () => {
+  routes({
+    "/search": () =>
+      Response.json({
+        ...SEARCH_BODY,
+        results: [
+          {
+            paper_id: "paper-1",
+            chunk_id: "c1",
+            text: "First passage.",
+            score: 0.81,
+            score_breakdown: { dense: 0.62, sparse: 0.31, graph: -0.12 },
+            explanation: "Ranked by dense similarity, confirmed by keyword overlap.",
+            section: "Methods",
+            page_start: 4,
+            page_end: 5,
+          },
+          { paper_id: "paper-2", chunk_id: "c2", text: "Second passage.", score: 0.44 },
+        ],
+      }),
+    "/papers/paper-1": () => Response.json({ paper_id: "paper-1", title: "One", authors: [] }),
+    "/papers/paper-2": () => Response.json({ paper_id: "paper-2", title: "Two", authors: [] }),
+  });
+  await startAsk();
+
+  $("#search-btn").click();
+  await vi.waitFor(() => expect(rows().length).toBe(2));
+
+  const fold = $(".result-row[data-paper-id='paper-1'] .retr-fold");
+  expect(fold.querySelector("summary")?.textContent).toBe("How this was retrieved");
+  expect(fold.querySelector(".retr-why")?.textContent).toContain("dense similarity");
+  expect(fold.querySelector(".retr-loc")?.textContent).toBe("Methods · pp. 4–5");
+  const labels = Array.from(fold.querySelectorAll(".chan-lbl"), (n) => n.textContent);
+  expect(labels).toEqual(["dense", "sparse", "graph"]);
+  // Bars are scaled to the strongest channel in the row, and a negative
+  // contribution keeps its magnitude while reading as a different signal.
+  const fills = Array.from(fold.querySelectorAll<HTMLElement>(".chan-fill"));
+  expect(fills[0].style.width).toBe("100%");
+  expect(fills[1].style.width).toBe("50%");
+  expect(fills[2].classList.contains("neg")).toBe(true);
+  expect(Array.from(fold.querySelectorAll(".chan-val"), (n) => n.textContent)).toEqual(["0.620", "0.310", "-0.120"]);
+
+  // A row with no provenance gets no empty fold.
+  expect(document.querySelector(".result-row[data-paper-id='paper-2'] .retr-fold")).toBeNull();
+  // Degradation notices are unaffected and still render exactly once.
+  expect(document.querySelectorAll(".degrade-note").length).toBe(0);
+});
+
+it("sends the venue and graph-hop controls with both search and synthesis", async () => {
+  const bodies: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) => {
+      bodies.push(String(init?.body));
+      if (path === "/search") return Promise.resolve(Response.json({ ...SEARCH_BODY, results: [] }));
+      if (path === "/synthesize/jobs") return Promise.resolve(Response.json({ job_id: "job-1" }));
+      return Promise.resolve(Response.json({ status: "running" }));
+    }),
+  );
+  await startAsk();
+  $<HTMLInputElement>("#ask-venue").value = " NeurIPS ";
+  $<HTMLSelectElement>("#max-hops").value = "0";
+
+  $("#search-btn").click();
+  await vi.waitFor(() => expect(bodies.length).toBe(1));
+  expect(JSON.parse(bodies[0])).toMatchObject({ venue: "NeurIPS", max_hops: 0 });
+
+  $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(1));
+  expect(JSON.parse(bodies[1])).toMatchObject({ venue: "NeurIPS", max_hops: 0 });
+});
+
 it("keeps Ask usable while a search runs, and cancels the search on demand", async () => {
   let releaseSearch: (response: Response) => void = () => {
     throw new Error("Search did not start");

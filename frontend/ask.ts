@@ -18,6 +18,8 @@ interface AskControls {
   topK: number;
   yearMin: number | null;
   yearMax: number | null;
+  venue: string;
+  maxHops: number;
   format: string;
 }
 interface AskBody {
@@ -26,13 +28,24 @@ interface AskBody {
   top_k: number;
   year_min?: number;
   year_max?: number;
+  venue?: string;
+  max_hops?: number;
   output_format?: string;
   expand_citations?: boolean;
   include_citation_contexts?: boolean;
   mode?: string;
   max_results?: number;
 }
-interface Source extends Metadata {
+// Retrieval provenance carried by a RetrievedItem: which channels scored it,
+// why, and where in the paper it came from.
+interface RetrievalDetail {
+  score_breakdown?: Record<string, number> | null;
+  explanation?: string | null;
+  section?: string | null;
+  page_start?: number | null;
+  page_end?: number | null;
+}
+interface Source extends Metadata, RetrievalDetail {
   paper_id: string;
   title?: string | null;
   retrieval_score?: number | null;
@@ -69,7 +82,7 @@ interface SynthesisJob {
   error?: string | null;
   failure_code?: string | null;
 }
-interface SearchResult {
+interface SearchResult extends RetrievalDetail {
   paper_id: string;
   score?: number | null;
   text?: string | null;
@@ -144,13 +157,16 @@ function readControls(): AskControls {
     topK: num($<HTMLInputElement>("top-k").value) || 10,
     yearMin: num($<HTMLInputElement>("year-min").value),
     yearMax: num($<HTMLInputElement>("year-max").value),
+    venue: $<HTMLInputElement>("ask-venue").value.trim(),
+    maxHops: num($<HTMLSelectElement>("max-hops").value) ?? 2,
     format: $<HTMLSelectElement>("output-format").value,
   };
 }
 function baseBody(c: AskControls): AskBody {
-  const body: AskBody = { query: c.query, retrieval_mode: c.retrievalMode, top_k: c.topK };
+  const body: AskBody = { query: c.query, retrieval_mode: c.retrievalMode, top_k: c.topK, max_hops: c.maxHops };
   if (c.yearMin != null) body.year_min = c.yearMin;
   if (c.yearMax != null) body.year_max = c.yearMax;
+  if (c.venue) body.venue = c.venue;
   return body;
 }
 function resultRegion(): HTMLElement {
@@ -442,6 +458,14 @@ function renderNoAnswer(region: HTMLElement, data: SynthesisResult, controls: As
     });
     actions.appendChild(b);
   }
+  if (controls.venue) {
+    const b = el('<button type="button" class="btn ghost">Drop the venue filter</button>');
+    b.addEventListener("click", () => {
+      $<HTMLInputElement>("ask-venue").value = "";
+      runAsk();
+    });
+    actions.appendChild(b);
+  }
   if (controls.retrievalMode !== "hybrid") {
     const b = el('<button type="button" class="btn ghost">Retry with hybrid retrieval</button>');
     b.addEventListener("click", () => {
@@ -460,6 +484,59 @@ function renderNoAnswer(region: HTMLElement, data: SynthesisResult, controls: As
   });
   actions.appendChild(growBtn);
   region.appendChild(box);
+}
+// ---------- retrieval transparency ----------
+// A ranked row is an assertion about relevance; this is the receipt. Channel
+// contributions as hairline bars, the ranker's own sentence, and the passage's
+// place in the paper. Folded away, because most reading does not need it.
+function locationLine(item: RetrievalDetail): string {
+  const parts: string[] = [];
+  if (item.section) parts.push(item.section);
+  const start = item.page_start;
+  const end = item.page_end;
+  if (typeof start === "number") {
+    parts.push(typeof end === "number" && end !== start ? "pp. " + start + "–" + end : "p. " + start);
+  }
+  return parts.join(" · ");
+}
+function channelBars(breakdown: Record<string, number>): HTMLElement {
+  const rows = Object.entries(breakdown).filter(([, value]) => typeof value === "number" && Number.isFinite(value));
+  // Bars are relative to the strongest channel in this row, so the shape of the
+  // fusion reads at a glance whatever the absolute scale happens to be.
+  const scale = Math.max(...rows.map(([, value]) => Math.abs(value)), Number.EPSILON);
+  const box = el('<div class="chan-bars"></div>');
+  for (const [name, value] of rows) {
+    const width = Math.max(1, Math.round((Math.abs(value) / scale) * 100));
+    box.appendChild(
+      el(
+        '<div class="chan-row"><span class="chan-lbl mono">' +
+          esc(name) +
+          '</span><span class="chan-bar"><span class="chan-fill' +
+          (value < 0 ? " neg" : "") +
+          '" style="width:' +
+          width +
+          '%"></span></span><span class="chan-val mono">' +
+          esc(value.toFixed(3)) +
+          "</span></div>",
+      ),
+    );
+  }
+  return box;
+}
+function retrievalDisclosure(item: RetrievalDetail): HTMLElement | null {
+  const breakdown = item.score_breakdown || {};
+  const channels = Object.keys(breakdown).length;
+  const location = locationLine(item);
+  if (!channels && !item.explanation && !location) return null;
+  const fold = el(
+    '<details class="fold retr-fold"><summary>How this was retrieved</summary>' +
+      '<div class="fold-body retr-body"></div></details>',
+  );
+  const body = fold.querySelector<HTMLElement>(".retr-body")!;
+  if (item.explanation) body.appendChild(el('<p class="retr-why">' + esc(item.explanation) + "</p>"));
+  if (channels) body.appendChild(channelBars(breakdown));
+  if (location) body.appendChild(el('<div class="retr-loc mono">' + esc(location) + "</div>"));
+  return fold;
 }
 // ---------- sources ----------
 function sourceList(sources: Source[]): HTMLElement {
@@ -481,6 +558,8 @@ function sourceList(sources: Source[]): HTMLElement {
       sub.push('<span class="score">' + fmtScore(s.retrieval_score) + "</span>");
     if (sub.length) main.appendChild(el('<div class="s-sub">' + sub.join(" · ") + "</div>"));
     if (s.citation_context) main.appendChild(el('<div class="s-ctx">' + esc(s.citation_context) + "</div>"));
+    const why = retrievalDisclosure(s);
+    if (why) main.appendChild(why);
     row.appendChild(main);
     list.appendChild(row);
   });
@@ -598,6 +677,8 @@ function resultList(results: SearchResult[]): HTMLElement {
     head.appendChild(el('<span class="r-score" title="Fused retrieval score">' + fmtScore(r.score) + "</span>"));
     row.appendChild(head);
     if (r.text) row.appendChild(el('<p class="r-snippet">' + esc(r.text) + "</p>"));
+    const why = retrievalDisclosure(r);
+    if (why) row.appendChild(why);
     list.appendChild(row);
     void enrich(row, r.paper_id);
   }
