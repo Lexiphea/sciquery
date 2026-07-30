@@ -15,7 +15,10 @@ from sciquery.index.hnsw import HnswVectorIndex
 MetadataLookup = Callable[[str], dict[str, Any] | None]
 EntityPredicate = Callable[[str], bool]
 
-NAMESPACES = ("papers", "chunks", "citation_contexts", "general_papers")
+# ``notes`` (F14) is deliberately last and deliberately separate: it holds the
+# reader's own writing, and nothing in the retrieval service or /synthesize
+# reaches into it. Only the ``search_my_notes`` chat tool queries it.
+NAMESPACES = ("papers", "chunks", "citation_contexts", "general_papers", "notes")
 
 
 @dataclass
@@ -70,6 +73,32 @@ class IndexManager:
 
     def add_contexts(self, ids: list[str], vectors: np.ndarray) -> None:
         self._add("citation_contexts", ids, vectors)
+
+    def add_notes(self, ids: list[str], vectors: np.ndarray) -> None:
+        self._add("notes", ids, vectors)
+
+    def search_notes(
+        self,
+        vector: np.ndarray,
+        k: int,
+        allow_ids: EntityPredicate | None = None,
+    ) -> list[tuple[str, float]]:
+        """Nearest reader notes. Deliberately has no ``filters`` parameter: the
+        paper metadata filters are a corpus concept and notes are not corpus."""
+        return self._search("notes", vector, k, None, allow_ids)
+
+    def remove(self, namespace: str, ids: list[str]) -> None:
+        """Retire ``ids`` from ``namespace``: index node and id mapping both."""
+        state = self._state(namespace)
+        with self._write_lock:
+            int_ids = [
+                state.entity_to_int.pop(entity_id)
+                for entity_id in dict.fromkeys(ids)
+                if entity_id in state.entity_to_int
+            ]
+            for int_id in int_ids:
+                state.int_to_entity.pop(int_id, None)
+            state.index.remove(int_ids)
 
     def search_papers(
         self,
@@ -127,15 +156,21 @@ class IndexManager:
     def save_all(self, index_dir: Path | str) -> None:
         root = Path(index_dir)
         root.mkdir(parents=True, exist_ok=True)
-        for namespace, state in self.namespaces.items():
-            namespace_dir = root / namespace
-            if state.index.count == 0:
-                if namespace_dir.exists():
-                    shutil.rmtree(namespace_dir)
-                continue
-            namespace_dir.mkdir(parents=True, exist_ok=True)
-            state.index.save(namespace_dir / "vector")
-            self._save_id_map(state, namespace_dir / "id_map.json")
+        for namespace in self.namespaces:
+            self.save_namespace(root, namespace)
+
+    def save_namespace(self, index_dir: Path | str, namespace: str) -> None:
+        """Persist one namespace. Lets a single-row write (a note) avoid paying
+        for a full-corpus save."""
+        state = self._state(namespace)
+        namespace_dir = Path(index_dir) / namespace
+        if state.index.count == 0:
+            if namespace_dir.exists():
+                shutil.rmtree(namespace_dir)
+            return
+        namespace_dir.mkdir(parents=True, exist_ok=True)
+        state.index.save(namespace_dir / "vector")
+        self._save_id_map(state, namespace_dir / "id_map.json")
 
     def load_all(self, index_dir: Path | str) -> None:
         root = Path(index_dir)

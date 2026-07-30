@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.api.container import AppState
+from sciquery.api.notes import unindex_notes
 from sciquery.api.routes.deps import get_state
 from sciquery.api.similar import find_similar_papers
 from sciquery.identifiers import normalize_arxiv, normalize_doi
@@ -26,6 +27,8 @@ from sciquery.models import (
     Citation,
     Conversation,
     ConversationMessage,
+    Highlight,
+    Note,
     Paper,
     PaperVersion,
     ParserRun,
@@ -278,6 +281,12 @@ def delete_paper(paper_id: str, state: StateDep) -> Response:
             )
         )
         session.execute(delete(Conversation).where(Conversation.paper_id == paper_id))
+        # Reader-owned annotations (F13/F14). Notes go before highlights: a note
+        # may reference one. Their ids are kept so the notes namespace can be
+        # cleaned up after the transaction commits.
+        note_ids = list(session.scalars(select(Note.id).where(Note.paper_id == paper_id)))
+        session.execute(delete(Note).where(Note.paper_id == paper_id))
+        session.execute(delete(Highlight).where(Highlight.paper_id == paper_id))
         session.execute(delete(PaperVersion).where(PaperVersion.paper_id == paper_id))
         session.execute(delete(SourceRecord).where(SourceRecord.paper_id == paper_id))
         session.execute(delete(ParserRun).where(ParserRun.paper_id == paper_id))
@@ -296,6 +305,7 @@ def delete_paper(paper_id: str, state: StateDep) -> Response:
         )
         session.commit()
 
+    unindex_notes(state, note_ids)
     try:
         if pdf_hash and not pdf_still_used:
             state.blob_store.path_for(pdf_hash).unlink(missing_ok=True)
