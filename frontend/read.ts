@@ -230,11 +230,14 @@ function parseCreatedConversation(value: unknown): { id: string } {
 
 import { ApiError, api, forgetHead, headOk, sseStream } from "./api.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
-import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
 import { Worklog } from "./worklog.js";
+
+const openPaperDrawer = (paperId: string): void => {
+  void import("./drawer.js").then((m) => m.openPaperDrawer(paperId));
+};
 
 const STAGE_LABELS = {
   thinking: "thinking",
