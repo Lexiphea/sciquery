@@ -58,6 +58,9 @@ type CitationDirection = "out" | "in";
 
 let activePaperId: string | null = null;
 let lastFocus: HTMLElement | null = null;
+// The teardown closeDrawer() defers until the slide-out has played, held so a
+// re-open inside that window can cancel it.
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
 const METHOD_LABELS: Record<string, string> = { doi: "DOI match", arxiv: "arXiv match", heuristic: "title match" };
 
 // =====================================================================
@@ -197,7 +200,16 @@ export function bibtex(paper: Paper): string {
 
 export async function openPaperDrawer(paperId: string): Promise<void> {
   const drawer = $("drawer");
-  const firstOpen = drawer.hidden;
+  // A close still in flight has already dropped .show and popped the scrim but
+  // has not hidden the node yet, so `hidden` alone would report the drawer as
+  // open and skip re-opening it — then the pending teardown would wipe what we
+  // just rendered. Cancel it and treat the re-open as a first open.
+  const reopening = closeTimer != null;
+  if (closeTimer != null) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
+  const firstOpen = drawer.hidden || reopening;
   activePaperId = paperId;
   if (firstOpen) {
     lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -261,7 +273,8 @@ export function closeDrawer(): void {
   const drawer = $("drawer");
   drawer.classList.remove("show");
   scrim.pop();
-  setTimeout(() => {
+  closeTimer = setTimeout(() => {
+    closeTimer = null;
     drawer.hidden = true;
     drawer.innerHTML = "";
   }, 200);
@@ -447,10 +460,15 @@ function countIntent(items: Citation[], intent: string): number {
   return items.filter((c) => (c.intent || "").trim() === intent).length;
 }
 
-/** The provider's open-access PDF, unless it is just our own stored copy. */
-function openAccessUrl(paper: Paper): string | null {
+/**
+ * The provider's open-access PDF, unless it is just our own stored copy.
+ * Only http(s) is a link: `local_pdf` ingestion parks absolute filesystem
+ * paths in this field, and any other scheme a provider hands us — `javascript:`
+ * above all — has no business reaching an href.
+ */
+export function openAccessUrl(paper: Pick<Paper, "paper_id" | "pdf_url">): string | null {
   const url = paper.pdf_url;
-  if (!url) return null;
+  if (!url || !/^https?:\/\//i.test(url)) return null;
   const ours = "/papers/" + encodeURIComponent(paper.paper_id) + "/pdf";
   return url === ours || url.endsWith(ours) ? null : url;
 }

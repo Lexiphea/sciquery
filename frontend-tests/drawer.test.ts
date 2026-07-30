@@ -1,6 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { bibtex, citeKey, filterByIntent, intentCounts } from "../frontend/drawer.js";
+import { scrim } from "../frontend/dom.js";
+import {
+  bibtex,
+  citeKey,
+  closeDrawer,
+  drawerIsOpen,
+  filterByIntent,
+  intentCounts,
+  openAccessUrl,
+  openPaperDrawer,
+} from "../frontend/drawer.js";
+
+const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
 
 const paper = {
   paper_id: "p1",
@@ -145,5 +158,78 @@ describe("filterByIntent", () => {
     expect(filterByIntent([{ intent: null }, { intent: "method" }], new Set(["method"]))).toEqual([
       { intent: "method" },
     ]);
+  });
+});
+
+describe("openAccessUrl", () => {
+  it("links a remote provider PDF over either http scheme", () => {
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: "https://arxiv.org/pdf/1706.03762" })).toBe(
+      "https://arxiv.org/pdf/1706.03762",
+    );
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: "http://example.org/a.pdf" })).toBe("http://example.org/a.pdf");
+  });
+
+  it("refuses any other scheme, so a provider value can never become a javascript: href", () => {
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: "javascript:alert(1)" })).toBeNull();
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: "data:application/pdf;base64,AAAA" })).toBeNull();
+  });
+
+  it("ignores the filesystem paths the local_pdf adapter stores", () => {
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: "/Users/ada/papers/a.pdf" })).toBeNull();
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: "C:\\papers\\a.pdf" })).toBeNull();
+    expect(openAccessUrl({ paper_id: "p1", pdf_url: null })).toBeNull();
+  });
+
+  it("still hides our own stored copy behind the canonical endpoint", () => {
+    expect(openAccessUrl({ paper_id: "p 1", pdf_url: "https://sciquery.test/papers/p%201/pdf" })).toBeNull();
+  });
+});
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("drawer open/close lifecycle", () => {
+  beforeEach(() => {
+    document.documentElement.innerHTML = shell;
+    window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = String(input);
+        if (/\/(citations|cited-by)$/.test(path) || path.includes("/similar"))
+          return Promise.resolve(Response.json([]));
+        const id = path.slice("/papers/".length);
+        return Promise.resolve(Response.json({ paper_id: id, title: "Paper " + id }));
+      }),
+    );
+  });
+
+  // The teardown closeDrawer() defers by 200ms used to fire unconditionally,
+  // hiding and wiping a drawer that had been re-opened in the meantime.
+  it("survives a re-open inside the close animation window", async () => {
+    const drawer = document.getElementById("drawer") as HTMLElement;
+    await openPaperDrawer("p1");
+    expect(drawer.hidden).toBe(false);
+    expect(scrim.depth).toBe(1);
+
+    closeDrawer();
+    expect(drawer.classList.contains("show")).toBe(false);
+    expect(scrim.depth).toBe(0);
+
+    await openPaperDrawer("p2"); // well inside the 200ms window
+    await sleep(300); // the cancelled teardown must never land
+
+    expect(drawer.hidden).toBe(false);
+    expect(drawer.innerHTML).toContain("Paper p2");
+    expect(drawer.classList.contains("show")).toBe(true);
+    expect(drawerIsOpen()).toBe(true);
+    expect(scrim.depth).toBe(1);
+
+    // ...and the drawer is still closable, rather than stuck open until reload.
+    closeDrawer();
+    await sleep(300);
+    expect(drawer.hidden).toBe(true);
+    expect(drawer.innerHTML).toBe("");
+    expect(drawerIsOpen()).toBe(false);
+    expect(scrim.depth).toBe(0);
   });
 });
