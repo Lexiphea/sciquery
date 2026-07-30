@@ -12,7 +12,7 @@ import * as d3 from "d3";
 // round-trip. Depth and seed still refetch.
 import { api } from "./api.js";
 import { emit } from "./bus.js";
-import { $, authorsLine, debounce, el, esc, num, toast } from "./dom.js";
+import { $, authorsLine, busyLine, debounce, el, esc, num, skeleton } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 
 interface GraphNode extends D3.SimulationNodeDatum {
@@ -220,11 +220,18 @@ function labelFor(d: GraphNode) {
 // =====================================================================
 // Setup
 // =====================================================================
+// Returns false when the graph cannot start, so callers stop rather than run
+// on into a render with no svg.
 function initGraph() {
-  if (G.inited) return;
+  if (G.inited) return true;
   if (typeof d3 === "undefined") {
-    toast("The graph library failed to load.");
-    return;
+    // Inline, not a toast: the stage this would have filled is right there, and
+    // it is the only place the failure means anything.
+    setStageState(
+      '<span class="big">The graph could not start.</span>' +
+        "<p>The graph library failed to load. Reload the page to try again — the reader and Ask views are unaffected.</p>",
+    );
+    return false;
   }
   G.svg = d3.select<SVGSVGElement, unknown>("#graph-svg");
   const defs = G.svg.append("defs");
@@ -310,6 +317,7 @@ function initGraph() {
     }, 260);
   });
   G.inited = true;
+  return true;
 }
 // Same-cluster attraction: pull each node gently toward its cluster centroid
 // so topical papers gather.
@@ -480,7 +488,7 @@ async function loadGraph(opts: GraphLoadOptions = {}) {
   // clobber a seeded load that started first.
   G.loaded = true;
   const seed = "seed" in opts ? opts.seed : G.seed;
-  setStageState('<span class="whimsy">▸ building the graph…</span>');
+  setStageState(busyLine("building the graph…"));
   let data: GraphExploreResponse;
   try {
     data = await api<GraphExploreResponse>("/graph/explore" + params(seed));
@@ -1053,15 +1061,24 @@ function closePanel() {
 async function populatePanel(node: GraphNode) {
   const panel = $("graph-panel");
   const paperId = node.paper_id;
+  // The title is already known from the node, so only the record and the tab
+  // rows are pending — skeletons in exactly their eventual places.
+  panel.setAttribute("aria-busy", "true");
   panel.innerHTML =
     '<div class="gp-head"><div class="gp-top"><h2 class="gp-title">' +
     esc(node.title || paperId) +
     '</h2><button type="button" class="tool-btn gp-close">Close</button></div>' +
-    '<div class="gp-sub">fetching the record…</div>' +
-    '<div class="gp-count mono"></div>' +
+    '<div class="gp-sub">' +
+    skeleton(["58%"]) +
+    "</div>" +
+    '<div class="gp-count mono">' +
+    skeleton(["34%"]) +
+    "</div>" +
     '<div class="gp-actions"></div></div>' +
     '<div class="gp-tabs" role="tablist"></div>' +
-    '<div class="gp-body"></div>';
+    '<div class="gp-body">' +
+    skeleton(["88%", "62%", "80%", "50%", "84%"]) +
+    "</div>";
   panel.querySelector<HTMLElement>(".gp-close")!.addEventListener("click", closePanel);
   const retry = () => {
     populatePanel(node);
@@ -1075,6 +1092,7 @@ async function populatePanel(node: GraphNode) {
     api<NeighborRecord[]>("/papers/" + encodeURIComponent(paperId) + "/neighbors?edge_types=SEMANTICALLY_SIMILAR_TO"),
   ]);
   if (G.selected !== paperId || panel.hidden) return;
+  panel.removeAttribute("aria-busy");
   const paper = paperRes.status === "fulfilled" ? paperRes.value : null;
   const neighbors = neighborsRes.status === "fulfilled" ? neighborsRes.value : null;
   // Sub-line: authors · year, or the failure if the record never arrived.
@@ -1431,7 +1449,7 @@ function toggleEdge(kind: "cites" | "semantic") {
   else setStageState(null);
 }
 export function seedFrom(paperId: string, title?: string | null) {
-  initGraph();
+  if (!initGraph()) return;
   G.pendingTitle = title || null;
   $<HTMLInputElement>("graph-seed-input").value = title || "";
   G.isolateCluster = null;
@@ -1586,7 +1604,7 @@ export function init() {
   );
 }
 export function activate() {
-  initGraph();
+  if (!initGraph()) return;
   requestAnimationFrame(() => {
     resize();
     if (!G.loaded) loadGraph({ seed: null });

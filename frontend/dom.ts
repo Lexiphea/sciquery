@@ -62,6 +62,50 @@ export function debounce<TArgs extends unknown[]>(fn: (...args: TArgs) => void, 
   };
 }
 
+// =====================================================================
+// Loading idioms — there are exactly two, and no view invents a third.
+//
+//   skeleton()  for content whose shape we already know: a list of rows, a
+//               record, a set of tabs. Grey lines laid out like the real thing,
+//               so nothing jumps when it lands. Mark the container aria-busy.
+//   busyLine()  for a stage-like wait whose result has no shape yet: a pdf
+//               opening, a graph building, a search ranking. One spinner, one
+//               verb, understated mono voice.
+//
+// The chat worklog is deliberately outside this system: it narrates a long
+// multi-stage job rather than standing in for pending content.
+// =====================================================================
+
+// Widths are CSS lengths, one per line, chosen to echo the real layout.
+export function skeleton(widths: string[]): string {
+  return (
+    '<div class="skeleton-block" aria-hidden="true">' +
+    widths.map((w) => '<span class="skeleton-line" style="width:' + w + '"></span>').join("") +
+    "</div>"
+  );
+}
+
+// `trailing` is markup placed after the verb — the Cancel affordance search
+// needs, and nothing heavier than that.
+export function busyLine(verb: string, trailing = ""): string {
+  return '<div class="busy-line"><span class="spinner"></span>' + esc(verb) + trailing + "</div>";
+}
+
+// =====================================================================
+// Confirmation & error surfaces
+//
+// Confirmations: nothing uses window.confirm. A reversible gesture just
+// happens and offers an undo toast; a cheap one just happens; only a decision
+// with a real cost (money, a long job) earns confirmDialog().
+//
+// Errors: they belong where the action was taken — an inline card in the
+// result region, a retry block in the transcript, a status line under the form
+// that failed. A toast is only for the outcome of a background or async action
+// with no visible home left on screen (archiving a conversation from a menu
+// that has since closed, a library that failed to load off-screen). An error
+// with a visible home that goes to a toast is a bug, not a style choice.
+// =====================================================================
+
 // A toast may carry one action — the undo affordance that lets a destructive
 // gesture skip its confirm dialog. Showing a new toast retires the old one, so
 // the action must be idempotent from the caller's side.
@@ -132,4 +176,51 @@ export const scrim = {
 export function statusLine(node: HTMLElement, msg: string, kind?: string): void {
   node.textContent = msg;
   node.className = "status-line" + (kind ? " " + kind : "");
+}
+
+export interface ConfirmOptions {
+  title: string;
+  body: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+// The single confirmation surface: a native <dialog> wearing the paper-editor's
+// chrome. Esc, the backdrop and Cancel all resolve false, so a dismissed dialog
+// is never mistaken for consent.
+export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
+  const dialog = $<HTMLDialogElement>("confirm-dialog");
+  const ok = $<HTMLButtonElement>("confirm-ok");
+  const cancel = $<HTMLButtonElement>("confirm-cancel");
+  $("confirm-title").textContent = opts.title;
+  $("confirm-body").textContent = opts.body;
+  ok.textContent = opts.confirmLabel || "Confirm";
+  cancel.textContent = opts.cancelLabel || "Cancel";
+  ok.className = "btn " + (opts.danger ? "danger" : "primary");
+  const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      ok.removeEventListener("click", onOk);
+      cancel.removeEventListener("click", onCancel);
+      dialog.removeEventListener("close", onDismiss);
+      dialog.removeEventListener("cancel", onDismiss);
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+      returnFocus?.focus();
+      resolve(value);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onDismiss = () => finish(false);
+    ok.addEventListener("click", onOk);
+    cancel.addEventListener("click", onCancel);
+    dialog.addEventListener("close", onDismiss);
+    dialog.addEventListener("cancel", onDismiss);
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    cancel.focus();
+  });
 }

@@ -45,6 +45,8 @@ interface StoredMessage {
 interface ChatFixture {
   conversations?: Array<Record<string, unknown>>;
   messages?: StoredMessage[];
+  // Extra library rows, for the tests that switch papers mid-stream.
+  papers?: Array<Record<string, unknown>>;
   // Feed the /chat/stream response body; `close` ends the stream.
   stream?: (send: (block: string) => void, close: () => void, signal: AbortSignal | null) => void;
 }
@@ -57,7 +59,9 @@ function mockApi(fixture: ChatFixture): void {
     vi.fn((input, init?: RequestInit) => {
       const path = String(input);
       if (path.startsWith("/papers?")) {
-        return Promise.resolve(Response.json([{ paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025 }]));
+        return Promise.resolve(
+          Response.json(fixture.papers || [{ paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025 }]),
+        );
       }
       if (path === "/conversations" && init?.method === "POST") return Promise.resolve(Response.json({ id: "conv-1" }));
       if (path.startsWith("/conversations?")) return Promise.resolve(Response.json(fixture.conversations || []));
@@ -207,6 +211,48 @@ it("turns the ask button into a stop control that settles the partial answer", a
   expect(send.classList.contains("stop")).toBe(false);
   expect(send.classList.contains("primary")).toBe(true);
   // The partial text stays, settled, and no error box scolds the reader.
+  expect(document.querySelector(".turn-a")?.textContent).toContain("Half an answer");
+  expect(document.querySelector(".turn-a.streaming")).toBeNull();
+  expect(document.querySelector(".turn-err")).toBeNull();
+});
+
+// Switching papers mid-stream used to raise a window.confirm. It now just
+// stops the stream: the partial answer settles into the transcript it belongs
+// to, so there is nothing to confirm away.
+it("stops a live stream and switches papers without asking first", async () => {
+  mockApi({
+    papers: [
+      { paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025 },
+      { paper_id: "paper-2", title: "Another Paper", authors: [], year: 2024 },
+    ],
+    stream: (send) => {
+      send('event: answer_delta\ndata: {"text":"Half an answer"}\n\n');
+    },
+  });
+  const confirmSpy = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirmSpy);
+  await openChat();
+  const send = document.querySelector<HTMLButtonElement>("#chat-send");
+  const rows = document.querySelectorAll<HTMLButtonElement>(".lib-item");
+  if (!send || rows.length !== 2) throw new Error("Chat fixture is incomplete");
+
+  ask("What is the contribution?");
+  await vi.waitFor(() => expect(send.textContent).toBe("Stop"));
+  await vi.waitFor(() => expect(document.querySelector(".turn-a")?.textContent).toContain("Half an answer"));
+
+  rows[1].click();
+
+  await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Another Paper"));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  // The switch is quiet but not silent, and the new paper's chat is idle.
+  await vi.waitFor(() =>
+    expect(document.querySelector("#toast")?.textContent).toContain("Stopped the previous answer"),
+  );
+  expect(send.textContent).toBe("Ask");
+
+  // Back on paper-1: the partial text is still there, settled, unscolded.
+  rows[0].click();
+  await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Typed PDF"));
   expect(document.querySelector(".turn-a")?.textContent).toContain("Half an answer");
   expect(document.querySelector(".turn-a.streaming")).toBeNull();
   expect(document.querySelector(".turn-err")).toBeNull();
