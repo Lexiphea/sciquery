@@ -258,6 +258,31 @@ it("stops a live stream and switches papers without asking first", async () => {
   expect(document.querySelector(".turn-err")).toBeNull();
 });
 
+// The button says Stop and Escape stops. Enter is simply not the gesture while
+// a stream is live, so it does nothing rather than scolding.
+it("ignores Enter in the composer while this paper's answer is streaming", async () => {
+  mockApi({
+    stream: (send) => {
+      send('event: answer_delta\ndata: {"text":"Half an answer"}\n\n');
+    },
+  });
+  await openChat();
+  const input = document.querySelector<HTMLTextAreaElement>("#chat-input");
+  const send = document.querySelector<HTMLButtonElement>("#chat-send");
+  if (!input || !send) throw new Error("Chat fixture is incomplete");
+
+  ask("What is the contribution?");
+  await vi.waitFor(() => expect(send.textContent).toBe("Stop"));
+
+  input.value = "and the limitations?";
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(document.querySelectorAll(".turn")).toHaveLength(1);
+  expect(input.value).toBe("and the limitations?");
+  expect(document.querySelector<HTMLElement>("#toast")?.hidden).toBe(true);
+});
+
 it("reports a stop that lands before any text arrives", async () => {
   mockApi({ stream: () => {} });
   await openChat();

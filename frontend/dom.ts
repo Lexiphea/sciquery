@@ -107,23 +107,40 @@ export function busyLine(verb: string, trailing = ""): string {
 // =====================================================================
 
 // A toast may carry one action — the undo affordance that lets a destructive
-// gesture skip its confirm dialog. Showing a new toast retires the old one, so
-// the action must be idempotent from the caller's side.
+// gesture skip its confirm dialog. Showing a new action toast retires the old
+// one, so the action must be idempotent from the caller's side. A plain toast,
+// though, is only chatter: it waits its turn rather than taking the undo button
+// off screen while the window it belongs to is still open.
 export interface ToastAction {
   label: string;
   run: () => void;
 }
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+let actionLive = false;
+let queuedPlain: { msg: string; ms: number } | null = null;
 export function dismissToast(): void {
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = null;
+  actionLive = false;
   const node = $("toast");
   node.classList.remove("show");
-  setTimeout(() => {
+  if (hideTimer) clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    hideTimer = null;
     if (!node.classList.contains("show")) node.hidden = true;
   }, 200);
+  const next = queuedPlain;
+  queuedPlain = null;
+  if (next) toast(next.msg, undefined, next.ms);
 }
 export function toast(msg: string, action?: ToastAction, ms = 3400): void {
+  if (actionLive && !action) {
+    queuedPlain = { msg, ms }; // shown as soon as the action toast retires
+    return;
+  }
+  if (hideTimer) clearTimeout(hideTimer); // never let a retiring toast hide this one
+  hideTimer = null;
   const node = $("toast");
   node.replaceChildren(el('<span class="toast-msg">' + esc(msg) + "</span>"));
   node.classList.toggle("has-action", !!action);
@@ -137,6 +154,7 @@ export function toast(msg: string, action?: ToastAction, ms = 3400): void {
     });
     node.appendChild(button);
   }
+  actionLive = !!action;
   node.hidden = false;
   requestAnimationFrame(() => node.classList.add("show"));
   if (toastTimer) clearTimeout(toastTimer);

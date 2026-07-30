@@ -235,8 +235,12 @@ import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
 import { Worklog } from "./worklog.js";
 
+// A chunk that fails to load (offline, or a stale build hash) would otherwise
+// make the chip a dead click with no explanation.
 const openPaperDrawer = (paperId: string): void => {
-  void import("./drawer.js").then((m) => m.openPaperDrawer(paperId));
+  void import("./drawer.js")
+    .then((m) => m.openPaperDrawer(paperId))
+    .catch(() => toast("Could not open the paper details — reload the page and try again."));
 };
 
 const STAGE_LABELS = {
@@ -320,6 +324,7 @@ let openPaperMenu: HTMLElement | null = null;
 let openPaperMenuButton: HTMLButtonElement | null = null;
 let paperEditorReturnFocus: HTMLButtonElement | null = null;
 let paperEditToken = 0;
+let paperEditOriginal: PaperSummary | null = null; // what the form was filled from
 const defaultSortDirections: Record<LibrarySort, SortDirection> = { added: "desc", title: "asc", published: "desc" };
 // The list endpoint is paged, not capped: one page is what a panel can show
 // without pretending to be a table, and `libraryComplete` records whether the
@@ -418,13 +423,22 @@ function showLibrarySkeleton(): void {
   list.setAttribute("aria-busy", "true");
   list.innerHTML = skeleton(["86%", "44%"]).repeat(6);
 }
-function renderLibrary(papers: PaperSummary[], query?: string): void {
+// A paper inside its undo window is already gone as far as the reader is
+// concerned, but the server still has it — so any reload that lands during the
+// window must not put the row back.
+function livePapers(papers: PaperSummary[]): PaperSummary[] {
+  return pendingDeletes.size ? papers.filter((p) => !pendingDeletes.has(p.paper_id)) : papers;
+}
+function renderLibrary(fetched: PaperSummary[], query?: string): void {
   const list = $("lib-list");
   pdfBadgeObserver?.disconnect();
   list.removeAttribute("aria-busy");
   list.innerHTML = "";
-  libraryOffset = papers.length;
-  libraryComplete = papers.length < LIB_PAGE;
+  // Paging is a server cursor, so it counts the rows the server sent, not the
+  // ones that survived the filter.
+  libraryOffset = fetched.length;
+  libraryComplete = fetched.length < LIB_PAGE;
+  const papers = livePapers(fetched);
   if (!papers.length) {
     const years = libraryYears();
     const range = years.min !== null || years.max !== null ? (years.min ?? "…") + "–" + (years.max ?? "…") : "";
@@ -530,7 +544,7 @@ async function loadMoreLibrary(): Promise<void> {
     if (token !== libToken) return;
     libraryOffset += papers.length;
     libraryComplete = papers.length < LIB_PAGE;
-    appendLibrary(papers);
+    appendLibrary(livePapers(papers));
   } catch (error) {
     if (token !== libToken) return;
     if (row) {
@@ -619,6 +633,7 @@ function handlePaperMenuKeydown(event: KeyboardEvent, menu: HTMLElement): void {
 }
 function openPaperEditor(paper: PaperSummary): void {
   paperEditToken += 1;
+  paperEditOriginal = paper;
   $<HTMLInputElement>("paper-edit-id").value = paper.paper_id;
   $<HTMLInputElement>("paper-edit-title").value = paper.title || "";
   $<HTMLInputElement>("paper-edit-authors").value = (paper.authors || []).join(", ");
@@ -709,6 +724,26 @@ async function refetchMetadata(paper: PaperSummary, menu: HTMLElement, item: HTM
     toast("Could not re-fetch metadata: " + errorMessage(error));
   }
 }
+// Every field present in the PATCH body is recorded server-side as
+// user-protected, and a protected field is never touched by enrichment again.
+// So the body carries only what the reader actually changed: sending the whole
+// form would silently freeze five untouched fields on every save.
+const PATCH_FIELDS: ReadonlyArray<readonly [string, (p: PaperSummary) => JsonValue]> = [
+  ["title", (p) => p.title],
+  ["authors", (p) => p.authors ?? []],
+  ["year", (p) => p.year ?? null],
+  ["venue", (p) => p.venue ?? null],
+  ["doi", (p) => p.doi ?? null],
+  ["arxiv_id", (p) => p.arxiv_id ?? null],
+];
+function paperPatchBody(edited: PaperSummary, original: PaperSummary | null): Record<string, JsonValue> {
+  const body: Record<string, JsonValue> = {};
+  for (const [key, read] of PATCH_FIELDS) {
+    const next = read(edited);
+    if (!original || JSON.stringify(read(original)) !== JSON.stringify(next)) body[key] = next;
+  }
+  return body;
+}
 async function savePaperDetails(): Promise<void> {
   const token = paperEditToken;
   const paperId = $<HTMLInputElement>("paper-edit-id").value;
@@ -744,14 +779,7 @@ async function savePaperDetails(): Promise<void> {
     const updated = parsePaper(
       await api<unknown>("/papers/" + encodeURIComponent(paperId), {
         method: "PATCH",
-        body: {
-          title: edited.title,
-          authors: edited.authors ?? [],
-          year: edited.year ?? null,
-          venue: edited.venue ?? null,
-          doi: edited.doi ?? null,
-          arxiv_id: edited.arxiv_id ?? null,
-        },
+        body: paperPatchBody(edited, paperEditOriginal),
       }),
     );
     if (!updated) throw new Error("The server returned an invalid paper.");
@@ -825,6 +853,9 @@ async function commitDelete(paperId: string): Promise<void> {
     await loadLibrary(libraryQuery());
     return;
   }
+  // The cursor counts rows the server still has; one fewer of them now, or
+  // "show more" would page past a paper.
+  if (libraryOffset > 0) libraryOffset -= 1;
   chats.delete(paperId);
   if (focusedId !== paperId) return;
   focusedId = null;
@@ -842,8 +873,10 @@ async function commitDelete(paperId: string): Promise<void> {
 function flushPendingDeletes(): void {
   for (const paperId of Array.from(pendingDeletes.keys())) void commitDelete(paperId);
 }
-// The undo window cannot survive the page, so a hidden or unloading document
-// commits everything still pending with a request that outlives it.
+// The undo window cannot survive the page, so an unloading document commits
+// everything still pending with a request that outlives it. Only a real unload
+// counts: a Cmd-Tab away hides the document without ending it, and committing
+// there would leave an Undo button on screen that no longer undoes anything.
 function flushPendingDeletesOnUnload(): void {
   for (const [paperId, timer] of pendingDeletes) {
     clearTimeout(timer);
@@ -895,11 +928,23 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
   hydrateChat(paperId);
   await loadPdf(paperId);
 }
+// A detached per-paper transcript never passed through app.ts's markSettled, so
+// re-attaching it would replay every turn's entrance animation at once. Turns
+// that were already produced are settled before they go back on screen.
+function markTurnsSettled(dom: HTMLElement): void {
+  dom.querySelectorAll<HTMLElement>(".turn").forEach((turn) => {
+    turn.classList.add("settled");
+  });
+}
 function swapChat(paperId: string): void {
   const log = $("chat-log");
+  const st = chatState(paperId);
   closeHistoryMenu();
-  log.replaceChildren(chatState(paperId).dom);
+  markTurnsSettled(st.dom);
+  log.replaceChildren(st.dom);
   updateChatHeader(paperId);
+  // One send button, many papers: it now speaks for this one.
+  setChatSendMode(paperId, st.streaming);
   log.scrollTop = log.scrollHeight;
 }
 // Reflect the current paper's state in the panel header: the "New" button
@@ -1428,7 +1473,13 @@ function renderStoredSteps(turn: ChatTurn, steps: StoredStep[] = []): void {
 // error affordance the live path uses rather than letting it dangle silently.
 function unansweredTurn(paperId: string, turn: ChatTurn): void {
   turn.__conv = chatState(paperId).conversationId;
-  chatError(turn, "No answer was recorded for this question.", () => runChatTurn(paperId, turn));
+  chatError(turn, "No answer was recorded for this question.", () => {
+    // The server appends the retried question and its answer at the end of the
+    // conversation, so the turn moves there too — otherwise a reload shows the
+    // question twice, once in place and once where the answer landed.
+    turn.parentElement?.appendChild(turn);
+    void runChatTurn(paperId, turn);
+  });
 }
 // Rebuild the panel from a stored transcript (ordered user/assistant messages).
 function renderTranscript(paperId: string, messages: StoredMessage[]): void {
@@ -1457,6 +1508,7 @@ function renderTranscript(paperId: string, messages: StoredMessage[]): void {
     }
   }
   if (turn) unansweredTurn(paperId, turn);
+  markTurnsSettled(st.dom); // a stored transcript is history, not an arrival
   if (focusedId === paperId) {
     const log = $("chat-log");
     log.scrollTop = log.scrollHeight;
@@ -1684,7 +1736,12 @@ async function startNewConversation() {
 // The ask button doubles as the stop control: a dead, disabled button through
 // the one stretch where the reader might want to interrupt is the wrong
 // affordance. Streaming turns it into a red-outlined "Stop".
-function setChatSendMode(streaming: boolean): void {
+//
+// There is one button and many papers, so it only ever speaks for the focused
+// one: a turn settling for a paper the reader has already left must not steal
+// the Stop control from the stream they are watching now.
+function setChatSendMode(paperId: string, streaming: boolean): void {
+  if (paperId !== focusedId) return;
   const btn = $<HTMLButtonElement>("chat-send");
   btn.disabled = false;
   btn.textContent = streaming ? "Stop" : "Ask";
@@ -1703,7 +1760,7 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
   const wl = new Worklog(turn);
   st.streaming = true;
   st.controller = new AbortController();
-  setChatSendMode(true);
+  setChatSendMode(paperId, true);
   let answered = false;
   let streamError: unknown = null;
   let streamingAnswer: HTMLDivElement | null = null;
@@ -1810,7 +1867,7 @@ async function runChatTurn(paperId: string, turn: ChatTurn): Promise<void> {
   // live class so its unresolved citation chips stop inviting a click.
   turn.querySelector(".turn-a.streaming")?.classList.remove("streaming");
   const followEnd = atBottom();
-  setChatSendMode(false);
+  setChatSendMode(paperId, false);
   if (answered && !streamError) {
     wl.done();
   } else if (convId && !answered && !turn.__retried && streamError instanceof ApiError && streamError.status === 404) {
@@ -1879,7 +1936,7 @@ async function sendChat() {
   } finally {
     if (!st.controller) {
       st.streaming = false;
-      setChatSendMode(false);
+      setChatSendMode(paperId, false);
     }
   }
 }
@@ -1973,6 +2030,9 @@ export function init() {
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      // The button says Stop and Escape stops; Enter is simply not the gesture
+      // here, so it does nothing rather than scolding.
+      if (focusedId && chats.get(focusedId)?.streaming) return;
       sendChat();
     }
   });
@@ -2038,9 +2098,6 @@ export function init() {
   narrowMq.addEventListener("change", syncLibToggle);
   $("chat-toggle").addEventListener("click", () => toggleOverlay("chat", "chat-toggle"));
   window.addEventListener("pagehide", flushPendingDeletesOnUnload);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushPendingDeletesOnUnload();
-  });
 }
 let initialLibrary: Promise<PaperSummary[]> | null = null;
 export function preloadLibrary(): Promise<PaperSummary[]> {

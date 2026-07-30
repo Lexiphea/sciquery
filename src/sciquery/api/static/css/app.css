@@ -1349,8 +1349,9 @@ details.marginalia > summary:hover { color: var(--muted); }
 
 /* Chat turns. The .turn element is inserted once; streaming deltas only rewrite
    .turn-a inside it, so this never re-runs on the hot path. `.settled` is added
-   by app.ts when a view is hidden, so returning to a view does not replay the
-   entrance of content that was already there. */
+   by app.ts when a view is hidden and by read.ts when a per-paper transcript is
+   (re)attached, so neither returning to a view nor switching back to a paper
+   replays the entrance of content that was already there. */
 .turn:not(.settled) { animation: settle-in var(--dur-2) var(--ease-out); }
 
 /* Ask results: the answer, the honest no-answer, and error cards. */
