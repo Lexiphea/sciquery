@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from sciquery.embedding.chunker import build_paper_text
@@ -72,21 +73,18 @@ def parse_categories(raw: str) -> list[str]:
 def corpus_categories(session: Session, *, override: str = "", limit: int = 6) -> list[str]:
     """The arXiv categories the corpus reads, most-represented first.
 
-    Derived from each paper's ``keywords`` (where the arXiv adapter stores the
-    listing's categories) and ``field_of_study``. A configured override replaces
-    the derivation wholesale -- category choice is research scope, so an operator
-    who states it should not have it silently widened.
+    Derived from each paper's ``keywords``, where the arXiv adapter stores the
+    listing's categories. A configured override replaces the derivation wholesale
+    -- category choice is research scope, so an operator who states it should not
+    have it silently widened.
     """
     configured = parse_categories(override)
     if configured:
         return configured[:limit]
 
     counts: Counter[str] = Counter()
-    for keywords, field in session.execute(select(Paper.keywords, Paper.field_of_study)):
-        values = list(keywords or ())
-        if field:
-            values.append(field)
-        for value in values:
+    for (keywords,) in session.execute(select(Paper.keywords)):
+        for value in keywords or ():
             if isinstance(value, str) and _CATEGORY_RE.match(value.strip()):
                 counts[value.strip()] += 1
     # Frequency first, then name, so equally-common categories order stably.
@@ -185,25 +183,35 @@ def fetch_digest(
             keep.append((key, meta))
 
         scores = score_against_corpus(state, [meta for _key, meta in keep])
+        added = 0
         for (key, meta), score in zip(keep, scores, strict=True):
-            session.add(
-                DigestItem(
-                    arxiv_id=key,
-                    title=meta.title,
-                    authors=list(meta.authors),
-                    year=meta.year,
-                    abstract=meta.abstract,
-                    categories=list(meta.keywords),
-                    score=score,
-                    status=PENDING,
-                )
-            )
+            # A concurrent fetch can have queued the same candidate since the
+            # ``seen`` snapshot was taken. Each row gets its own savepoint so that
+            # race costs the one candidate it lost, not the whole page.
+            try:
+                with session.begin_nested():
+                    session.add(
+                        DigestItem(
+                            arxiv_id=key,
+                            title=meta.title,
+                            authors=list(meta.authors),
+                            year=meta.year,
+                            abstract=meta.abstract,
+                            categories=list(meta.keywords),
+                            score=score,
+                            status=PENDING,
+                        )
+                    )
+            except IntegrityError:
+                skipped_seen += 1
+                continue
+            added += 1
         session.commit()
 
     return DigestFetchResult(
         categories=categories,
         fetched=len(listings),
-        added=len(keep),
+        added=added,
         skipped_in_corpus=skipped_in_corpus,
         skipped_seen=skipped_seen,
     )

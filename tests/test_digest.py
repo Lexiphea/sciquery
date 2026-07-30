@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,13 +23,16 @@ from sqlalchemy.pool import StaticPool
 
 from sciquery.api.app import create_app
 from sciquery.api.container import AppState
+from sciquery.api.routes import digest as digest_routes
 from sciquery.config import Settings
 from sciquery.embedding.base import BaseEmbedder
 from sciquery.index import IndexManager
 from sciquery.ingestion import ArxivAdapter, IngestionJobRunner
+from sciquery.ingestion import digest as digest_module
 from sciquery.ingestion.digest import corpus_categories, digest_query, fetch_digest
 from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.models import Base, Chunk, DigestItem, Paper
+from sciquery.schemas import PaperMetadata
 
 TERMS = ("retrieval", "graph", "citation", "bayesian", "protein", "climate")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -217,8 +221,14 @@ def _item_id(world: DigestWorld, arxiv_id: str) -> str:
 # ---------------------------------------------------------------- categories
 
 
-def test_corpus_categories_derive_from_keywords_and_field(world: DigestWorld) -> None:
+def test_corpus_categories_derive_from_keywords_most_represented_first(
+    world: DigestWorld,
+) -> None:
     with world.session_factory() as session:
+        # A second cs.IR paper is what makes cs.IR the corpus's most-read
+        # category; the free-text author keyword on p1 is not a category at all.
+        session.add(Paper(paper_id="p2", title="More Retrieval", keywords=["cs.IR"]))
+        session.commit()
         assert corpus_categories(session) == ["cs.IR", "cs.CL"]
 
 
@@ -240,7 +250,10 @@ def test_fetch_excludes_corpus_papers_and_dismissed_ids(world: DigestWorld) -> N
     response = world.client.post("/digest/fetch")
     assert response.status_code == 200
     body = response.json()
-    assert body["categories"] == ["cs.IR", "cs.CL"]
+    # Both of p1's categories are read once each, so they tie and order by name.
+    # p1 also carries field_of_study="cs.IR", which no adapter writes and the
+    # derivation ignores -- counting it would have put cs.IR first.
+    assert body["categories"] == ["cs.CL", "cs.IR"]
     assert body["fetched"] == 4
     assert body["added"] == 2
     assert body["skipped_in_corpus"] == 1
@@ -309,6 +322,39 @@ def test_fetch_goes_through_the_shared_request_throttle(world: DigestWorld) -> N
     assert waits and waits[0] > 0
 
 
+def test_a_racing_duplicate_costs_one_candidate_not_the_whole_page(
+    world: DigestWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rival fetch queues one candidate between this run's snapshot and its writes.
+
+    The unique ``arxiv_id`` index rejects that one row. Without a per-row savepoint
+    the failure would roll back the whole batch, so the run that lost one candidate
+    would lose the page.
+    """
+    original = digest_module.score_against_corpus
+
+    def racing_score(state: AppState, candidates: Sequence[PaperMetadata]) -> list[float | None]:
+        # Scoring sits between reading the "already seen" set and writing the rows,
+        # which is exactly where a concurrent fetch's commit lands.
+        scores = original(state, candidates)
+        with world.session_factory() as session:
+            session.add(DigestItem(arxiv_id="2401.00003", title="Queued by a rival fetch"))
+            session.commit()
+        return scores
+
+    monkeypatch.setattr(digest_module, "score_against_corpus", racing_score)
+    result = fetch_digest(world.state)
+
+    assert result.added == 2
+    assert result.skipped_seen == 1
+    with world.session_factory() as session:
+        assert set(session.scalars(select(DigestItem.arxiv_id))) == {
+            "2401.00002",
+            "2401.00003",
+            "2401.00004",
+        }
+
+
 def test_fetch_caps_items_per_run(world: DigestWorld) -> None:
     """The cap reaches arXiv as ``max_results``, so a run stays one small page."""
     result = fetch_digest(world.state, max_results=2)
@@ -375,6 +421,50 @@ def test_accepting_twice_does_not_ingest_twice(world: DigestWorld) -> None:
         assert (
             len(session.scalars(select(Paper).where(Paper.arxiv_id_key == "2401.00003")).all()) == 1
         )
+
+
+def test_two_accepts_racing_on_one_candidate_ingest_once(
+    world: DigestWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both readers read the row as pending; only one may reach the ingestion.
+
+    The rival is fired from inside the winner's ingestion, which is the window a
+    read-then-write accept leaves open. It must find the row already claimed and
+    take the accepted response rather than adding the paper a second time.
+    """
+    _seed_queue(world)
+    item_id = _item_id(world, "2401.00003")
+    original = digest_routes.ingest_accepted
+    rival: list[object] = []
+
+    def racing_ingest(state: AppState, arxiv_id: str) -> str | None:
+        rival.append(digest_routes.accept(item_id, state))
+        return original(state, arxiv_id)
+
+    monkeypatch.setattr(digest_routes, "ingest_accepted", racing_ingest)
+    winner = world.client.post(f"/digest/{item_id}/accept")
+
+    assert winner.status_code == 200
+    assert winner.json()["paper_id"]
+    # One ingestion attempt: a second would have re-entered racing_ingest.
+    assert len(rival) == 1
+    assert rival[0].status == "accepted"  # type: ignore[attr-defined]
+    with world.session_factory() as session:
+        assert (
+            len(session.scalars(select(Paper).where(Paper.arxiv_id_key == "2401.00003")).all()) == 1
+        )
+
+
+def test_dismissing_an_accepted_candidate_is_a_conflict(world: DigestWorld) -> None:
+    """The paper is in the library, so "dismissed" would describe a queue the
+    corpus no longer matches."""
+    _seed_queue(world)
+    item_id = _item_id(world, "2401.00003")
+    assert world.client.post(f"/digest/{item_id}/accept").status_code == 200
+
+    assert world.client.post(f"/digest/{item_id}/dismiss").status_code == 409
+    with world.session_factory() as session:
+        assert session.get(DigestItem, item_id).status == "accepted"  # type: ignore[union-attr]
 
 
 def test_a_failed_accept_leaves_the_candidate_pending(world: DigestWorld) -> None:
