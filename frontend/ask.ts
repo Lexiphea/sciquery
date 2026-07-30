@@ -328,6 +328,10 @@ function leaveComparison(keepPicking: boolean): void {
   chatScope = CORPUS;
   $("ask-chat-scope").textContent = "Across the corpus";
   renderCompareBar();
+  // A comparison is left for good — there is no way back to this transcript, and
+  // the next one starts its own scope under the same key. So it goes the way a
+  // deleted paper's scope goes: any live stream stopped, the scope dropped.
+  corpusChat.forget(COMPARE);
   corpusChat.show(CORPUS);
   void corpusChat.hydrate(CORPUS);
 }

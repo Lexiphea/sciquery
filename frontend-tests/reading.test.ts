@@ -75,6 +75,14 @@ const CHUNKS = [
   { chunk_id: "c5", section_name: "Results", page_start: 6, preview: "Recall rose…" },
 ];
 let chunksStatus = 200;
+// Held responses, for the tests that need a request to still be in flight when
+// the next gesture lands: the list response carries the state the server had
+// when it was built, and a queued PATCH cannot be seen to wait unless the one
+// before it is still open.
+let holdList = false;
+let releaseList: (() => void) | null = null;
+let holdPatch = false;
+let heldPatches: Array<() => void> = [];
 
 function patches(): Array<[string, Record<string, unknown>]> {
   return vi
@@ -82,10 +90,33 @@ function patches(): Array<[string, Record<string, unknown>]> {
     .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")
     .map(([input, init]) => [String(input), JSON.parse(String((init as RequestInit).body))]);
 }
+function patchesFor(paperId: string): Array<Record<string, unknown>> {
+  return patches()
+    .filter(([path]) => path === "/papers/" + paperId)
+    .map(([, body]) => body);
+}
+function listCalls(): number {
+  return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/papers?")).length;
+}
+function libraryRows(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("#lib-list .lib-item"));
+}
+function rowFor(paperId: string): HTMLElement | undefined {
+  return libraryRows().find((row) => row.dataset.paperId === paperId);
+}
+// Open the ⋮ menu on a row and click its read/unread toggle.
+function toggleReadFrom(wrap: HTMLElement): void {
+  wrap.querySelector<HTMLButtonElement>(".lib-item-menu-button")?.click();
+  wrap.querySelector<HTMLButtonElement>(".paper-read-toggle")?.click();
+}
 
 beforeEach(() => {
   vi.resetModules();
   chunksStatus = 200;
+  holdList = false;
+  releaseList = null;
+  holdPatch = false;
+  heldPatches = [];
   papers = [
     { paper_id: "paper-1", title: "Typed PDF", authors: [], year: 2025, reading_status: "unread", last_page: null },
     { paper_id: "paper-2", title: "Other Paper", authors: [], year: 2024, reading_status: "read", last_page: 4 },
@@ -113,7 +144,13 @@ beforeEach(() => {
       const path = String(input);
       if (path.startsWith("/papers?")) {
         const wanted = new URL(path, "http://sciquery.test").searchParams.get("reading_status");
-        return Promise.resolve(Response.json(papers.filter((p) => !wanted || p.reading_status === wanted)));
+        // Built now, not on release: a held response is the state the server had
+        // when it answered, which is the whole point of holding it.
+        const answer = Response.json(papers.filter((p) => !wanted || p.reading_status === wanted));
+        if (!holdList) return Promise.resolve(answer);
+        return new Promise((resolve) => {
+          releaseList = () => resolve(answer);
+        });
       }
       const match = /^\/papers\/([^/?]+)(\/chunks)?/.exec(path);
       const paper = papers.find((p) => p.paper_id === match?.[1]);
@@ -122,8 +159,14 @@ beforeEach(() => {
         return Promise.resolve(Response.json(CHUNKS));
       }
       if (paper && init?.method === "PATCH") {
-        Object.assign(paper, JSON.parse(String(init.body)));
-        return Promise.resolve(Response.json(paper));
+        const commit = () => {
+          Object.assign(paper, JSON.parse(String(init.body)));
+          return Response.json(paper);
+        };
+        if (!holdPatch) return Promise.resolve(commit());
+        return new Promise((resolve) => {
+          heldPatches.push(() => resolve(commit()));
+        });
       }
       if (paper && !init?.method) return Promise.resolve(Response.json(paper));
       if (path.endsWith("/conversations")) return Promise.resolve(Response.json([]));
@@ -181,6 +224,66 @@ describe("reading status in the library", () => {
     expect(row.querySelector<HTMLElement>(".lib-item")?.dataset.reading).toBe("unread");
     expect(toggle?.textContent).toBe("Mark as read");
     expect(document.querySelector("#toast")?.textContent).toBe("Marked as unread.");
+  });
+
+  it("keeps a status the reader just changed when a slow list response lands", async () => {
+    await openReader();
+    holdList = true;
+    // A re-sort re-fetches the list. Its response is held open, so it carries the
+    // reading state the server had before the next gesture.
+    document.querySelector<HTMLButtonElement>(".lib-sort button[data-sort='title']")?.click();
+    await vi.waitFor(() => expect(releaseList).not.toBeNull());
+
+    toggleReadFrom(document.querySelectorAll<HTMLElement>(".lib-item-wrap")[1]);
+    expect(patchesFor("paper-2")).toEqual([{ reading_status: "unread" }]);
+    const stale = rowFor("paper-2");
+
+    releaseList?.();
+
+    // The rows the held response draws are new elements, so the old one leaving
+    // the document is the proof this is the re-render and not the list before it.
+    await vi.waitFor(() => expect(stale && document.contains(stale)).toBe(false));
+    expect(libraryRows()).toHaveLength(2);
+    // The stale snapshot still says "read"; the gesture that came after it wins.
+    expect(rowFor("paper-2")?.dataset.reading).toBe("unread");
+    expect(rowFor("paper-2")?.querySelector(".li-reading")?.textContent).toBe("Unread");
+  });
+
+  it("sends two quick reading writes for one paper in the order they were made", async () => {
+    await openReader();
+    holdPatch = true;
+    const wrap = document.querySelectorAll<HTMLElement>(".lib-item-wrap")[1];
+
+    toggleReadFrom(wrap); // read → unread
+    toggleReadFrom(wrap); // unread → read again
+
+    // The second write waits on the first rather than racing it, so the record
+    // cannot settle on the status the reader already took back.
+    expect(patchesFor("paper-2")).toEqual([{ reading_status: "unread" }]);
+    heldPatches.shift()?.();
+
+    await vi.waitFor(() => expect(patchesFor("paper-2")).toHaveLength(2));
+    expect(patchesFor("paper-2")[1]).toEqual({ reading_status: "read" });
+    heldPatches.shift()?.();
+    await vi.waitFor(() => expect(papers[1].reading_status).toBe("read"));
+  });
+
+  it("drops a row that a status change moved out of the active filter", async () => {
+    await openReader();
+    const select = document.querySelector<HTMLSelectElement>("#lib-reading");
+    if (!select) throw new Error("Missing #lib-reading");
+    select.value = "read";
+    select.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(libraryRows()).toHaveLength(1));
+    const before = listCalls();
+
+    toggleReadFrom(document.querySelectorAll<HTMLElement>(".lib-item-wrap")[0]);
+
+    // Nothing marked read is left, so nothing is listed — and the count line says
+    // so rather than still claiming a match. No reload was needed to do it.
+    expect(libraryRows()).toHaveLength(0);
+    expect(document.querySelector("#lib-count")?.textContent).toBe("no matches");
+    expect(listCalls()).toBe(before);
   });
 
   it("names the filters that emptied the list", async () => {
