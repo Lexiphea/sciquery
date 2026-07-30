@@ -153,8 +153,9 @@ def _conversation_static_context(
     instructions = (
         "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
         "with [S#] using source_id values from excerpts and tool results. Use search_paper "
-        "for details in the focused paper, search_corpus for other papers on a topic, and "
-        "similar_papers when asked about related or similar work."
+        "for details in the focused paper, search_corpus for other papers on a topic, "
+        "similar_papers when asked about related or similar work, and search_my_notes to "
+        "consult the reader's own notes on the papers they have read."
     )
     if paper is None:
         return instructions + "\n\nThis is a corpus-wide conversation; there is no focused paper."
@@ -500,7 +501,8 @@ def _pi_prompt(
         "Cite claims with [S#] using the source_id values in preloaded excerpts and tool "
         "results. Answer directly from the abstract or excerpts when sufficient. Use "
         "search_paper for details in this paper, search_corpus for other papers on a topic, "
-        "and similar_papers when asked about related or similar work.\n\n"
+        "similar_papers when asked about related or similar work, and search_my_notes to "
+        "consult the reader's own notes.\n\n"
         f"{_paper_context_block(paper, prefetched)}\n\n"
         "Prior conversation turns:\n"
         f"{history}\n\n"

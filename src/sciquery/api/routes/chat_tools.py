@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from sciquery.api.container import AppState
+from sciquery.api.notes import NoteHit, search_notes
 from sciquery.api.routes.deps import get_state
 from sciquery.api.similar import find_similar_papers
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem
@@ -30,6 +31,11 @@ class SearchCorpusRequest(BaseModel):
 
 class SimilarPapersRequest(BaseModel):
     paper_id: str
+
+
+class SearchMyNotesRequest(BaseModel):
+    query: str
+    top_k: int = Field(default=6, ge=1, le=50)
 
 
 @router.post("/search-paper")
@@ -94,6 +100,34 @@ def similar_papers(
         for item in find_similar_papers(state, request.paper_id, SIMILAR_PAPERS_LIMIT)
     ]
     return {"papers": state.chat_source_registry.register_active(papers)}
+
+
+@router.post("/search-notes")
+def search_my_notes(
+    request: SearchMyNotesRequest,
+    state: StateDep,
+    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+) -> dict[str, object]:
+    """The reader's own notes, from the namespace only chat can reach.
+
+    Registered in the same [S#] registry as passages and papers, so a cited note
+    resolves like any other source -- carrying ``source_type: "note"`` rather than
+    a fabricated ``chunk_id``, because a note is not a passage of a paper.
+    """
+    _require_internal_token(state, internal_token)
+    notes = [_note_source(hit) for hit in search_notes(state, request.query, request.top_k)]
+    return {"notes": state.chat_source_registry.register_active(notes)}
+
+
+def _note_source(hit: NoteHit) -> dict[str, object]:
+    return {
+        "source_type": "note",
+        "note_id": hit.note_id,
+        "paper_id": hit.paper_id,
+        "title": hit.title,
+        "text": hit.text,
+        "score": hit.score,
+    }
 
 
 def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[str, object]:

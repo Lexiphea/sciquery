@@ -134,6 +134,32 @@ class Highlight(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 
+class Note(Base):
+    """A reader's own written note on a paper, or on one of its highlights (F14).
+
+    Notes are the reader thinking, not evidence the corpus produced, so they are
+    embedded into their *own* index namespace (``notes``). Chat may retrieve and
+    cite them through ``search_my_notes``; ``/search`` and ``/synthesize`` have no
+    path into that namespace, which is what keeps a formal report from citing the
+    reader back at themselves.
+
+    ``highlight_id`` is nullable: a note either annotates one highlight or stands
+    alone on the paper. It is never a second copy of the quote -- the highlight
+    still owns the passage.
+    """
+
+    __tablename__ = "notes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    highlight_id: Mapped[str | None] = mapped_column(ForeignKey("highlights.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        default=_now, onupdate=_now, server_default=func.now()
+    )
+
+
 class PaperVersion(Base):
     __tablename__ = "paper_versions"
 

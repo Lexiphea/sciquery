@@ -1894,3 +1894,61 @@ details.marginalia > summary:hover { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   .hl-tag { transition: none; }
 }
+
+/* =====================================================================
+   Notes (F14)
+   =====================================================================
+   The reader's own writing, in the pane that already holds their highlights.
+   Notes are set in the serif at a muted weight so a glance separates what the
+   reader wrote from what the paper says — the quotes above stay in the sans.
+   Everything here is additive: the highlight row gains an inner .hl-item-main
+   so a note can sit beneath the quote instead of beside it. */
+.hl-item-wrap { display: block; }
+.hl-item-main { display: flex; align-items: flex-start; }
+.note-list { padding: 2px 0 6px; border-bottom: 1px solid var(--hair); margin-bottom: 4px; }
+.note-item { position: relative; display: flex; align-items: flex-start; }
+.note-item:hover .hl-del, .note-item .hl-del:focus-visible { opacity: 1; }
+
+/* A saved note. Quiet enough to read past, warm enough to be recognisably a
+   human sentence rather than another field of metadata. */
+.hl-note {
+  flex: 1; min-width: 0; display: block; text-align: left;
+  margin: 0 4px 4px 12px; padding: 2px 6px 2px 8px;
+  border-left: 2px solid var(--hair-strong);
+  font-family: var(--serif); font-size: 12.5px; line-height: 1.5;
+  color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
+  cursor: text; border-radius: 0 3px 3px 0;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.hl-item-wrap > .hl-note { width: calc(100% - 16px); }
+.hl-note:hover { background: var(--tint); }
+
+/* The editor, and the composer that holds one for a note on the paper itself.
+   Deliberately unadorned until focused: an empty note affordance should read as
+   an invitation, not as a form to fill in. */
+.note-new { padding: 6px 12px 8px; border-bottom: 1px solid var(--hair); }
+.note-input {
+  display: block; width: 100%; min-height: 30px; resize: none; overflow: hidden;
+  font-family: var(--serif); font-size: 12.5px; line-height: 1.5;
+  color: var(--ink); background: transparent; border-color: transparent;
+}
+/* An editor opened on a row sits where the note line or the affordance was,
+   indented under the quote rather than spanning the pane. */
+.hl-item-wrap > .note-input, .note-item .note-input { margin: 0 4px 4px 12px; width: auto; }
+.note-input::placeholder { color: var(--faint); font-style: italic; }
+.note-input:hover { border-color: var(--hair); }
+.note-input:focus { background: var(--well); border-color: var(--faint); }
+
+/* "Add a note" on a highlight row: present to the keyboard always, to the
+   pointer only once the row is reached for. */
+.hl-note-add {
+  margin: 0 0 4px 12px; padding: 1px 6px;
+  font-size: 10.5px; letter-spacing: 0.03em; color: var(--faint);
+  border-radius: 3px; opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.hl-item-wrap:hover .hl-note-add, .hl-note-add:focus-visible { opacity: 1; }
+.hl-note-add:hover { color: var(--ink); background: var(--tint); }
+@media (prefers-reduced-motion: reduce) {
+  .hl-note, .hl-note-add { transition: none; }
+}

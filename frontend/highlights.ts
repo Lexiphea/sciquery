@@ -56,6 +56,24 @@ export function parseHighlights(value: unknown): Highlight[] {
   return Array.isArray(value) ? value.map(parseHighlight).filter((h): h is Highlight => h !== null) : [];
 }
 
+// Notes (F14) — the reader's own writing, kept beside the paper rather than in
+// it. A note either annotates one highlight or stands alone on the paper. They
+// live in the same pane because they are the same act: reading with a pencil.
+export interface Note {
+  id: string;
+  highlight_id: string | null;
+  text: string;
+}
+
+export function parseNote(value: unknown): Note | null {
+  const item = record(value);
+  if (!item || typeof item.id !== "string" || typeof item.text !== "string") return null;
+  return { id: item.id, highlight_id: optional(item.highlight_id), text: item.text };
+}
+export function parseNotes(value: unknown): Note[] {
+  return Array.isArray(value) ? value.map(parseNote).filter((n): n is Note => n !== null) : [];
+}
+
 // =====================================================================
 // Anchoring: the page's text, and where a quote sits in it
 // =====================================================================
@@ -259,6 +277,7 @@ export interface HighlightHooks {
 }
 let hooks: HighlightHooks = { jumpToPage: () => {}, refit: () => {} };
 const cache = new Map<string, Highlight[]>();
+const noteCache = new Map<string, Note[]>();
 // Whether a highlight's quote was found the last time its page was painted.
 // Only pages that have actually rendered have an answer, so a missing entry
 // means "not known yet", not "orphaned".
@@ -269,7 +288,9 @@ let token = 0;
 let pending: { paperId: string; anchor: HighlightAnchor } | null = null;
 
 const highlightsPath = (paperId: string): string => "/papers/" + encodeURIComponent(paperId) + "/highlights";
+const notesPath = (paperId: string): string => "/papers/" + encodeURIComponent(paperId) + "/notes";
 const listOf = (paperId: string | null): Highlight[] => (paperId ? (cache.get(paperId) ?? []) : []);
+const notesOf = (paperId: string | null): Note[] => (paperId ? (noteCache.get(paperId) ?? []) : []);
 
 function setLocated(id: string, ok: boolean): void {
   located.set(id, ok);
@@ -298,10 +319,11 @@ export function paintPageHighlights(pageEl: HTMLElement): void {
   paintPage(pageEl, listOf(activePaper));
 }
 
-function highlightRow(highlight: Highlight): HTMLElement {
+function highlightRow(highlight: Highlight, note: Note | undefined): HTMLElement {
   const row = el('<div class="hl-item-wrap"></div>');
   row.dataset.hl = highlight.id;
   markOrphan(row, located.get(highlight.id) === false);
+  const main = el('<div class="hl-item-main"></div>');
   const jump = el<HTMLButtonElement>(
     '<button type="button" class="hl-row">' +
       '<span class="hl-chip" data-tag="' +
@@ -322,26 +344,101 @@ function highlightRow(highlight: Highlight): HTMLElement {
       "&times;</button>",
   );
   remove.addEventListener("click", () => void deleteHighlight(highlight));
-  row.append(jump, remove);
+  main.append(jump, remove);
+  row.append(main);
+  // A noted highlight shows what the reader made of it, under the quote. Without
+  // a note the affordance stays out of the way until the row is reached for.
+  if (note) row.append(noteLine(note, highlight.id));
+  else row.append(addNoteButton(highlight.id));
   return row;
 }
 
-function renderList(highlights: Highlight[]): void {
+// The "note" affordance on a highlight row: quiet until pressed, then the same
+// editor the composer uses.
+function addNoteButton(highlightId: string): HTMLElement {
+  const button = el<HTMLButtonElement>('<button type="button" class="hl-note-add">Add a note</button>');
+  button.addEventListener("click", () => {
+    const editor = noteEditor({ note: null, highlightId, placeholder: "What you make of this passage…" });
+    button.replaceWith(editor);
+    editor.focus();
+  });
+  return button;
+}
+
+// A saved note, rendered as the reader's own voice: muted, serif, and a real
+// button so pressing it opens the editor from the keyboard as well as the mouse.
+function noteLine(note: Note, highlightId: string | null): HTMLElement {
+  const line = el<HTMLButtonElement>('<button type="button" class="hl-note" title="Edit this note"></button>');
+  line.dataset.note = note.id;
+  line.textContent = note.text;
+  line.addEventListener("click", () => {
+    const editor = noteEditor({ note, highlightId, placeholder: "" });
+    line.replaceWith(editor);
+    editor.focus();
+  });
+  return line;
+}
+
+// One standalone note: the reader's thought about the paper rather than about a
+// passage of it. Deleted the way a highlight is — at once, with a toast.
+function noteRow(note: Note): HTMLElement {
+  const row = el('<div class="note-item"></div>');
+  row.dataset.note = note.id;
+  const remove = el<HTMLButtonElement>(
+    '<button type="button" class="hl-del" title="Delete this note" aria-label="Delete this note">&times;</button>',
+  );
+  remove.addEventListener("click", () => void deleteNote(note));
+  row.append(noteLine(note, null), remove);
+  return row;
+}
+
+// The composer at the top of the pane: a note about the paper as a whole, with
+// no passage to hang it on.
+function noteComposer(): HTMLElement {
+  const wrap = el('<div class="note-new"></div>');
+  wrap.appendChild(noteEditor({ note: null, highlightId: null, placeholder: "Note on this paper…" }));
+  return wrap;
+}
+
+// Repaint the whole pane from the cached lists: the composer, the notes that
+// stand alone, then the highlights with their notes beneath them. Cheap enough
+// at sidebar sizes that every edit goes through it rather than patching a row.
+function renderList(): void {
   const body = $("highlights-body");
   body.innerHTML = "";
+  if (activePaper === null) return;
+  const highlights = listOf(activePaper);
+  const notes = notesOf(activePaper);
+  body.appendChild(noteComposer());
+  // One note per highlight: the last one written wins the line, which is all a
+  // single inline editor per row can produce. A note whose highlight is gone —
+  // the passage was deleted, the thinking was not — reads as a standalone note
+  // rather than disappearing.
+  const present = new Set(highlights.map((highlight) => highlight.id));
+  const byHighlight = new Map(
+    notes
+      .filter((note) => note.highlight_id && present.has(note.highlight_id))
+      .map((note) => [note.highlight_id, note]),
+  );
+  const standalone = notes.filter((note) => byHighlight.get(note.highlight_id) !== note);
+  if (standalone.length) {
+    const noteList = el('<div class="note-list"></div>');
+    for (const note of standalone) noteList.appendChild(noteRow(note));
+    body.appendChild(noteList);
+  }
+  const list = el('<div class="hl-list"></div>');
   if (!highlights.length) {
-    body.appendChild(
+    list.appendChild(
       el('<div class="state-quiet">No highlights yet. Select a passage in the PDF and pick a tag.</div>'),
     );
-    return;
   }
-  for (const highlight of highlights) body.appendChild(highlightRow(highlight));
+  for (const highlight of highlights) list.appendChild(highlightRow(highlight, byHighlight.get(highlight.id)));
+  body.appendChild(list);
 }
 
 async function loadHighlights(paperId: string): Promise<void> {
-  const cached = cache.get(paperId);
-  if (cached) {
-    renderList(cached);
+  if (cache.has(paperId) && noteCache.has(paperId)) {
+    renderList();
     repaint();
     return;
   }
@@ -349,14 +446,110 @@ async function loadHighlights(paperId: string): Promise<void> {
   const body = $("highlights-body");
   body.innerHTML = busyLine("reading your highlights…");
   try {
-    const highlights = parseHighlights(await api<unknown>(highlightsPath(paperId)));
+    // One pass, both lists: the pane has nothing useful to show with only half.
+    const [highlights, notes] = await Promise.all([
+      api<unknown>(highlightsPath(paperId)).then(parseHighlights),
+      api<unknown>(notesPath(paperId)).then(parseNotes),
+    ]);
     if (mine !== token || activePaper !== paperId) return;
     cache.set(paperId, highlights);
-    renderList(highlights);
+    noteCache.set(paperId, notes);
+    renderList();
     repaint();
   } catch (error) {
     if (mine !== token || activePaper !== paperId) return;
     body.innerHTML = '<div class="state-quiet">Could not load your highlights. ' + esc(errorMessage(error)) + "</div>";
+  }
+}
+
+// =====================================================================
+// Writing a note
+// =====================================================================
+interface NoteEditorOptions {
+  note: Note | null; // null for a new note
+  highlightId: string | null;
+  placeholder: string;
+}
+
+// The one editor every note goes through. Saving is quiet and happens on blur or
+// Cmd/Ctrl-Enter, so a note is never lost to clicking away; Escape abandons the
+// edit, and clearing the text is not a delete — that stays an explicit act.
+function noteEditor(options: NoteEditorOptions): HTMLTextAreaElement {
+  const paperId = activePaper;
+  const editor = el<HTMLTextAreaElement>('<textarea class="note-input" rows="1"></textarea>');
+  editor.placeholder = options.placeholder;
+  editor.setAttribute("aria-label", options.note ? "Edit this note" : options.placeholder || "Write a note");
+  editor.value = options.note?.text ?? "";
+  let abandoned = false;
+  let saving = false;
+  const autosize = (): void => {
+    editor.style.height = "auto";
+    editor.style.height = editor.scrollHeight + "px";
+  };
+  editor.addEventListener("input", autosize);
+  editor.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      abandoned = true;
+      editor.blur();
+    } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      editor.blur();
+    }
+  });
+  editor.addEventListener("blur", () => {
+    if (saving) return;
+    saving = true;
+    const text = editor.value.trim();
+    if (abandoned || !paperId || !text || text === (options.note?.text ?? "")) {
+      renderList();
+      return;
+    }
+    void saveNote(paperId, options, text);
+  });
+  return editor;
+}
+
+async function saveNote(paperId: string, options: NoteEditorOptions, text: string): Promise<void> {
+  const path = notesPath(paperId);
+  try {
+    const saved = parseNote(
+      options.note
+        ? await api<unknown>(path + "/" + encodeURIComponent(options.note.id), { method: "PATCH", body: { text } })
+        : await api<unknown>(path, {
+            method: "POST",
+            body: options.highlightId ? { text, highlight_id: options.highlightId } : { text },
+          }),
+    );
+    if (!saved) throw new Error("The server returned an invalid note.");
+    const existing = notesOf(paperId);
+    noteCache.set(
+      paperId,
+      options.note ? existing.map((note) => (note.id === saved.id ? saved : note)) : [...existing, saved],
+    );
+    if (activePaper === paperId) renderList();
+  } catch (error) {
+    toast("Could not save the note: " + errorMessage(error));
+    if (activePaper === paperId) renderList();
+  }
+}
+
+// Same bargain as a highlight: the row goes at once and the toast reports, since
+// a note the reader wrote is theirs to rewrite.
+async function deleteNote(note: Note): Promise<void> {
+  const paperId = activePaper;
+  if (!paperId) return;
+  noteCache.set(
+    paperId,
+    notesOf(paperId).filter((item) => item.id !== note.id),
+  );
+  renderList();
+  try {
+    await api(notesPath(paperId) + "/" + encodeURIComponent(note.id), { method: "DELETE" });
+    toast("Note deleted.");
+  } catch (error) {
+    toast("Could not delete the note: " + errorMessage(error));
+    noteCache.delete(paperId);
+    if (activePaper === paperId) void loadHighlights(paperId);
   }
 }
 
@@ -368,7 +561,9 @@ async function deleteHighlight(highlight: Highlight): Promise<void> {
   const remaining = listOf(paperId).filter((item) => item.id !== highlight.id);
   cache.set(paperId, remaining);
   located.delete(highlight.id);
-  renderList(remaining);
+  // Its note is not deleted with it: the passage was the anchor, the note was the
+  // thinking. It reappears in the standalone list (see ``renderList``).
+  renderList();
   repaint();
   try {
     await api(highlightsPath(paperId) + "/" + encodeURIComponent(highlight.id), { method: "DELETE" });
@@ -397,7 +592,7 @@ export function focusHighlights(paperId: string | null): void {
   $("highlights-toggle").hidden = paperId === null;
   if (paperId === null) {
     if (paneOpen) setHighlightsOpen(false);
-    renderList([]);
+    renderList();
     return;
   }
   void loadHighlights(paperId);
@@ -407,6 +602,8 @@ export function focusHighlights(paperId: string | null): void {
 // reader's, but which of them still resolve is now an open question.
 export function forgetHighlights(paperId: string): void {
   cache.delete(paperId);
+  // Notes survive a re-parse untouched: they quote nothing, so there is nothing
+  // in them for a new text layer to invalidate.
   for (const highlight of listOf(paperId)) located.delete(highlight.id);
   if (activePaper === paperId) void loadHighlights(paperId);
 }
@@ -470,7 +667,7 @@ export async function tagSelection(tag: HighlightTag): Promise<void> {
     const highlights = [...listOf(captured.paperId), created].sort((a, b) => a.page - b.page);
     cache.set(captured.paperId, highlights);
     if (activePaper !== captured.paperId) return;
-    renderList(highlights);
+    renderList();
     repaint();
     toast("Highlighted as " + tag + ".");
   } catch (error) {
