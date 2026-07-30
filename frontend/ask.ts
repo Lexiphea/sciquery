@@ -145,8 +145,11 @@ let askRunning = false;
 let searchRunning = false;
 let askCancel: (() => void) | null = null;
 let searchAbort: AbortController | null = null;
-let cancelRequested = false;
-let jobTimer: ReturnType<typeof setTimeout> | null = null;
+// Synthesis runs are generation-scoped. A Search takeover cancels the Ask and
+// frees the Ask button while a poll may still be in flight, so a new Ask can
+// start before the old one's request resolves; without a run id the old chain
+// would re-arm the timer and render its answer over the new run's.
+let askRun = 0;
 const growTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function readControls(): AskControls {
   const active = $("mode-seg").querySelector<HTMLElement>('[aria-pressed="true"]');
@@ -214,8 +217,13 @@ async function runAsk(ev?: Event): Promise<void> {
     return;
   }
   abortSearch(); // taking over the shared result region
+  // This run's identity. Every async continuation below captures it and asks
+  // whether it still owns the shared state — the result region, the Ask busy
+  // state, `askCancel` — before touching any of it.
+  const myRun = ++askRun;
+  let cancelled = false;
+  const stale = (): boolean => cancelled || myRun !== askRun;
   setAskBusy(true);
-  cancelRequested = false;
   const region = resultRegion();
   region.innerHTML = ruleLabel("Answer");
   const wl = new Worklog(region);
@@ -238,7 +246,11 @@ async function runAsk(ev?: Event): Promise<void> {
   body.expand_citations = true;
   body.include_citation_contexts = true;
   let jobId: string | null = null;
+  let jobTimer: ReturnType<typeof setTimeout> | null = null;
   const finish = (fn: "done" | "error"): void => {
+    // Generation only: cancel() marks itself cancelled and still has to tear
+    // its own run down.
+    if (myRun !== askRun) return;
     if (jobTimer) {
       clearTimeout(jobTimer);
       jobTimer = null;
@@ -251,7 +263,8 @@ async function runAsk(ev?: Event): Promise<void> {
   // Stops the flow without touching the region, so a takeover can render its
   // own output over it; the Cancel button adds the "cancelled" note itself.
   const cancel = (): void => {
-    cancelRequested = true;
+    if (stale()) return;
+    cancelled = true;
     if (jobId) {
       api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" }).catch(() => {
         /* best effort */
@@ -269,21 +282,23 @@ async function runAsk(ev?: Event): Promise<void> {
   try {
     created = await api<CreatedJob>("/synthesize/jobs", { method: "POST", body: { ...body } });
   } catch (e) {
+    if (stale()) return;
     if (!(e instanceof ApiError && e.status === 404)) {
       finish("error");
       region.innerHTML = ruleLabel("Answer") + errorBlock("Synthesis failed to start.", errorMessage(e));
       return;
     }
   }
+  if (stale()) return;
   if (!created || !created.job_id) {
     // Synchronous fallback.
     try {
       const data = await api<SynthesisResult>("/synthesize", { method: "POST", body: { ...body } });
-      if (cancelRequested) return;
+      if (stale()) return;
       finish("done");
       renderSynthesis(data, c);
     } catch (e) {
-      if (cancelRequested) return;
+      if (stale()) return;
       finish("error");
       region.innerHTML = ruleLabel("Answer") + errorBlock("Synthesis failed.", errorMessage(e));
     }
@@ -291,16 +306,17 @@ async function runAsk(ev?: Event): Promise<void> {
   }
   jobId = created.job_id;
   const poll = async () => {
-    if (cancelRequested) return;
+    if (stale()) return;
     let job: SynthesisJob;
     try {
       job = await api<SynthesisJob>("/synthesize/jobs/" + encodeURIComponent(jobId));
     } catch (e) {
+      if (stale()) return;
       finish("error");
       region.innerHTML = ruleLabel("Answer") + errorBlock("Lost track of the synthesis job.", errorMessage(e));
       return;
     }
-    if (cancelRequested) return;
+    if (stale()) return;
     if (job.status === "pending" || job.status === "running") {
       advanceStage(job.result && job.result.sources ? job.result.sources.length : 0);
       jobTimer = setTimeout(poll, 1500);
