@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from sciquery.retrieval.base import OperatingMode, RetrievalMode, RetrievedItem
 from sciquery.synthesis.base import SynthesisResult
@@ -187,6 +187,49 @@ class PaperUpdate(BaseModel):
     # the enrichment protection the metadata fields above drive.
     reading_status: ReadingStatus | None = None
     last_page: int | None = Field(default=None, ge=1)
+
+
+# A fixed, small vocabulary rather than free-form labels: the point of a tag is
+# that a corpus-wide list of "every claim I marked" means something.
+HighlightTag = Literal["claim", "method", "result", "question", "todo"]
+
+# Long enough to disambiguate a repeated quote on a page, short enough that the
+# anchor never becomes a second copy of the passage.
+HIGHLIGHT_CONTEXT_CHARS = 32
+
+
+class HighlightCreate(BaseModel):
+    """A passage the reader tagged, anchored by quote (F13).
+
+    ``prefix``/``suffix`` are the text immediately before and after the quote on
+    the page. They are hints, not identity: the client uses them to choose
+    between repeated occurrences and ignores them otherwise.
+    """
+
+    page: int = Field(ge=1)
+    quote: str = Field(min_length=1, max_length=4000)
+    prefix: str | None = Field(default=None, max_length=HIGHLIGHT_CONTEXT_CHARS)
+    suffix: str | None = Field(default=None, max_length=HIGHLIGHT_CONTEXT_CHARS)
+    tag: HighlightTag
+
+    @field_validator("quote")
+    @classmethod
+    def _quote_has_text(cls, value: str) -> str:
+        quote = value.strip()
+        if not quote:
+            raise ValueError("quote must contain text")
+        return quote
+
+
+class HighlightOut(BaseModel):
+    id: str
+    paper_id: str
+    page: int
+    quote: str
+    prefix: str | None = None
+    suffix: str | None = None
+    tag: HighlightTag
+    created_at: datetime
 
 
 class ChunkOut(BaseModel):

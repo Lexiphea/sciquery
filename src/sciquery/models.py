@@ -64,9 +64,7 @@ class Paper(Base):
     version_history: Mapped[list | None] = mapped_column(JSON)
     # Local reading state, owned by the reader rather than by any source: where
     # the paper sits in the unread/reading/read cycle and the page last opened.
-    reading_status: Mapped[str] = mapped_column(
-        String, default="unread", server_default="unread"
-    )
+    reading_status: Mapped[str] = mapped_column(String, default="unread", server_default="unread")
     last_page: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -110,6 +108,29 @@ class ConversationMessage(Base):
     text: Mapped[str] = mapped_column(Text)
     sources: Mapped[list | None] = mapped_column(JSON)
     steps_summary: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
+
+
+class Highlight(Base):
+    """A reader's tagged passage in a paper's PDF (F13).
+
+    Anchored by text quote, never by byte offset: the PDF is a content-addressed
+    blob that is never rewritten, so a highlight lives beside the file instead of
+    inside it. ``prefix``/``suffix`` are short slices of the surrounding text,
+    used only to pick the right occurrence when the quote appears more than once
+    on the page. A quote the reader can no longer find (a re-parse, a replaced
+    PDF) is orphaned — still listed, simply not painted.
+    """
+
+    __tablename__ = "highlights"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    paper_id: Mapped[str] = mapped_column(ForeignKey("papers.paper_id"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(Text)
+    prefix: Mapped[str | None] = mapped_column(String)
+    suffix: Mapped[str | None] = mapped_column(String)
+    tag: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(default=_now, server_default=func.now())
 
 
