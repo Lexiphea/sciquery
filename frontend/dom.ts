@@ -62,19 +62,8 @@ export function debounce<TArgs extends unknown[]>(fn: (...args: TArgs) => void, 
   };
 }
 
-// =====================================================================
-// Loading idioms — there are exactly two, and no view invents a third.
-//
-//   skeleton()  for content whose shape we already know: a list of rows, a
-//               record, a set of tabs. Grey lines laid out like the real thing,
-//               so nothing jumps when it lands. Mark the container aria-busy.
-//   busyLine()  for a stage-like wait whose result has no shape yet: a pdf
-//               opening, a graph building, a search ranking. One spinner, one
-//               verb, understated mono voice.
-//
-// The chat worklog is deliberately outside this system: it narrates a long
-// multi-stage job rather than standing in for pending content.
-// =====================================================================
+// The two loading idioms: skeleton() for content whose shape is already known,
+// busyLine() for a stage-like wait whose result has no shape yet.
 
 // Widths are CSS lengths, one per line, chosen to echo the real layout.
 export function skeleton(widths: string[]): string {
@@ -91,26 +80,11 @@ export function busyLine(verb: string, trailing = ""): string {
   return '<div class="busy-line"><span class="spinner"></span>' + esc(verb) + trailing + "</div>";
 }
 
-// =====================================================================
-// Confirmation & error surfaces
-//
-// Confirmations: nothing uses window.confirm. A reversible gesture just
-// happens and offers an undo toast; a cheap one just happens; only a decision
-// with a real cost (money, a long job) earns confirmDialog().
-//
-// Errors: they belong where the action was taken — an inline card in the
-// result region, a retry block in the transcript, a status line under the form
-// that failed. A toast is only for the outcome of a background or async action
-// with no visible home left on screen (archiving a conversation from a menu
-// that has since closed, a library that failed to load off-screen). An error
-// with a visible home that goes to a toast is a bug, not a style choice.
-// =====================================================================
-
 // A toast may carry one action — the undo affordance that lets a destructive
 // gesture skip its confirm dialog. Showing a new action toast retires the old
-// one, so the action must be idempotent from the caller's side. A plain toast,
-// though, is only chatter: it waits its turn rather than taking the undo button
-// off screen while the window it belongs to is still open.
+// one, so the action must be idempotent from the caller's side. A plain toast
+// waits its turn instead, rather than taking the undo button off screen while
+// the window it belongs to is still open.
 export interface ToastAction {
   label: string;
   run: () => void;

@@ -14,7 +14,6 @@ from sciquery.synthesis.chat import deduplicate_corpus_results
 
 router = APIRouter(prefix="/internal/chat-tools", tags=["internal-chat-tools"])
 StateDep = Annotated[AppState, Depends(get_state)]
-# Fixed neighbour budget for the harness tool; the public endpoint takes ``limit``.
 SIMILAR_PAPERS_LIMIT = 8
 
 
@@ -82,8 +81,7 @@ def similar_papers(
     internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
-    # The harness contract predates the public endpoint: it names the fused score
-    # ``similarity`` and carries no venue, so project instead of passing through.
+    # The harness contract names the fused score ``similarity`` and carries no venue.
     papers: list[dict[str, object]] = [
         {
             "paper_id": item.paper_id,

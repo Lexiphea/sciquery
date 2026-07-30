@@ -63,16 +63,10 @@ let lastFocus: HTMLElement | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 const METHOD_LABELS: Record<string, string> = { doi: "DOI match", arxiv: "arXiv match", heuristic: "title match" };
 
-// =====================================================================
-// Citation intent — a signal, not decoration.
-//
-// The extractor labels a citation with why it was made. Two of those labels are
-// adversarial (this work is contradicted or limited by the citing paper) and
-// those are the ones a reader is hunting for, so they lead the filter row and
-// carry the only colour. The routine labels stay grey: painting all six would
-// make none of them mean anything.
-// =====================================================================
-
+// ---------- citation intent ----------
+// The extractor labels a citation with why it was made. The two adversarial
+// labels (contradiction, limitation) lead the filter row and carry the only
+// colour; the routine ones stay grey.
 const INTENT_ORDER = ["contradiction", "limitation", "extension", "comparison", "method", "background"];
 // Chip modifier classes. Absent = the routine grey treatment.
 const INTENT_TONE: Record<string, string> = { contradiction: "bad", limitation: "warn" };
@@ -110,9 +104,7 @@ export function filterByIntent(items: Citation[], active: ReadonlySet<string>): 
   return items.filter((c) => !!c.intent && active.has(c.intent.trim()));
 }
 
-// =====================================================================
-// BibTeX — generated from the record the drawer already holds.
-// =====================================================================
+// ---------- BibTeX, generated from the record the drawer already holds ----------
 
 // The characters BibTeX reads as markup. Replaced in one pass so the braces the
 // backslash form introduces are not themselves escaped.
@@ -196,8 +188,6 @@ export function bibtex(paper: Paper): string {
   return "@" + kind + "{" + citeKey(paper) + ",\n" + body + "\n}";
 }
 
-// =====================================================================
-
 export async function openPaperDrawer(paperId: string): Promise<void> {
   const drawer = $("drawer");
   // A close still in flight has already dropped .show and popped the scrim but
@@ -219,8 +209,6 @@ export async function openPaperDrawer(paperId: string): Promise<void> {
     // @starting-style, so it does not need the class to land a frame later.
     drawer.classList.add("show");
   }
-  // The record's shape is fixed — title, meta line, abstract, reference rows —
-  // so a skeleton holds the layout still instead of a spinner that shifts it.
   drawer.setAttribute("aria-busy", "true");
   drawer.innerHTML =
     '<div class="drawer-head"><div class="drawer-top">' +
@@ -432,7 +420,6 @@ function render(paper: Paper, citations: Citation[], citedBy: Citation[], simila
   });
 
   if (contested) {
-    // Understated, and the word carries the meaning — the colour only seconds it.
     const mark = el<HTMLButtonElement>(
       '<button type="button" class="contested-mark">contested — ' +
         contested +
@@ -491,8 +478,7 @@ function isoDate(value: string | null | undefined): string | null {
   return match ? match[0] : null;
 }
 
-// Non-interactive chips: subject labels, not filters. Long keyword lists are
-// noise past the first handful, so the tail is behind one click.
+// Non-interactive chips: subject labels, not filters. The tail is behind a click.
 const KEYWORD_CAP = 8;
 function keywordChips(keywords: string[]): HTMLElement {
   const wrap = el('<div class="drawer-kw"></div>');

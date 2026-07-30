@@ -433,8 +433,7 @@ def _cited_by_count(session: Session, paper_id: str) -> int | None:
 
     Enrichment already stores the complete provider response on ``SourceRecord``
     (OpenAlex reports ``cited_by_count``), so the count is read back on demand
-    rather than denormalised onto ``Paper``. Single-paper reads only: it costs one
-    extra query, and the list endpoint must not fan out over full payloads.
+    rather than denormalised onto ``Paper``.
     """
     payloads = session.scalars(
         select(SourceRecord.raw_payload)

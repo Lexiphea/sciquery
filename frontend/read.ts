@@ -326,9 +326,7 @@ let paperEditorReturnFocus: HTMLButtonElement | null = null;
 let paperEditToken = 0;
 let paperEditOriginal: PaperSummary | null = null; // what the form was filled from
 const defaultSortDirections: Record<LibrarySort, SortDirection> = { added: "desc", title: "asc", published: "desc" };
-// The list endpoint is paged, not capped: one page is what a panel can show
-// without pretending to be a table, and `libraryComplete` records whether the
-// server had more to give. A short page is the end of the corpus.
+// The list endpoint is paged, not capped: a short page is the end of the corpus.
 const LIB_PAGE = 50;
 let libraryComplete = false;
 let libraryOffset = 0; // rows fetched so far — the cursor for "show more"
@@ -356,8 +354,7 @@ function libraryPath(query?: string, offset = 0): string {
   if (years.max !== null) params.set("year_max", String(years.max));
   return "/papers?" + params.toString();
 }
-// The count line is the whole answer to "is this everything?", so it says which
-// of the two it is rather than leaving a round 50 to be read as a total.
+// Says whether the list is everything, so a round 50 is never read as a total.
 export function libraryCountLine(shown: number, complete: boolean, filtered: boolean): string {
   if (!shown) return complete ? (filtered ? "no matches" : "no papers") : "";
   const noun = shown === 1 ? "paper" : "papers";
@@ -409,15 +406,12 @@ async function loadLibrary(query?: string): Promise<void> {
     libraryError(list, e);
   }
 }
-// The library has no other home for its failure: the panel it would have filled
-// is the place to say so.
 function libraryError(list: HTMLElement, e: unknown): void {
   list.removeAttribute("aria-busy");
   list.innerHTML = "";
   list.appendChild(el('<div class="lib-empty">Could not load the library. ' + esc(errorMessage(e)) + "</div>"));
 }
-// The library's shape is known before its contents are: rows of title + sub.
-// Six of them fill the panel without pretending to know the real count.
+// Rows of title + sub, enough of them to fill the panel.
 function showLibrarySkeleton(): void {
   const list = $("lib-list");
   list.setAttribute("aria-busy", "true");
@@ -460,8 +454,6 @@ function renderLibrary(fetched: PaperSummary[], query?: string): void {
   }
   appendLibrary(papers);
 }
-// Appending is what "show more" does; the reset path uses it too so a row is
-// built exactly one way.
 function appendLibrary(papers: PaperSummary[]): void {
   const list = $("lib-list");
   for (const p of papers) {
@@ -519,8 +511,6 @@ function appendLibrary(papers: PaperSummary[]): void {
   renderMoreRow();
   updateLibraryCount();
 }
-// The "show more" row lives at the end of the list, in the scroll, where a
-// reader who has run out of rows is actually looking.
 function renderMoreRow(): void {
   const list = $("lib-list");
   list.querySelector(".lib-more-row")?.remove();
@@ -531,8 +521,7 @@ function renderMoreRow(): void {
   row.appendChild(button);
   list.appendChild(row);
 }
-// Paging appends: the rows already read stay where they were, and a failed page
-// leaves the list intact with a retry in the row that asked for it.
+// A failed page leaves the list intact, with a retry in the row that asked for it.
 async function loadMoreLibrary(): Promise<void> {
   if (libraryMoreBusy || libraryComplete) return;
   libraryMoreBusy = true;
@@ -672,9 +661,8 @@ export function normalizeArxivId(value: string): string | null {
   return ARXIV_MODERN.test(id) || ARXIV_LEGACY.test(id) ? id : null;
 }
 // ---------- enrichment diffs ----------
-// Re-fetching metadata is a request whose whole point is invisible: fields
-// change in a record the reader is not looking at. So the outcome is reported as
-// a diff of the fields that actually moved, never as a bare "done".
+// Re-fetching changes fields in a record the reader is not looking at, so the
+// outcome is reported as a diff of what actually moved rather than a bare "done".
 const ENRICH_FIELDS: ReadonlyArray<readonly [string, (p: PaperSummary) => unknown]> = [
   ["title", (p) => p.title],
   ["authors", (p) => (p.authors || []).join(", ")],
@@ -692,8 +680,6 @@ export function changedFields(before: PaperSummary, after: PaperSummary): string
     ([label]) => label,
   );
 }
-// Two names, then a count: enough to know what moved without a toast that reads
-// like a changelog.
 export function fieldSummary(fields: string[]): string {
   const rest = fields.length - 2;
   return fields.slice(0, 2).join(", ") + (rest > 0 ? ", +" + rest + " field" + (rest === 1 ? "" : "s") : "");
@@ -702,8 +688,7 @@ export function enrichSummary(before: PaperSummary, after: PaperSummary): string
   const changed = changedFields(before, after);
   return changed.length ? "Updated " + fieldSummary(changed) + "." : "No changes found.";
 }
-// The ⋮ menu's re-fetch: the request runs with the menu open and the item
-// disabled, so the gesture has a visible home while it waits.
+// Runs with the menu left open and the item disabled, so the wait has a home.
 async function refetchMetadata(paper: PaperSummary, menu: HTMLElement, item: HTMLButtonElement): Promise<void> {
   if (item.disabled) return;
   item.disabled = true;
@@ -802,8 +787,7 @@ async function savePaperDetails(): Promise<void> {
 }
 // ---------- deferred delete ----------
 // Deleting a paper takes effect immediately in the list but only reaches the
-// API once the undo window closes. Nothing is confirmed up front; the toast
-// itself is the confirmation, and Undo simply never fires the request.
+// API once the undo window closes; Undo simply never fires the request.
 const UNDO_MS = 6000;
 const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
 function libraryQuery(): string {
@@ -889,9 +873,8 @@ function requestFocus(paperId: string, meta?: PaperSummary): void {
     closeOverlays();
     return;
   }
-  // Switching mid-stream stops the stream instead of asking permission: the
-  // partial answer settles into the transcript, so nothing is actually lost and
-  // there is no decision worth a modal. The toast says what happened.
+  // Switching mid-stream stops the stream rather than asking: the partial answer
+  // settles into the transcript, so nothing is lost.
   const st = focusedId ? chats.get(focusedId) : null;
   if (st?.streaming && st.controller) {
     st.controller.abort();
@@ -943,7 +926,6 @@ function swapChat(paperId: string): void {
   markTurnsSettled(st.dom);
   log.replaceChildren(st.dom);
   updateChatHeader(paperId);
-  // One send button, many papers: it now speaks for this one.
   setChatSendMode(paperId, st.streaming);
   log.scrollTop = log.scrollHeight;
 }
@@ -1108,8 +1090,7 @@ function renderCancelled(error: unknown): boolean {
   const name = record(error)?.name;
   return name === "RenderingCancelledException" || name === "AbortError";
 }
-// Quiet, in-place failure: the page keeps its slot in the scroll and offers to
-// try again, rather than sitting blank with no explanation.
+// The page keeps its slot in the scroll and offers to try again.
 function pageFailed(wrapper: PageWrapper): void {
   wrapper.__rendered = false;
   wrapper.querySelector(".page-fail")?.remove();
@@ -1733,13 +1714,10 @@ async function startNewConversation() {
   resetChatDom(st);
   updateChatHeader(paperId);
 }
-// The ask button doubles as the stop control: a dead, disabled button through
-// the one stretch where the reader might want to interrupt is the wrong
-// affordance. Streaming turns it into a red-outlined "Stop".
-//
-// There is one button and many papers, so it only ever speaks for the focused
-// one: a turn settling for a paper the reader has already left must not steal
-// the Stop control from the stream they are watching now.
+// The ask button doubles as the stop control while a stream is live. There is
+// one button and many papers, so it only ever speaks for the focused one: a turn
+// settling for a paper the reader has already left must not steal the Stop
+// control from the stream they are watching now.
 function setChatSendMode(paperId: string, streaming: boolean): void {
   if (paperId !== focusedId) return;
   const btn = $<HTMLButtonElement>("chat-send");
@@ -2030,8 +2008,7 @@ export function init() {
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      // The button says Stop and Escape stops; Enter is simply not the gesture
-      // here, so it does nothing rather than scolding.
+      // Escape is the stop gesture; Enter mid-stream does nothing.
       if (focusedId && chats.get(focusedId)?.streaming) return;
       sendChat();
     }

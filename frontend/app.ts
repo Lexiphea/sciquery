@@ -58,10 +58,9 @@ function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-// Entrance animations in app.css mean "this just arrived". A CSS animation
-// replays whenever its element re-enters the render tree, which a hidden view
-// does every time it is shown again, so content that is already on screen is
-// marked settled on the way out and its entrance never runs twice.
+// A CSS entrance animation replays whenever its element re-enters the render
+// tree, which a hidden view does every time it is shown again — so content
+// already on screen is marked settled on the way out.
 const SETTLING = ".turn, .ask-result .answer-block, .ask-result .no-answer, .ask-result .error-state";
 function markSettled(): void {
   document.querySelectorAll<HTMLElement>(SETTLING).forEach((node) => {

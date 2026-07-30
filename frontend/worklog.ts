@@ -37,9 +37,8 @@ export class Worklog {
     this.line = el<HTMLDivElement>(
       '<div class="worklog-line">▸ <span class="line-text cursor"></span><span class="elapsed mono"></span></div>',
     );
-    // Whimsy lives on its own quieter line: the real stage text and its
-    // climbing timer must stay on screen, so a stuck job never reads as a busy
-    // one just because the flavour text keeps moving.
+    // Whimsy gets its own line so the real stage text and its climbing timer
+    // stay on screen — a stuck job must not read as a busy one.
     this.whimEl = el<HTMLDivElement>('<div class="worklog-whim" hidden></div>');
     this.root.append(this.marginalia, this.line, this.whimEl);
     container.appendChild(this.root);
@@ -67,8 +66,6 @@ export class Worklog {
     return ((performance.now() - this.startedAt) / 1000).toFixed(1) + "s";
   }
 
-  // Restart the whimsy clock and retire whatever it was saying: a fresh real
-  // status is the news, and the aside only earns its line once that goes stale.
   private armWhimsy(): void {
     if (this.whimsyTimer) clearInterval(this.whimsyTimer);
     this.whimEl.hidden = true;
