@@ -50,6 +50,18 @@ class ChatSourceRegistry:
         with self._lock:
             self._active_token = token if token in self.entries else None
 
+    @property
+    def active_token(self) -> str | None:
+        """The token this turn's tool calls register against, if a turn is open.
+
+        A persistent conversation activates its own id (see
+        ``conversation_chat_events``), so this is how an internal tool route
+        recovers *which* conversation a tool call belongs to -- the tool call
+        itself carries no conversation id.
+        """
+        with self._lock:
+            return self._active_token
+
     def clear_active(self, token: str) -> None:
         with self._lock:
             if self._active_token == token:

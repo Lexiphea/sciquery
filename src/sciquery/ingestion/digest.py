@@ -223,7 +223,13 @@ def ingest_accepted(state: AppState, arxiv_id: str) -> str | None:
     Runs the shared job runner synchronously against an ``id:`` query, so the
     accept inherits the throttle, retry taxonomy, PDF validation and parsing that
     every other arXiv ingestion gets. Returns the resulting ``paper_id``, or None
-    if the paper never landed.
+    if the ingestion did not succeed.
+
+    Success is read off the *job*, never off the presence of a ``Paper`` row. The
+    runner stores each candidate's metadata before it parses and indexes the PDF,
+    so a parser that throws leaves a metadata-only paper behind a failed job --
+    and an accept that trusted that row would mark the candidate "added to your
+    library" with nothing indexed and no way back into the queue.
     """
     from sciquery.api.routes.ingest import process_ingested_paper
 
@@ -237,7 +243,7 @@ def ingest_accepted(state: AppState, arxiv_id: str) -> str | None:
         # indexing path a single upload takes, not a corpus-wide rebuild.
         process_ingested_paper(state, metadata, pdf_hash=pdf_hash, parsed=parsed)
 
-    state.job_runner.run_job(
+    job = state.job_runner.run_job(
         state.adapter_for("arxiv"),
         f"id:{arxiv_id}",
         1,
@@ -245,5 +251,7 @@ def ingest_accepted(state: AppState, arxiv_id: str) -> str | None:
         Path(state.settings.data_dir),
         process_paper=process_paper,
     )
+    if job.status != "completed":
+        return None
     with state.session_factory() as session:
         return session.scalar(select(Paper.paper_id).where(Paper.arxiv_id_key == arxiv_id))

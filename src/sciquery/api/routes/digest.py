@@ -86,12 +86,14 @@ def accept(item_id: str, state: StateDep) -> DigestItemOut:
     paper_id = ingest_accepted(state, item.arxiv_id)
     # A failed ingestion releases the claim rather than leaving the candidate
     # accepted: the row is still awaiting a verdict that took effect, so the
-    # reader can try again.
+    # reader can try again. "Failed" is the job's verdict, not the absence of a
+    # Paper row -- a run that stored metadata and then failed to parse the PDF
+    # must land here too, or the candidate is stranded as accepted-but-unindexed.
     if paper_id is None:
         _set_status(state, item_id, item.status)
         raise HTTPException(
             status_code=502,
-            detail="arXiv returned no record for this candidate; nothing was added.",
+            detail="Ingesting this candidate failed; it is back in the queue to retry.",
         )
     return _item_out(_load_item(state, item_id), paper_id)
 
