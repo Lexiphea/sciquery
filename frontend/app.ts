@@ -109,6 +109,9 @@ function wireEscape(): void {
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (scrim.closeTop() || current !== "graph") return;
+    // One layer per press, innermost first: the graph's own typeaheads, then the
+    // chain rail, the trace bar, the detail panel and any leftover emphasis —
+    // graph.ts owns that order (suggestOpen / panelOpen).
     void loadGraphModule().then((graph) => {
       if (!graph.suggestOpen()) graph.panelOpen();
     });

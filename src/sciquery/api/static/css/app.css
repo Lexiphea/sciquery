@@ -149,7 +149,11 @@ a.ext { color: var(--accent); }
 .mono { font-family: var(--mono); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-::selection { background: color-mix(in srgb, var(--tint-strong) 78%, transparent); }
+/* Selection: the corpus-link indigo (already brightened for the dark theme) at
+   just over a quarter strength — 1.52:1 against --paper in light, 1.69:1 in
+   dark, with --ink still ~8:1 on top of the wash in both. A tint-strength wash
+   composited to 1.11:1 / 1.20:1 and read as nothing. */
+::selection { background: color-mix(in srgb, var(--link) 28%, transparent); }
 
 /* ---------- topbar ---------- */
 

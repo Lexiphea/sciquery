@@ -5,8 +5,10 @@ import type { TraceHost } from "../frontend/trace.js";
 const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
 
 let fetchMock: ReturnType<typeof vi.fn>;
+// A canvas that shows the whole chain unless a test says otherwise.
+const wholeChain = (ids: string[] | null) => (ids ? ids.length : 0);
 const host = {
-  highlightPath: vi.fn(),
+  highlightPath: vi.fn(wholeChain),
   railChanged: vi.fn(),
   closeDetail: vi.fn(),
   reveal: vi.fn(),
@@ -15,7 +17,7 @@ const host = {
 beforeEach(() => {
   vi.resetModules();
   document.documentElement.innerHTML = shell;
-  host.highlightPath = vi.fn();
+  host.highlightPath = vi.fn(wholeChain);
   host.railChanged = vi.fn();
   host.closeDetail = vi.fn();
   host.reveal = vi.fn();
@@ -265,6 +267,54 @@ it("traces from the graph's seed when the panel has one", async () => {
     expect.objectContaining({ method: "GET" }),
   );
   expect(all(".chain-hop")).toHaveLength(2);
+});
+
+// Trace endpoints are corpus-wide while the canvas holds a slice, so a chain
+// that only partly lands must say so instead of leaving the reader hunting for
+// a highlight that was never drawn.
+it("states how much of the chain the graph view is showing, and stays quiet when all of it is", async () => {
+  routes({ "/graph/path?from=p1&to=p3&max_hops=6": () => json(CHAIN) });
+  host.highlightPath = vi.fn(() => 2);
+  const trace = await traceBetween("p1", "p3");
+  await trace.run();
+  await flush();
+
+  expect($(".trace-sub .trace-visible").textContent).toBe("2 of 3 chain papers are in the current graph view.");
+  expect(all(".chain-node")).toHaveLength(3); // the chain itself is still whole
+
+  // The slice moved under the chain (a filter, a reseed) — the graph says so.
+  trace.chainVisibilityChanged(0);
+  expect($(".trace-sub .trace-visible").textContent).toBe(
+    "None of the chain's 3 papers are in the current graph view.",
+  );
+  trace.chainVisibilityChanged(3);
+  expect(document.querySelector(".trace-visible")).toBeNull(); // nothing to caveat
+});
+
+it("drops the visibility line with the rail, so a closed chain leaves no count behind", async () => {
+  routes({ "/graph/path?from=p1&to=p3&max_hops=6": () => json(CHAIN) });
+  host.highlightPath = vi.fn(() => 1);
+  const trace = await traceBetween("p1", "p3");
+  await trace.run();
+  await flush();
+  expect(document.querySelector(".trace-visible")).not.toBeNull();
+
+  expect(trace.closePanel()).toBe(true);
+  trace.chainVisibilityChanged(1);
+  expect(document.querySelector(".trace-visible")).toBeNull();
+});
+
+it("dismisses the bar without forgetting the endpoints, and reports when there was nothing to dismiss", async () => {
+  const trace = await startTrace();
+  trace.setEndpoint("from", { id: "p1", title: "Attention is all you need" });
+  $("#graph-trace-toggle").click();
+  expect($("#graph-trace-bar").hidden).toBe(false);
+
+  expect(trace.closeBar()).toBe(true);
+  expect($("#graph-trace-bar").hidden).toBe(true);
+  expect($("#graph-trace-toggle").getAttribute("aria-expanded")).toBe("false");
+  expect($<HTMLInputElement>("#trace-from-input").value).toBe("Attention is all you need");
+  expect(trace.closeBar()).toBe(false);
 });
 
 async function pick(which: "from" | "to", query: string): Promise<void> {
