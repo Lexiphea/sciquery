@@ -499,6 +499,15 @@ class IngestionJobRunner:
                 return fn()
         raise RuntimeError("retry loop exited unexpectedly")
 
+    def throttle(self) -> None:
+        """Wait out the shared source-request interval before a direct call.
+
+        For callers that reach a source adapter themselves rather than through a
+        job (the arXiv digest fetch), so they still share this runner's budget,
+        clock and sleep instead of opening a second, unmetered channel.
+        """
+        self._rate_limit()
+
     def _rate_limit(self) -> None:
         self._rate_limiter.acquire(self.min_request_interval_seconds, self.clock, self.sleep)
 

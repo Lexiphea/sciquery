@@ -277,3 +277,44 @@ class CitationOut(BaseModel):
     section_name: str | None = None
     intent: str | None = None
     resolution_confidence: float | None = None
+
+
+DigestStatus = Literal["pending", "accepted", "dismissed"]
+
+
+class DigestItemOut(BaseModel):
+    """One arXiv candidate in the review queue.
+
+    ``score`` is closeness to the corpus (max cosine similarity against the
+    paper-level index), null when the corpus has no vectors to compare against.
+    ``paper_id`` is set only once the candidate has been accepted and ingested.
+    """
+
+    id: str
+    arxiv_id: str
+    title: str
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    abstract: str | None = None
+    categories: list[str] = Field(default_factory=list)
+    score: float | None = None
+    status: DigestStatus
+    fetched_at: datetime
+    paper_id: str | None = None
+
+
+class DigestListOut(BaseModel):
+    """The queue slice for one status, plus the whole queue's tallies."""
+
+    items: list[DigestItemOut] = Field(default_factory=list)
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
+class DigestFetchOut(BaseModel):
+    """What one fetch did: what it looked at, kept, and deliberately skipped."""
+
+    categories: list[str] = Field(default_factory=list)
+    fetched: int = 0
+    added: int = 0
+    skipped_in_corpus: int = 0
+    skipped_seen: int = 0
