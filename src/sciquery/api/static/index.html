@@ -259,6 +259,16 @@
       </div>
     </form>
   </dialog>
+  <dialog class="paper-edit-dialog confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <div class="paper-edit-head"><h2 id="confirm-title"></h2></div>
+      <p class="confirm-body" id="confirm-body"></p>
+      <div class="paper-edit-actions">
+        <button type="button" class="btn ghost" id="confirm-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="confirm-ok">Confirm</button>
+      </div>
+    </form>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="/static/js/app.js"></script>
