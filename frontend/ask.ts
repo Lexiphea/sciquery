@@ -14,7 +14,20 @@
 import { ApiError, api } from "./api.js";
 import { emit } from "./bus.js";
 import { ChatPanel } from "./chatpanel.js";
-import { $, authorsLine, busyLine, confirmDialog, el, esc, fmtMs, fmtScore, metaLine, num, statusLine } from "./dom.js";
+import {
+  $,
+  authorsLine,
+  busyLine,
+  confirmDialog,
+  debounce,
+  el,
+  esc,
+  fmtMs,
+  fmtScore,
+  metaLine,
+  num,
+  statusLine,
+} from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import { renderMarkdown } from "./md.js";
 import type { Metadata, UploadResult } from "./types.js";
@@ -45,6 +58,7 @@ interface AskBody {
   include_citation_contexts?: boolean;
   mode?: string;
   max_results?: number;
+  paper_id?: string;
 }
 interface RetrievalDetail {
   score_breakdown?: Record<string, number> | null;
@@ -105,6 +119,10 @@ interface SearchResponse {
   diagnostics?: SearchDiagnostics | null;
 }
 interface PaperMetadata extends Metadata {
+  title?: string | null;
+}
+interface PaperHit extends Metadata {
+  paper_id: string;
   title?: string | null;
 }
 interface IngestJob {
@@ -236,6 +254,9 @@ function setAskMode(mode: AskMode): void {
   $("ask-form").hidden = mode === "chat";
   $("ask-result").hidden = mode === "chat";
   $("ask-chat").hidden = mode !== "chat";
+  // The one-paper filter narrows a ranking of passages; Report has no such
+  // ranking to narrow, so it only exists where it means something.
+  $("ask-paper-ctl").hidden = mode !== "search";
   // Both answers stay one click away — the mode only says which of them the
   // box is pointed at, and so which one Enter runs.
   for (const [id, primary] of [
@@ -637,10 +658,13 @@ function channelBars(breakdown: Record<string, number>): HTMLElement {
   }
   return box;
 }
-function retrievalDisclosure(item: RetrievalDetail): HTMLElement | null {
+// `withLocation` is false where the caller already prints the attribution as
+// part of the row — a passage quote carries its section and page above the fold,
+// so repeating them inside it would be noise.
+function retrievalDisclosure(item: RetrievalDetail, withLocation = true): HTMLElement | null {
   const breakdown = item.score_breakdown || {};
   const channels = Object.keys(breakdown).length;
-  const location = locationLine(item);
+  const location = withLocation ? locationLine(item) : "";
   if (!channels && !item.explanation && !location) return null;
   const fold = el(
     '<details class="fold retr-fold"><summary>How this was retrieved</summary>' +
@@ -695,8 +719,106 @@ function highlightSource(marker: string | undefined, on: boolean): void {
   if (row) row.style.background = on ? "color-mix(in srgb, var(--jump) 7%, transparent)" : "";
 }
 // =====================================================================
-// Search papers
+// Search passages
 // =====================================================================
+// What comes back is a ranking of chunks, not of papers, and the view says so.
+const SEARCH_LABEL = "Passages";
+function plural(n: number, noun: string): string {
+  return n + " " + noun + (n === 1 ? "" : "s");
+}
+
+// ---------- the one-paper filter ----------
+// `paper_id` is honoured on every retrieval channel, so picking a paper narrows
+// the ranking itself rather than hiding rows after the fact. Search-only, and
+// the chip is the whole of its state — nothing is remembered across reloads.
+let paperFilter: { id: string; title: string } | null = null;
+
+function closePaperSuggest(): void {
+  const box = $("ask-paper-suggest");
+  box.hidden = true;
+  box.innerHTML = "";
+}
+function setPaperFilter(next: { id: string; title: string } | null): void {
+  paperFilter = next;
+  $<HTMLInputElement>("ask-paper-input").value = "";
+  $<HTMLInputElement>("ask-paper-input").hidden = !!next;
+  $("ask-paper-chip").hidden = !next;
+  if (next) $("ask-paper-chip-label").textContent = next.title;
+  closePaperSuggest();
+  // Changing the filter is a request to see the narrowed ranking, so it runs —
+  // but only once there is a question to run, and never on top of a live search.
+  if ($<HTMLInputElement>("ask-query").value.trim()) {
+    abortSearch();
+    void runSearch();
+  }
+}
+function wirePaperFilter(): void {
+  const input = $<HTMLInputElement>("ask-paper-input");
+  const box = $("ask-paper-suggest");
+  let token = 0; // discard out-of-order typeahead responses
+  const search = debounce(async () => {
+    const mine = ++token;
+    const q = input.value.trim();
+    if (!q) {
+      closePaperSuggest();
+      return;
+    }
+    let papers: PaperHit[];
+    try {
+      papers = await api<PaperHit[]>("/papers?limit=8&query=" + encodeURIComponent(q));
+    } catch {
+      // Say so rather than leaving the last query's hits sitting there as if
+      // they still answered what was typed.
+      if (mine !== token) return;
+      box.innerHTML = '<div class="sg-empty mono">paper lookup unavailable — is the API up?</div>';
+      box.hidden = false;
+      return;
+    }
+    if (mine !== token) return;
+    box.innerHTML = "";
+    if (!papers || !papers.length) {
+      box.innerHTML = '<div class="sg-empty">No matching papers.</div>';
+      box.hidden = false;
+      return;
+    }
+    for (const p of papers) {
+      const sub = [authorsLine(p.authors, 1), p.year].filter(Boolean).join(" · ");
+      const button = el(
+        '<button type="button"><span class="sg-title">' +
+          esc(p.title || p.paper_id) +
+          "</span>" +
+          (sub ? '<span class="sg-sub">' + esc(sub) + "</span>" : "") +
+          "</button>",
+      );
+      button.addEventListener("click", () => {
+        setPaperFilter({ id: p.paper_id, title: p.title || p.paper_id });
+      });
+      box.appendChild(button);
+    }
+    box.hidden = false;
+  }, 220);
+  input.addEventListener("input", search);
+  // The box lives inside #ask-form, so Enter would otherwise fire the search
+  // with a half-typed paper name and no filter set. Take the first suggestion
+  // instead — that is what the reader is looking at.
+  input.addEventListener("keydown", (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      closePaperSuggest();
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    box.querySelector<HTMLButtonElement>("button")?.click();
+  });
+  document.addEventListener("click", (event: MouseEvent) => {
+    if (!box.hidden && event.target instanceof Node && !box.contains(event.target) && event.target !== input) {
+      box.hidden = true;
+    }
+  });
+  $("ask-paper-clear").addEventListener("click", () => {
+    setPaperFilter(null);
+  });
+}
 async function runSearch(): Promise<void> {
   if (searchRunning) return;
   const c = readControls();
@@ -707,47 +829,58 @@ async function runSearch(): Promise<void> {
   askCancel?.(); // taking over the shared result region
   setSearchBusy(true);
   const region = resultRegion();
-  region.innerHTML = ruleLabel("Papers");
+  region.innerHTML = ruleLabel(SEARCH_LABEL);
   const control = new AbortController();
   searchAbort = control;
   const busyRow = el(
     '<div class="state-quiet">' +
-      busyLine("ranking papers…", '<button type="button" class="quiet-cancel">Cancel</button>') +
+      busyLine("ranking passages…", '<button type="button" class="quiet-cancel">Cancel</button>') +
       "</div>",
   );
   busyRow.querySelector<HTMLButtonElement>("button")!.addEventListener("click", () => {
     abortSearch();
-    region.innerHTML = ruleLabel("Papers") + '<div class="state-quiet">Search cancelled.</div>';
+    region.innerHTML = ruleLabel(SEARCH_LABEL) + '<div class="state-quiet">Search cancelled.</div>';
   });
   region.appendChild(busyRow);
   const body = baseBody(c);
   body.mode = c.mode;
   body.max_results = c.topK;
+  if (paperFilter) body.paper_id = paperFilter.id;
   try {
     const data = await api<SearchResponse>("/search", { method: "POST", body: { ...body }, signal: control.signal });
     // A cancel or an Ask takeover owns the region now; drop the late response.
     if (control.signal.aborted) return;
-    const results = (data && data.results) || [];
+    const groups = groupPassages((data && data.results) || []);
+    const passages = groups.reduce((total, group) => total + group.hits.length, 0);
     region.innerHTML = ruleLabel(
-      "Papers",
-      results.length + " ranked · " + (data.mode || c.retrievalMode) + " · " + (data.operating_mode || c.mode),
+      SEARCH_LABEL,
+      [
+        plural(passages, "passage"),
+        plural(groups.length, "paper"),
+        data.mode || c.retrievalMode,
+        data.operating_mode || c.mode,
+      ].join(" · "),
     );
     const notes = degradationLine(data.diagnostics);
     if (notes) region.appendChild(notes);
-    if (!results.length) {
+    if (!groups.length) {
       region.appendChild(
         el(
-          '<div class="state-quiet">No papers matched. Try another phrasing, a wider year range, or grow the corpus.</div>',
+          '<div class="state-quiet">' +
+            (paperFilter
+              ? "No passages in this paper matched. Clear the filter, or try another phrasing."
+              : "No passages matched. Try another phrasing, a wider year range, or grow the corpus.") +
+            "</div>",
         ),
       );
     } else {
-      region.appendChild(resultList(results));
+      region.appendChild(resultList(groups));
     }
   } catch (e) {
     // An abort is either the user's Cancel or an Ask takeover; abortSearch() has
     // already cleared the busy state and whoever aborted owns the region.
     if (control.signal.aborted) return;
-    region.innerHTML = ruleLabel("Papers") + errorBlock("Search failed.", errorMessage(e));
+    region.innerHTML = ruleLabel(SEARCH_LABEL) + errorBlock("Search failed.", errorMessage(e));
   }
   if (searchAbort === control) searchAbort = null;
   setSearchBusy(false);
@@ -772,27 +905,104 @@ function channelNote(code: string): string | null {
   if (channel) return channel[1] + " channel failed — the remaining channels carried the search";
   return code.startsWith("graph_") ? "graph expansion degraded (" + code.slice(6) + ")" : null;
 }
-function resultList(results: SearchResult[]): HTMLElement {
+// ---------- passages ----------
+// Chunk text arrives straight out of a PDF, so it can be empty, whitespace-only,
+// or nothing but junk glyphs. Quoting that draws an empty box that still reads as
+// evidence, so the junk goes here and the caller says "unreadable fragment"
+// instead. Cleaning also folds the ragged line breaks a chunk carries, so a quote
+// reads as prose rather than as a column of the original page.
+// The junk: C0/C1 controls (tab and the newlines excepted — those are
+// whitespace), the soft hyphen, bidi and zero-width marks, line and paragraph
+// separators, the BOM, and the replacement character a failed decode leaves.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+const CHUNK_JUNK = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\ufeff\ufffd]/g;
+function readableChunk(text: string | null | undefined): string {
+  return String(text ?? "")
+    .replace(CHUNK_JUNK, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+interface PassageHit {
+  result: SearchResult;
+  // Cleaned chunk text; "" means there was nothing readable in it.
+  text: string;
+}
+interface PaperGroup {
+  paperId: string;
+  hits: PassageHit[];
+}
+// Several passages from one paper are one paper in the ranking, not several: the
+// list used to show them as near-identical rows. Grouping is adjacency-only, so
+// the ranking order survives — a paper that lands at rank 1 and again at rank 7
+// keeps both positions. Two adjacent hits that would render identically (same
+// paper, same readable text — including two unreadable fragments) are the same
+// row twice, and collapse into one.
+function groupPassages(results: SearchResult[]): PaperGroup[] {
+  const groups: PaperGroup[] = [];
+  let previous: string | null = null;
+  for (const result of results) {
+    const text = readableChunk(result.text);
+    const key = result.paper_id + "\u0000" + text;
+    if (key === previous) continue;
+    previous = key;
+    const last = groups[groups.length - 1];
+    if (last && last.paperId === result.paper_id) last.hits.push({ result, text });
+    else groups.push({ paperId: result.paper_id, hits: [{ result, text }] });
+  }
+  return groups;
+}
+// One retrieved chunk, quoted, with the section and page it was quoted from.
+// `withScore` only where the head's score cannot stand for the whole group.
+function passageBlock(hit: PassageHit, withScore: boolean): HTMLElement {
+  const node = el('<div class="passage"></div>');
+  node.appendChild(
+    hit.text
+      ? el('<blockquote class="p-quote">' + esc(hit.text) + "</blockquote>")
+      : el('<div class="p-void">unreadable fragment — the stored chunk has no text</div>'),
+  );
+  const where = locationLine(hit.result);
+  const bits: string[] = [];
+  if (where) bits.push('<span class="p-where">' + esc(where) + "</span>");
+  if (withScore) bits.push('<span class="p-score mono">' + fmtScore(hit.result.score) + "</span>");
+  if (bits.length) node.appendChild(el('<div class="p-loc">' + bits.join("") + "</div>"));
+  const why = retrievalDisclosure(hit.result, false);
+  if (why) node.appendChild(why);
+  return node;
+}
+function resultList(groups: PaperGroup[]): HTMLElement {
   const list = el('<div class="result-list"></div>');
-  for (const r of results) {
-    const row = el('<div class="result-row" data-paper-id="' + esc(r.paper_id) + '"></div>');
+  for (const group of groups) {
+    const many = group.hits.length > 1;
+    const row = el('<div class="result-row" data-paper-id="' + esc(group.paperId) + '"></div>');
     const head = el('<div class="r-head"></div>');
     // The title is unknown until /papers/{id} answers; show a skeleton rather
     // than a raw id that looks like a title. aria-label keeps the button named.
     const t = el(
       '<button type="button" class="r-title" aria-busy="true" aria-label="Open ' +
-        esc(r.paper_id) +
+        esc(group.paperId) +
         '"><span class="skeleton-line" aria-hidden="true"></span></button>',
     );
-    t.addEventListener("click", () => openPaperDrawer(r.paper_id));
+    t.addEventListener("click", () => openPaperDrawer(group.paperId));
     head.appendChild(t);
-    head.appendChild(el('<span class="r-score" title="Fused retrieval score">' + fmtScore(r.score) + "</span>"));
+    const meta = el('<div class="r-meta"></div>');
+    if (many) meta.appendChild(el('<span class="r-count">' + plural(group.hits.length, "passage") + "</span>"));
+    // Adjacency grouping keeps the ranking, so the first hit is the best one.
+    meta.appendChild(
+      el(
+        '<span class="r-score" title="' +
+          (many ? "Best passage score" : "Fused retrieval score") +
+          '">' +
+          fmtScore(group.hits[0].result.score) +
+          "</span>",
+      ),
+    );
+    head.appendChild(meta);
     row.appendChild(head);
-    if (r.text) row.appendChild(el('<p class="r-snippet">' + esc(r.text) + "</p>"));
-    const why = retrievalDisclosure(r);
-    if (why) row.appendChild(why);
+    const passages = el('<div class="passages"></div>');
+    for (const hit of group.hits) passages.appendChild(passageBlock(hit, many));
+    row.appendChild(passages);
     list.appendChild(row);
-    void enrich(row, r.paper_id);
+    void enrich(row, group.paperId);
   }
   return list;
 }
@@ -927,6 +1137,7 @@ export function init(): void {
     else void runAsk();
   });
   $("search-btn").addEventListener("click", runSearch);
+  wirePaperFilter();
   corpusChat.init();
   $("ask-mode-seg")
     .querySelectorAll<HTMLButtonElement>("button")
