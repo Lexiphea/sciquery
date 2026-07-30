@@ -1,0 +1,333 @@
+import { readFileSync } from "node:fs";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Highlight } from "../frontend/highlights.js";
+
+// Highlights (F13): anchoring by text quote, painting the marks a page's text
+// layer can still account for, and the pane that lists the rest.
+
+const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
+
+type Module = typeof import("../frontend/highlights.js");
+
+let highlights: Module;
+let stored: Highlight[];
+let jumps: number[];
+let refits: number;
+let nextId: number;
+let paperCounter = 0;
+
+// The module owns document-level listeners, so it is initialised once for the
+// file; each test works on a fresh paper id instead of a fresh module.
+beforeAll(async () => {
+  document.documentElement.innerHTML = shell;
+  window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
+  highlights = await import("../frontend/highlights.js");
+  highlights.initHighlights({
+    jumpToPage: (page) => jumps.push(page),
+    refit: () => {
+      refits += 1;
+    },
+  });
+});
+
+beforeEach(() => {
+  stored = [];
+  jumps = [];
+  refits = 0;
+  nextId = 0;
+  document.querySelector("#pdf-pages")?.replaceChildren();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const match = /^\/papers\/([^/]+)\/highlights(?:\/(.+))?$/.exec(path);
+      if (!match) return Promise.resolve(Response.json({}));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Omit<Highlight, "id">;
+        const created = { ...body, id: "h" + ++nextId };
+        stored.push(created);
+        return Promise.resolve(Response.json({ ...created, paper_id: match[1] }, { status: 201 }));
+      }
+      if (init?.method === "DELETE") {
+        stored = stored.filter((item) => item.id !== match[2]);
+        return Promise.resolve(Response.json({ status: "deleted" }));
+      }
+      return Promise.resolve(Response.json(stored.map((item) => ({ ...item, paper_id: match[1] }))));
+    }),
+  );
+});
+
+function paperId(): string {
+  return "paper-" + ++paperCounter;
+}
+// One rendered page carrying a pdf.js-shaped text layer: one span per text
+// item, with the spacing between items left to layout.
+function renderPage(page: number, ...items: string[]): HTMLElement {
+  const pageEl = document.createElement("div");
+  pageEl.className = "pdf-page";
+  pageEl.dataset.page = String(page);
+  const layer = document.createElement("div");
+  layer.className = "textLayer";
+  for (const item of items) {
+    const span = document.createElement("span");
+    span.textContent = item;
+    layer.appendChild(span);
+  }
+  pageEl.appendChild(layer);
+  document.querySelector("#pdf-pages")?.appendChild(pageEl);
+  return pageEl;
+}
+async function focus(id: string): Promise<void> {
+  highlights.focusHighlights(id);
+  await vi.waitFor(() => expect(document.querySelector("#highlights-body .busy-line")).toBeNull());
+}
+function rows(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("#highlights-body .hl-item-wrap"));
+}
+function posted(): Array<Record<string, unknown>> {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST")
+    .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
+}
+
+describe("reading a page's text", () => {
+  it("collapses whitespace and joins text items into one searchable string", () => {
+    const page = renderPage(1, "Retrieval  over\n a corpus", "is a graph problem.");
+    const layer = page.querySelector(".textLayer");
+    if (!layer) throw new Error("Missing text layer");
+    expect(highlights.buildTextIndex(layer).text).toBe("Retrieval over a corpus is a graph problem.");
+  });
+});
+
+describe("locating a stored quote", () => {
+  const TEXT = "We show that attention is all you need in this work.";
+
+  it("finds an exact quote", () => {
+    expect(highlights.locateQuote(TEXT, "attention is all you need")).toBe(13);
+  });
+
+  it("finds a quote whose whitespace no longer matches the page", () => {
+    expect(highlights.locateQuote(TEXT, "  attention   is\nall you need ")).toBe(13);
+  });
+
+  it("uses the prefix to pick between repeated occurrences", () => {
+    const repeated = "the first model wins. Later, the second model wins.";
+    expect(highlights.locateQuote(repeated, "model wins", "the first ")).toBe(10);
+    expect(highlights.locateQuote(repeated, "model wins", "the second ")).toBe(40);
+  });
+
+  it("uses the suffix when the prefix cannot separate them", () => {
+    const repeated = "recall rose sharply; recall rose slowly.";
+    expect(highlights.locateQuote(repeated, "recall rose", null, " sharply")).toBe(0);
+    expect(highlights.locateQuote(repeated, "recall rose", null, " slowly")).toBe(21);
+  });
+
+  it("still returns a single occurrence when the context has drifted", () => {
+    expect(highlights.locateQuote(TEXT, "attention", "nothing like the page")).toBe(13);
+  });
+
+  it("reports a quote the page no longer contains", () => {
+    expect(highlights.locateQuote(TEXT, "convolution is all you need")).toBe(-1);
+    expect(highlights.locateQuote(TEXT, "   ")).toBe(-1);
+  });
+});
+
+describe("anchoring a selection", () => {
+  function selectRange(page: HTMLElement, start: [number, number], end: [number, number]): Range {
+    const spans = page.querySelectorAll("span");
+    const range = document.createRange();
+    range.setStart(spans[start[0]].firstChild as Text, start[1]);
+    range.setEnd(spans[end[0]].firstChild as Text, end[1]);
+    return range;
+  }
+
+  it("quotes the passage with the text on either side of it", () => {
+    const page = renderPage(4, "We show that attention", "is all you need in this work.");
+    const anchor = highlights.anchorFromRange(page, selectRange(page, [0, 13], [1, 15]));
+    expect(anchor).toEqual({
+      page: 4,
+      quote: "attention is all you need",
+      prefix: "We show that ",
+      suffix: " in this work.",
+    });
+  });
+
+  it("trims a selection that overshot into whitespace", () => {
+    const page = renderPage(2, "alpha beta gamma");
+    expect(highlights.anchorFromRange(page, selectRange(page, [0, 5], [0, 11]))?.quote).toBe("beta");
+  });
+
+  it("posts the anchor and the chosen tag, then lists the highlight", async () => {
+    const id = paperId();
+    await focus(id);
+    const page = renderPage(4, "We show that attention", "is all you need in this work.");
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(selectRange(page, [0, 13], [1, 15]));
+
+    document.dispatchEvent(new MouseEvent("mouseup"));
+
+    const bar = document.querySelector<HTMLElement>("#hl-bar");
+    expect(bar?.hidden).toBe(false);
+    expect(Array.from(bar?.querySelectorAll(".hl-tag") ?? []).map((b) => b.textContent)).toEqual([
+      "claim",
+      "method",
+      "result",
+      "question",
+      "todo",
+    ]);
+
+    bar?.querySelector<HTMLButtonElement>('.hl-tag[data-tag="claim"]')?.click();
+
+    await vi.waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0]).toEqual({
+      page: 4,
+      quote: "attention is all you need",
+      prefix: "We show that ",
+      suffix: " in this work.",
+      tag: "claim",
+    });
+    // The toolbar retires and the row appears once the id is known.
+    expect(bar?.hidden).toBe(true);
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0].querySelector(".hl-chip")?.textContent).toBe("claim");
+  });
+
+  it("ignores a selection that is not inside a page's text layer", async () => {
+    await focus(paperId());
+    const outside = document.createElement("p");
+    outside.textContent = "chrome, not the paper";
+    document.body.appendChild(outside);
+    const range = document.createRange();
+    range.selectNodeContents(outside);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    document.dispatchEvent(new MouseEvent("mouseup"));
+
+    expect(document.querySelector<HTMLElement>("#hl-bar")?.hidden).toBe(true);
+    outside.remove();
+  });
+});
+
+describe("painting a page", () => {
+  const mark = (page: HTMLElement, id: string) => page.querySelector('.highlightLayer .hl-mark[data-hl="' + id + '"]');
+  const anchor = (over: Partial<Highlight> = {}): Highlight => ({
+    id: "h1",
+    page: 1,
+    quote: "attention is all you need",
+    prefix: null,
+    suffix: null,
+    tag: "claim",
+    ...over,
+  });
+
+  it("marks the highlights this page can account for and skips the rest", () => {
+    const page = renderPage(1, "We show that attention", "is all you need in this work.");
+    const found = highlights.paintPage(page, [
+      anchor(),
+      anchor({ id: "h2", quote: "convolution", tag: "method" }),
+      anchor({ id: "h3", page: 2, quote: "in this work" }),
+    ]);
+
+    expect(found).toEqual(["h1"]);
+    expect(mark(page, "h1")?.getAttribute("data-tag")).toBe("claim");
+    expect(mark(page, "h2")).toBeNull(); // orphaned: the quote is gone
+    expect(mark(page, "h3")).toBeNull(); // another page's highlight
+  });
+
+  it("rebuilds the layer instead of stacking marks over a re-render", () => {
+    const page = renderPage(1, "We show that attention", "is all you need in this work.");
+    highlights.paintPage(page, [anchor()]);
+    highlights.paintPage(page, [anchor()]);
+    expect(page.querySelectorAll(".highlightLayer")).toHaveLength(1);
+    expect(page.querySelectorAll(".hl-mark")).toHaveLength(1);
+  });
+
+  it("adds no layer to a page with no marks to paint", () => {
+    const page = renderPage(1, "We show that attention");
+    expect(highlights.paintPage(page, [anchor({ quote: "nowhere on this page" })])).toEqual([]);
+    expect(page.querySelector(".highlightLayer")).toBeNull();
+  });
+});
+
+describe("the highlights pane", () => {
+  const CLAIM: Highlight = {
+    id: "h1",
+    page: 2,
+    quote: "attention is all you need",
+    prefix: null,
+    suffix: null,
+    tag: "claim",
+  };
+  const TODO: Highlight = { id: "h2", page: 7, quote: "check the ablation", prefix: null, suffix: null, tag: "todo" };
+
+  it("lists a row per highlight with its tag, quote and page", async () => {
+    stored = [CLAIM, TODO];
+    await focus(paperId());
+
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0].querySelector(".hl-chip")?.textContent).toBe("claim");
+    expect(rows()[0].querySelector(".hl-quote")?.textContent).toBe("attention is all you need");
+    expect(rows()[0].querySelector(".hl-page")?.textContent).toBe("2");
+    expect(rows()[1].querySelector(".hl-chip")?.textContent).toBe("todo");
+  });
+
+  it("says so when there is nothing highlighted yet", async () => {
+    await focus(paperId());
+    expect(rows()).toHaveLength(0);
+    expect(document.querySelector("#highlights-body .state-quiet")?.textContent).toContain("No highlights yet");
+  });
+
+  it("jumps to the page a row was made on", async () => {
+    stored = [CLAIM, TODO];
+    await focus(paperId());
+    rows()[1].querySelector<HTMLButtonElement>(".hl-row")?.click();
+    expect(jumps).toEqual([7]);
+  });
+
+  it("deletes a highlight at once and says so", async () => {
+    stored = [CLAIM, TODO];
+    await focus(paperId());
+    rows()[0].querySelector<HTMLButtonElement>(".hl-del")?.click();
+
+    // The row is gone before the request settles — a highlight is cheap to remake.
+    expect(rows().map((row) => row.dataset.hl)).toEqual(["h2"]);
+    await vi.waitFor(() => expect(document.querySelector("#toast")?.textContent).toBe("Highlight deleted."));
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")
+        .map(([url]) => String(url)),
+    ).toEqual([expect.stringMatching(/\/highlights\/h1$/)]);
+  });
+
+  it("keeps listing a highlight whose quote the page has lost, and marks it", async () => {
+    stored = [CLAIM];
+    await focus(paperId());
+    const page = renderPage(2, "the text was re-parsed and reads differently now");
+
+    highlights.paintPageHighlights(page);
+
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].dataset.orphan).toBe("true");
+    expect(rows()[0].title).toContain("no longer in the PDF");
+    expect(page.querySelector(".highlightLayer")).toBeNull();
+  });
+
+  it("clears the pane and its toggle when no paper is focused", async () => {
+    stored = [CLAIM];
+    await focus(paperId());
+    highlights.setHighlightsOpen(true);
+    expect(document.querySelector<HTMLElement>("#highlights")?.hidden).toBe(false);
+    expect(refits).toBeGreaterThan(0);
+
+    highlights.focusHighlights(null);
+
+    expect(document.querySelector<HTMLElement>("#highlights")?.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>("#highlights-toggle")?.hidden).toBe(true);
+    expect(rows()).toHaveLength(0);
+  });
+});

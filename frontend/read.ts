@@ -69,6 +69,7 @@ function assertPdfJs(value: unknown): asserts value is PdfJsModule {
 import { api, forgetHead, headOk } from "./api.js";
 import type { ChatPanel, Citation } from "./chatpanel.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
+import { focusHighlights, forgetHighlights, initHighlights, paintPageHighlights } from "./highlights.js";
 import { errorMessage, parsePaper, parsePapers, record } from "./parse.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
@@ -773,11 +774,13 @@ async function commitDelete(paperId: string): Promise<void> {
   if (libraryOffset > 0) libraryOffset -= 1;
   paperChat?.forget(paperId);
   outlines.delete(paperId);
+  forgetHighlights(paperId);
   readingStates.delete(paperId);
   if (focusedId !== paperId) return;
   focusedId = null;
   setOutlineOpen(false);
   $("outline-toggle").hidden = true;
+  focusHighlights(null);
   try {
     localStorage.removeItem("sciquery.read.paper");
   } catch {
@@ -844,6 +847,7 @@ async function focusPaper(paperId: string, meta?: PaperSummary): Promise<void> {
     void panel.hydrate(paperId);
   });
   focusOutline(paperId);
+  focusHighlights(paperId);
   await loadPdf(paperId);
   await detail;
   if (focusedId === paperId) beginReading(paperId);
@@ -1108,6 +1112,9 @@ async function renderPage(wrapper: PageWrapper): Promise<void> {
     await layer.render();
     if (seq !== renderSeq) return;
     wrapper.appendChild(textDiv);
+    // Marks are anchored to spans in the layer that just landed, so they are
+    // painted here and thrown away with it on the next zoom.
+    paintPageHighlights(wrapper);
   } catch {
     // Selection unavailable; the page image still reads. Marked, not surfaced.
     wrapper.classList.add("layer-failed");
@@ -1128,10 +1135,11 @@ function stretchPages(ratio: number): void {
       canvas.style.width = width + "px";
       canvas.style.height = height + "px";
     }
-    // Hitboxes and selection rects do not survive a stretch, so drop them
-    // now; renderPage rebuilds both at the new scale.
+    // Hitboxes, selection rects and highlight marks do not survive a stretch,
+    // so drop them now; renderPage rebuilds all three at the new scale.
     wrapper.querySelector(".linkLayer")?.remove();
     wrapper.querySelector(".textLayer")?.remove();
+    wrapper.querySelector(".highlightLayer")?.remove();
   }
 }
 // Re-observing the same wrappers replays an initial intersection entry for
@@ -1373,8 +1381,10 @@ export function init() {
   $("lib-reading").addEventListener("change", filterChanged);
   wireDropzone($("read-drop"), $("read-file"), $("read-upload-status"), (data: UploadResult) => {
     forgetHead("/papers/" + encodeURIComponent(data.paper_id) + "/pdf");
-    // Re-ingesting rewrites the chunks the outline was built from.
+    // Re-ingesting rewrites the chunks the outline was built from, and moves the
+    // text every highlight is anchored in.
     forgetOutline(data.paper_id);
+    forgetHighlights(data.paper_id);
     libraryLoaded = true;
     loadLibrary(libraryQuery());
     // Route through requestFocus so an in-flight chat stream is confirmed or
@@ -1415,6 +1425,14 @@ export function init() {
   $("outline-close").addEventListener("click", () => {
     setOutlineOpen(false);
     $("outline-toggle").focus();
+  });
+  // The highlights pane sits beside the outline and behaves like it: in flow,
+  // so opening it refits a fitted page rather than covering it.
+  initHighlights({
+    jumpToPage,
+    refit: () => {
+      if (pdfDoc && fitMode) rescale(fitScale(), true);
+    },
   });
   // Library toggle: overlay at narrow widths, collapse-in-place at wide.
   const narrowMq = window.matchMedia("(max-width: 1099px)");
