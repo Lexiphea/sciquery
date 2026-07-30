@@ -130,21 +130,25 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
                 matches.append(node)
         return sorted(matches)
 
-    def citation_path(self, a: str, b: str) -> list[str]:
+    def citation_path(self, a: str, b: str, *, max_hops: int | None = None) -> list[str]:
+        """Shortest walk from ``a`` to ``b`` over citation edges only.
+
+        Preference order: a directed ``a -> b`` chain, then a directed
+        ``b -> a`` chain (returned ``a``-first so the node order always matches
+        the arguments), then an undirected walk that may mix hop directions.
+        ``max_hops`` bounds the number of edges; a candidate longer than the
+        bound is skipped in favour of the next one.
+        """
         if a not in self.graph or b not in self.graph:
             return []
 
         directed = self.citation_projection()
-        try:
-            return list(nx.shortest_path(directed, a, b))
-        except (nx.NetworkXNoPath, nx.NodeNotFound):
-            pass
-
-        undirected = directed.to_undirected()
-        try:
-            return list(nx.shortest_path(undirected, a, b))
-        except (nx.NetworkXNoPath, nx.NodeNotFound):
-            return []
+        path = _shortest_path(directed, a, b)
+        if not _within_hops(path, max_hops):
+            path = list(reversed(_shortest_path(directed, b, a)))
+        if not _within_hops(path, max_hops):
+            path = _shortest_path(directed.to_undirected(), a, b)
+        return path if _within_hops(path, max_hops) else []
 
     def save(self, path: Path) -> None:
         kwargs = _node_link_edges_kwargs(json_graph.node_link_data, "links")
@@ -240,6 +244,17 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         confidence = _edge_confidence(attrs)
         if neighbor not in confidences or confidence > confidences[neighbor]:
             confidences[neighbor] = confidence
+
+
+def _shortest_path(graph: nx.Graph, a: str, b: str) -> list[str]:
+    try:
+        return list(nx.shortest_path(graph, a, b))
+    except (nx.NetworkXNoPath, nx.NodeNotFound):
+        return []
+
+
+def _within_hops(path: list[str], max_hops: int | None) -> bool:
+    return bool(path) and (max_hops is None or len(path) - 1 <= max_hops)
 
 
 def _edge_confidence(attrs: dict[str, object]) -> float:
