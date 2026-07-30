@@ -1516,3 +1516,55 @@ details.marginalia > summary:hover { color: var(--muted); }
   .suggest:not([hidden]), .graph-panel:not([hidden]) { animation: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* ==================================================================
+   QUOTE-LEVEL PASSAGE SEARCH (Ask → Search)
+   Appended as one block. Search returns a ranking of chunks, so a row
+   quotes the chunk and attributes it; several hits from one paper sit
+   under a single header instead of repeating as near-identical rows.
+   ================================================================== */
+
+/* The "in one paper" filter wears the graph seed box's typeahead chrome. */
+.paper-pick { position: relative; flex: 0 1 210px; min-width: 140px; }
+.paper-pick input { width: 100%; font-size: 12.5px; padding: 4px 8px; }
+
+.filter-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
+  padding: 3px 4px 3px 10px; border: 1px solid var(--hair-strong); border-radius: 999px;
+  background: var(--tint); font-size: 12px; color: var(--ink);
+}
+.filter-chip .fc-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-chip .fc-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; border-radius: 50%;
+  font-size: 13px; line-height: 1; color: var(--faint);
+}
+.filter-chip .fc-x:hover { color: var(--ink); background: var(--tint-strong); }
+
+/* One header per paper; everything under it is that paper's evidence. */
+.result-row .r-meta { flex: none; display: inline-flex; align-items: baseline; gap: 10px; }
+.result-row .r-count { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.passages { display: grid; gap: 11px; margin-top: 8px; }
+.passage { min-width: 0; }
+
+/* The retrieved chunk, quoted — the drawer's serif-and-hairline citation
+   context, sized for a paragraph rather than a sentence. Clamped so one long
+   chunk cannot swallow the ranking; the clamp shows its own ellipsis. */
+.p-quote {
+  margin: 0; padding-left: 11px; border-left: 2px solid var(--hair);
+  font-family: var(--serif); font-size: 13.5px; line-height: 1.55; color: var(--ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.p-quote::before { content: "\201C"; }
+.p-quote::after { content: "\201D"; }
+
+/* A chunk with nothing readable in it: say so, rather than draw an empty quote
+   that would read as evidence. */
+.p-void {
+  padding-left: 11px; border-left: 2px solid var(--hair);
+  font-size: 12px; font-style: italic; color: var(--faint);
+}
+
+.p-loc { margin-top: 4px; padding-left: 13px; display: flex; gap: 12px; font-size: 10.5px; color: var(--faint); }
+.passage .retr-fold { margin-left: 13px; }
