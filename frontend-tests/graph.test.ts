@@ -176,3 +176,124 @@ describe("claim chain on the canvas", () => {
     );
   });
 });
+
+// The Cites tab is where the corpus admits what it does not have. A reference
+// that names an arXiv id can be fixed from there; one that names nothing must
+// not pretend otherwise.
+describe("adding a cited paper from arXiv", () => {
+  // Two connected papers: a lone node would be filed in the unconnected tray
+  // instead of drawn on the canvas, and there would be nothing to click.
+  const SLICE = {
+    nodes: [
+      { paper_id: "p1", title: "Seed paper" },
+      { paper_id: "p2", title: "Other paper" },
+    ],
+    edges: [{ source: "p1", target: "p2", type: "citation" }],
+    clusters: [],
+  };
+  const CITATIONS = [
+    { cited_paper_id: null, normalized_title: "Attention Is All You Need", year: 2017, arxiv_id: "1706.03762" },
+    { cited_paper_id: null, normalized_title: "An unfindable tech report", year: 1998, arxiv_id: null },
+  ];
+  let ingest: (() => Response) | null = null;
+
+  const routes = (url: string): unknown => {
+    if (url.startsWith("/graph/explore")) return SLICE;
+    if (url.endsWith("/citations")) return CITATIONS;
+    if (url.endsWith("/cited-by")) return [];
+    if (url.includes("/neighbors")) return [];
+    if (url.startsWith("/papers/")) return { authors: [], year: 2020 };
+    return null;
+  };
+
+  async function openPanel(): Promise<void> {
+    const graph = await import("../frontend/graph.js");
+    graph.init();
+    graph.activate();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    // Selecting a node pans it to centre, and d3-zoom sizes that pan off the
+    // SVG's animated width/height — which jsdom does not implement.
+    const svg = element<SVGSVGElement>("#graph-svg");
+    for (const [axis, value] of [["width", 900] as const, ["height", 600] as const]) {
+      Object.defineProperty(svg, axis, { value: { baseVal: { value } }, configurable: true });
+    }
+    element<HTMLElement>("g.gnode").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  const cards = () => document.querySelectorAll<HTMLElement>('.gp-tabpanel[data-tab="cites"] .gp-card');
+
+  beforeEach(() => {
+    vi.resetModules();
+    setup();
+    ingest = null;
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/ingest/arxiv" && ingest) return Promise.resolve(ingest());
+        const body = routes(url);
+        if (!body) return Promise.reject(new Error(`Unexpected request: ${url}`));
+        return Promise.resolve(
+          new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }),
+        );
+      }),
+    );
+  });
+
+  it("offers the add only on the row whose reference carries an arXiv id", async () => {
+    await openPanel();
+
+    const [withId, withoutId] = cards();
+    expect(withId.querySelector(".gp-add")?.textContent).toBe("add from arXiv");
+    expect(withoutId.querySelector(".gp-add")).toBeNull();
+    expect(withoutId.querySelector(".gp-tag")?.textContent).toBe("not in library");
+  });
+
+  it("sends the arXiv id, then turns the row into a live cross-reference", async () => {
+    ingest = () =>
+      new Response(JSON.stringify({ paper_id: "p9", created: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    await openPanel();
+
+    const card = cards()[0];
+    card.querySelector<HTMLButtonElement>(".gp-add")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(fetch).toHaveBeenCalledWith(
+      "/ingest/arxiv",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ arxiv_id: "1706.03762" }) }),
+    );
+    expect(card.classList.contains("xref")).toBe(true);
+    expect(card.querySelector(".gp-tag")?.textContent).toBe("in library");
+    expect(card.querySelector(".gp-card-title")?.tagName).toBe("BUTTON");
+    expect([...card.querySelectorAll(".gp-mini")].map((b) => b.textContent)).toEqual(["Show in graph", "Reader"]);
+  });
+
+  it("keeps the row addable and says why when the ingestion fails", async () => {
+    ingest = () =>
+      new Response(JSON.stringify({ detail: "Fetching this paper from arXiv failed; nothing was added." }), {
+        status: 502,
+        headers: { "Content-Type": "application/json" },
+      });
+    await openPanel();
+
+    const card = cards()[0];
+    card.querySelector<HTMLButtonElement>(".gp-add")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const chip = card.querySelector<HTMLButtonElement>(".gp-add")!;
+    expect(chip.disabled).toBe(false);
+    expect(chip.textContent).toBe("add from arXiv");
+    expect(chip.classList.contains("busy")).toBe(false);
+    expect(card.classList.contains("plain")).toBe(true);
+    expect(element("#toast").textContent).toContain("Fetching this paper from arXiv failed");
+  });
+});

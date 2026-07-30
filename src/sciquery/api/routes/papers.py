@@ -34,6 +34,7 @@ from sciquery.models import (
     ParserRun,
     SourceRecord,
 )
+from sciquery.parsing.references import extract_arxiv_id
 from sciquery.schemas import (
     ChunkOut,
     PaperMetadata,
@@ -587,6 +588,7 @@ def _outgoing_citation(citation: Citation, cited_title: str | None) -> dict[str,
         "normalized_title": citation.normalized_title,
         "year": citation.year,
         "doi": citation.doi,
+        "arxiv_id": _citation_arxiv_id(citation),
         "venue": citation.venue,
         "citation_marker": citation.citation_marker,
         "context_sentence": citation.context_sentence,
@@ -596,6 +598,23 @@ def _outgoing_citation(citation: Citation, cited_title: str | None) -> dict[str,
         "resolution_method": citation.resolution_method,
         "resolution_confidence": citation.resolution_confidence,
     }
+
+
+# A ``Citation`` row has no arXiv column -- ingestion stores the DOI and the raw
+# reference text and nothing else -- so the arXiv id of an *unresolved* reference
+# has to be recovered from what is there. Same recovery corpus expansion does
+# (``discover_expansion_candidates``), plus the arXiv DOI form, which the shared
+# text extractor skips because its bare-id guard rejects DOI substrings. Returns
+# None whenever there is nothing solid; a guess here becomes a broken "add from
+# arXiv" button in the graph panel.
+_ARXIV_DOI_PREFIX = "10.48550/arxiv."
+
+
+def _citation_arxiv_id(citation: Citation) -> str | None:
+    doi = (citation.doi or "").strip().casefold()
+    if doi.startswith(_ARXIV_DOI_PREFIX):
+        return normalize_arxiv(doi.removeprefix(_ARXIV_DOI_PREFIX))
+    return extract_arxiv_id(citation.raw_reference or "")
 
 
 def _incoming_citation(citation: Citation, citing_title: str | None) -> dict[str, object]:

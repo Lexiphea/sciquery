@@ -221,6 +221,18 @@ class HighlightCreate(BaseModel):
         return quote
 
 
+class HighlightUpdate(BaseModel):
+    """Re-tagging a highlight (F13).
+
+    Only the tag is editable: the quote is what the highlight *is*, so changing
+    it would be a different passage rather than a correction. Re-reading a paper
+    routinely changes what a passage counts as, though — a claim turns out to be
+    a result — and that is what this is for.
+    """
+
+    tag: HighlightTag
+
+
 class HighlightOut(BaseModel):
     id: str
     paper_id: str

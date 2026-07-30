@@ -131,14 +131,21 @@ function nodeAtOrAfter(index: TextIndex, node: Node, skipSubtree: boolean): numb
 }
 
 // A range boundary as a position in the normalized text: the first character at
-// or after it. A drag selection lands in text nodes; an element boundary is
-// resolved through the child it points at.
-function pointAt(index: TextIndex, container: Node, offset: number): number {
+// or after it, or null when the boundary is not a place in this page's text at
+// all. A drag selection lands in text nodes; an element boundary is resolved
+// through the child it points at.
+//
+// Nothing here falls back to a nearby position. A boundary outside the text
+// layer — the canvas, the marks painted over it, a link hitbox, the next page —
+// is unplaceable, and an unplaceable boundary declines the capture (see
+// ``anchorFromRange``).
+function pointAt(index: TextIndex, layer: Element, container: Node, offset: number): number | null {
+  if (!layer.contains(container)) return null;
   let ord: number;
   let off = 0;
   if (container.nodeType === Node.TEXT_NODE) {
     ord = index.nodes.indexOf(container as Text);
-    if (ord < 0) return index.text.length;
+    if (ord < 0) return null;
     off = offset;
   } else {
     const child = container.childNodes[offset] ?? null;
@@ -147,25 +154,37 @@ function pointAt(index: TextIndex, container: Node, offset: number): number {
   for (let i = 0; i < index.ord.length; i++) {
     if (index.ord[i] > ord || (index.ord[i] === ord && index.off[i] >= off)) return i;
   }
+  // Past the last character but still inside the layer: the end of the page's
+  // text is a real position, which is what a drag off the last line means.
   return index.text.length;
 }
+
+// A highlight is a passage, not a page. Anything longer than this was not
+// dragged over on purpose — it is a triple-click, a select-all, or a boundary
+// that resolved somewhere the reader never put it.
+const MAX_QUOTE_CHARS = 600;
 
 // The anchor for a live selection inside one page's text layer.
 export function anchorFromRange(pageEl: HTMLElement, range: Range): HighlightAnchor | null {
   const layer = pageEl.querySelector(".textLayer");
   const page = Number(pageEl.dataset.page);
   if (!layer || !Number.isInteger(page) || page < 1) return null;
-  // A highlight is a mark on one page. A drag that ran into the next page has an
-  // end this page's text index cannot place, which would silently quote the whole
-  // tail of it — so the selection is declined instead.
-  if (!pageEl.contains(range.endContainer)) return null;
   const index = buildTextIndex(layer);
-  let start = pointAt(index, range.startContainer, range.startOffset);
-  let end = pointAt(index, range.endContainer, range.endOffset);
+  // A mark belongs to one page, and both its ends have to be places in that
+  // page's text. Either one unplaceable — the next page, an element the index
+  // never saw — declines the whole capture.
+  const from = pointAt(index, layer, range.startContainer, range.startOffset);
+  const to = pointAt(index, layer, range.endContainer, range.endOffset);
+  if (from === null || to === null) return null;
+  let start = from;
+  let end = to;
   while (start < end && index.text[start] === " ") start += 1;
   while (end > start && index.text[end - 1] === " ") end -= 1;
   const quote = index.text.slice(start, end);
-  if (!quote) return null;
+  if (!quote || quote.length > MAX_QUOTE_CHARS) return null;
+  // And a selection that covers the layer's whole text is a triple-click or a
+  // select-all rather than a passage, even on a page short enough to fit the cap.
+  if (quote.length >= normalizeQuote(index.text).length) return null;
   return {
     page,
     quote,
@@ -292,6 +311,9 @@ const noteCache = new Map<string, Note[]>();
 // means "not known yet", not "orphaned".
 const located = new Map<string, boolean>();
 let activePaper: string | null = null;
+// Which row has its tag picker open, if any. One at a time: the pane is a list,
+// not a form.
+let picking: string | null = null;
 let paneOpen = false;
 let token = 0;
 let pending: { paperId: string; anchor: HighlightAnchor } | null = null;
@@ -340,13 +362,23 @@ function highlightRow(highlight: Highlight, note: Note | undefined): HTMLElement
   row.dataset.hl = highlight.id;
   markOrphan(row, located.get(highlight.id) === false);
   const main = el('<div class="hl-item-main"></div>');
-  const jump = el<HTMLButtonElement>(
-    '<button type="button" class="hl-row">' +
-      '<span class="hl-chip" data-tag="' +
+  // The chip is its own button rather than part of the jump: the tag already on
+  // the row is the obvious place to press to change it.
+  const chip = el<HTMLButtonElement>(
+    '<button type="button" class="hl-chip" data-tag="' +
       highlight.tag +
+      '" title="Change this tag" aria-haspopup="true" aria-expanded="' +
+      String(picking === highlight.id) +
       '">' +
       highlight.tag +
-      "</span>" +
+      "</button>",
+  );
+  chip.addEventListener("click", () => {
+    picking = picking === highlight.id ? null : highlight.id;
+    renderList();
+  });
+  const jump = el<HTMLButtonElement>(
+    '<button type="button" class="hl-row">' +
       '<span class="hl-quote">' +
       esc(highlight.quote) +
       "</span>" +
@@ -360,13 +392,62 @@ function highlightRow(highlight: Highlight, note: Note | undefined): HTMLElement
       "&times;</button>",
   );
   remove.addEventListener("click", () => void deleteHighlight(highlight));
-  main.append(jump, remove);
+  main.append(chip, jump, remove);
   row.append(main);
+  if (picking === highlight.id) row.append(tagPicker(highlight));
   // A noted highlight shows what the reader made of it, under the quote. Without
   // a note the affordance stays out of the way until the row is reached for.
   if (note) row.append(noteLine(note, highlight.id));
   else row.append(addNoteButton(highlight.id));
   return row;
+}
+
+// The same five choices the selection toolbar offers, in the same order, opened
+// under the row whose tag they would change.
+function tagPicker(highlight: Highlight): HTMLElement {
+  const picker = el('<div class="hl-tagpick" role="group" aria-label="Change this tag"></div>');
+  for (const tag of HIGHLIGHT_TAGS) {
+    const button = el<HTMLButtonElement>(
+      '<button type="button" class="hl-tag" data-tag="' +
+        tag +
+        '"' +
+        (tag === highlight.tag ? ' aria-current="true"' : "") +
+        ">" +
+        tag +
+        "</button>",
+    );
+    button.addEventListener("click", () => void retagHighlight(highlight, tag));
+    picker.appendChild(button);
+  }
+  return picker;
+}
+
+// Re-tagging is a change of mind, not a new passage: the quote stays, so the
+// row and the mark just change colour. Applied at once like a delete, since
+// the worst case is pressing the other tag again.
+async function retagHighlight(highlight: Highlight, tag: HighlightTag): Promise<void> {
+  const paperId = activePaper;
+  picking = null;
+  if (!paperId || tag === highlight.tag) {
+    renderList();
+    return;
+  }
+  cache.set(
+    paperId,
+    listOf(paperId).map((item) => (item.id === highlight.id ? { ...item, tag } : item)),
+  );
+  renderList();
+  repaint();
+  try {
+    await api(highlightsPath(paperId) + "/" + encodeURIComponent(highlight.id), {
+      method: "PATCH",
+      body: { tag },
+    });
+  } catch (error) {
+    toast("Could not change the tag: " + errorMessage(error));
+    cache.delete(paperId);
+    if (activePaper === paperId) void loadHighlights(paperId);
+  }
 }
 
 // The "note" affordance on a highlight row: quiet until pressed, then the same
@@ -604,6 +685,7 @@ export function focusHighlights(paperId: string | null): void {
   activePaper = paperId;
   token += 1;
   located.clear();
+  picking = null;
   hideBar();
   $("highlights-toggle").hidden = paperId === null;
   if (paperId === null) {
@@ -651,6 +733,14 @@ function textLayerOf(node: Node): Element | null {
   return element ? element.closest(".textLayer") : null;
 }
 
+// The marks and the link hitboxes are paint over the page, not part of it. A
+// selection that begins or ends in one of them is the browser reaching for the
+// nearest text it can find, which is not the passage the reader dragged over.
+function inPaintLayer(node: Node | null): boolean {
+  const element = node instanceof Element ? node : (node?.parentElement ?? null);
+  return element !== null && element.closest(".highlightLayer, .linkLayer") !== null;
+}
+
 // Where the live selection begins, when that is inside a rendered page. Nothing
 // editable lives in a text layer, so this also answers "not the composer".
 function selectionInTextLayer(): boolean {
@@ -663,7 +753,9 @@ function selectionInTextLayer(): boolean {
 export function captureSelection(): void {
   const selection = window.getSelection();
   const range = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null;
-  const pageEl = range ? (textLayerOf(range.startContainer)?.closest<HTMLElement>(".pdf-page") ?? null) : null;
+  const onPaint = selection !== null && (inPaintLayer(selection.anchorNode) || inPaintLayer(selection.focusNode));
+  const pageEl =
+    range && !onPaint ? (textLayerOf(range.startContainer)?.closest<HTMLElement>(".pdf-page") ?? null) : null;
   const anchor = activePaper && range && pageEl ? anchorFromRange(pageEl, range) : null;
   if (!range || !anchor || !activePaper) {
     hideBar();

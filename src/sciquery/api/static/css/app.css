@@ -50,18 +50,29 @@
   --warn: #826426;          /* the palette's saturation register, gold side */
   --bad: #9d324d;           /* ditto, rose side — plum-red, not signal red */
 
-  /* Categorical cluster ramp: eight steps around the cool arc from the jet's
-     teal through indigo, periwinkle and lavender out to rose, plus one gold to
-     break the loop. Lightness alternates dark/light so the set survives
-     desaturation as far as a single-family palette allows. */
-  --cluster-0: #1c5c69;
-  --cluster-1: #7b98b5;
-  --cluster-2: #545faa;
-  --cluster-3: #aba0c7;
-  --cluster-4: #82579b;
-  --cluster-5: #b78bb2;
-  --cluster-6: #9e4163;
-  --cluster-7: #a78747;
+  /* Categorical cluster ramp — the one place the five brand anchors are not
+     enough. Identity needs eight *hues*, so this is a real categorical set:
+     teal, orange, magenta, gold, blue, red, violet, green, walked all the way
+     round the wheel. It stays in family by staying quiet — every step is held
+     to OKLCH chroma 0.11-0.16, the register --link and --bad already use, so
+     the graph reads as tinted print rather than signage.
+     The slot order IS the accessibility mechanism and is frozen: cluster id
+     mod 8 picks the step (graph.ts clIdx), so a cluster keeps its colour when
+     the cluster count changes. Both columns are validated as a set against the
+     actual graph surface (light --paper #f7f8fa, dark --paper #12262f):
+     OKLCH L inside the mode band, chroma over the 0.10 floor, every adjacent
+     pair ≥ 3:1 on the surface and ΔE 15.5 apart under deuteranopia (target 8),
+     18.1 under normal vision (floor 15). Eight categorical hues cannot clear
+     the all-pairs bar in any palette — the named hull labels and the named
+     legend chips are the secondary encoding that covers it. */
+  --cluster-0: #00989e;     /* teal */
+  --cluster-1: #b86a20;     /* orange */
+  --cluster-2: #af4387;     /* magenta */
+  --cluster-3: #9d8519;     /* gold */
+  --cluster-4: #226bc0;     /* blue */
+  --cluster-5: #c0453b;     /* red */
+  --cluster-6: #794db6;     /* violet */
+  --cluster-7: #318c4c;     /* green */
 
   /* Halo painted behind graph label glyphs so they survive crossing a node or
      an edge bundle. On paper it is just the paper. */
@@ -107,14 +118,17 @@
     --warn: #dfb656;
     --bad: #e48d9e;
 
-    --cluster-0: #2f94a6;
-    --cluster-1: #9cc2e4;
-    --cluster-2: #6e80d4;
-    --cluster-3: #bfafea;
-    --cluster-4: #a470c4;
-    --cluster-5: #dda8d6;
-    --cluster-6: #ce6e8c;
-    --cluster-7: #d9ba82;
+    /* Same eight hues in the same eight slots, re-stepped for the jet desk:
+       lifted into the dark band (L 0.48-0.67) and re-checked against
+       --paper #12262f, not a second palette. */
+    --cluster-0: #009ca3;
+    --cluster-1: #cd7626;
+    --cluster-2: #ca5b9f;
+    --cluster-3: #ab9017;
+    --cluster-4: #4087de;
+    --cluster-5: #d5584d;
+    --cluster-6: #9065d0;
+    --cluster-7: #3ca059;
 
     /* Darker than the canvas: a halo the colour of --paper leaves label ink
        muddy where it crosses a node fill under lamplight. */
@@ -217,8 +231,8 @@ main { flex: 1; min-height: 0; display: flex; }
 .btn:disabled { opacity: 0.45; cursor: default; filter: none; }
 /* Ask and Search each show their own busy state, so one running flow never
    makes the other look unavailable. */
-.btn.busy { opacity: 0.7; }
-.btn.busy::before {
+:is(.btn, .gp-add).busy { opacity: 0.7; }
+:is(.btn, .gp-add).busy::before {
   content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px;
   border: 1.5px solid color-mix(in srgb, currentcolor 30%, transparent); border-top-color: currentcolor;
   border-radius: 50%; animation: spin 0.8s linear infinite;
@@ -623,16 +637,40 @@ details.marginalia > summary:hover { color: var(--muted); }
   100% { outline: 3px solid transparent; outline-offset: 2px; }
 }
 
-/* PDF.js text layer (minimal, selection-only) */
+/* PDF.js text layer (minimal, selection-only).
+   pdf.js writes each span's geometry as custom properties and leaves the
+   arithmetic to the stylesheet: a percentage origin, --font-height in PDF
+   units, and --scale-x to make the span as wide as the glyphs the canvas
+   drew. Without the two rules below every span falls back to the app's own
+   font size and no width correction, so the invisible text sits near the
+   words rather than on them — which is what a selection wash, and any mark
+   measured off it, ends up covering. */
 .textLayer {
   position: absolute; inset: 0; overflow: hidden;
   line-height: 1; text-size-adjust: none; forced-color-adjust: none;
   transform-origin: 0 0; z-index: 2;
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor, 1) * var(--user-unit));
+  /* pdf.js overrides --min-font-size inline where the platform clamps small
+     text; the spans are then laid out large and scaled back down. */
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  /* pdf.js also writes an inline width/height derived from the scale factor.
+     The wrapper is already sized to the same viewport and the canvas fills it,
+     so the inset box is the one that matches the page pixel for pixel. */
+  width: auto !important; height: auto !important;
 }
 .textLayer :is(span, br) {
   color: transparent; position: absolute; white-space: pre;
   cursor: text; transform-origin: 0% 0%;
 }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0; --scale-x: 1; --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent { display: contents; }
 /* Fixed rather than themed: the rendered page under this layer is white in both
    themes, so a selection wash tracking dark-mode --link would wash out on it. */
 .textLayer ::selection { background: rgba(60, 87, 179, 0.28); }
@@ -1240,6 +1278,13 @@ details.marginalia > summary:hover { color: var(--muted); }
 .gp-card.plain .gp-card-title { color: var(--muted); cursor: default; }
 .gp-card-year { font-size: 10.5px; color: var(--faint); }
 .gp-tag { font-family: var(--mono); font-size: 10px; padding: 0 6px; border: 1px solid var(--hair); border-radius: 3px; color: var(--faint); }
+/* Same chip, pressable: the verdict "not in library" becomes the fix when the
+   reference names an arXiv id. Quiet by default — it is an offer, not a call
+   to action — and it borrows the app's busy idiom while the ingestion runs. */
+.gp-add { color: var(--link); border-color: var(--hair-strong); }
+.gp-add:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.gp-add:disabled { color: var(--faint); cursor: default; }
+.gp-add.busy::before { width: 8px; height: 8px; margin-right: 4px; vertical-align: 0; }
 .gp-card-actions { margin-top: 5px; display: flex; gap: 6px; }
 .gp-mini {
   padding: 2px 8px; font-size: 11px; color: var(--muted);
@@ -1821,50 +1866,62 @@ details.marginalia > summary:hover { color: var(--muted); }
 /* ==================================================================
    HIGHLIGHTS (F13) — Read · marks, selection toolbar, pane
    Annotations live beside the PDF, so nothing here draws on the page image:
-   the marks are a translucent layer under the text layer, above the canvas.
-   Each tag borrows one hue from the palette — lavender/periwinkle for a claim,
-   teal for a method, indigo for a result, gold for a question, plum-red for a
-   to-do — carried on a single --hl-hue so the mark, the chip and the toolbar
-   button all agree without repeating the mapping three times.
-   ================================================================== */
-.hl-mark, .hl-chip, .hl-tag { --hl-hue: var(--accent); }
-:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="method"] { --hl-hue: var(--jump); }
-:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="result"] { --hl-hue: var(--link); }
-:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="question"] { --hl-hue: var(--warn); }
-:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="todo"] { --hl-hue: var(--bad); }
+   the marks are a layer under the text layer, above the canvas.
 
-/* Under the text layer (z-index 2) so the glyphs stay legible, above the
-   canvas so the wash reads as ink on the page. Never a click target: the text
-   underneath still has to be selectable. */
-.highlightLayer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+   The marks deliberately do NOT use the app palette. A highlighter is a
+   physical object with five well-known colours, and a reader recognises them
+   without a legend: yellow for a claim, green for a method, blue for a result,
+   orange for a question, pink for a to-do. They are painted with
+   `mix-blend-mode: multiply` on a page that is white in both themes, which is
+   what a real marker does to paper — the ink underneath goes nowhere, so the
+   passage stays as readable as the rest of the page.
+   ================================================================== */
+.hl-mark, .hl-chip, .hl-tag { --hl-ink: #ffe75e; }               /* claim — yellow */
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="method"] { --hl-ink: #a9ef7a; }   /* green */
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="result"] { --hl-ink: #8fd6ff; }   /* blue */
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="question"] { --hl-ink: #ffbe6b; } /* orange */
+:is(.hl-mark, .hl-chip, .hl-tag)[data-tag="todo"] { --hl-ink: #ff9fd0; }     /* pink */
+
+/* Under the text layer (z-index 2) so the glyphs stay selectable, above the
+   canvas so the marker lands on the page. The blend is on the layer rather
+   than on each rect: a stacking context isolates its children from the
+   backdrop, so a rect blended in here would find nothing behind it.
+   Never a click target — the text underneath still has to be selectable. */
+.highlightLayer {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  mix-blend-mode: multiply;
+}
 .hl-rect {
   position: absolute;
   border-radius: 2px;
-  /* The rendered page stays white in both themes, so the wash is mixed against
-     the hue itself rather than a theme surface. Light enough to read through. */
-  background: color-mix(in srgb, var(--hl-hue) 26%, transparent);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--hl-hue) 55%, transparent);
-}
-@media (prefers-color-scheme: dark) {
-  /* Dark-mode inks are lighter, so they need more of themselves on white. */
-  .hl-rect { background: color-mix(in srgb, var(--hl-hue) 34%, transparent); }
+  background: var(--hl-ink);
+  /* The heavier edge a marker leaves where the nib is dragged. */
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--hl-ink) 80%, #000);
 }
 
 /* Floating over everything, pinned to viewport coordinates — it retires on
    scroll rather than trying to follow the page. */
 .hl-bar {
   position: fixed; z-index: 60;
-  display: flex; gap: 4px; padding: 5px;
+  display: flex; gap: 2px; padding: 5px;
   border: 1px solid var(--hair-strong); border-radius: 999px;
   background: var(--card); box-shadow: var(--shadow-float);
 }
+/* A swatch of the marker plus its name. The colours belong on the white page,
+   not on a dark toolbar, so the chrome carries the hue as a nib rather than as
+   a fill — legible in both themes, and the same idiom in the pane. */
 .hl-tag {
-  padding: 3px 10px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 11px 3px 8px; border-radius: 999px;
   font-size: 11.5px; letter-spacing: 0.01em; color: var(--ink);
-  background: color-mix(in srgb, var(--hl-hue) 14%, transparent);
   transition: background-color var(--dur-1) var(--ease-out);
 }
-.hl-tag:hover { background: color-mix(in srgb, var(--hl-hue) 30%, transparent); }
+.hl-tag::before {
+  content: ""; flex: none; width: 9px; height: 9px;
+  border-radius: 2px; background: var(--hl-ink);
+}
+.hl-tag:hover { background: var(--tint-strong); }
+.hl-tag[aria-current="true"] { background: var(--tint-strong); }
 
 /* The pane is the outline's twin — same column, same chrome — so a reader who
    knows one knows the other. */
@@ -1872,16 +1929,27 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hl-item-wrap { position: relative; display: flex; align-items: flex-start; }
 .hl-row {
   flex: 1; min-width: 0;
-  display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 7px;
-  padding: 6px 4px 6px 12px; text-align: left;
+  display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 7px;
+  padding: 6px 4px 6px 7px; text-align: left;
   font-size: 12px; line-height: 1.4; color: var(--ink);
 }
 .hl-row:hover { background: var(--tint); }
+/* Also the affordance for re-tagging: pressing it opens the five markers under
+   the row. */
 .hl-chip {
-  padding: 1px 7px; border-radius: 999px;
+  flex: none; margin: 7px 0 0 12px;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 7px 2px 5px; border-radius: 999px;
   font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em;
-  color: var(--ink); background: color-mix(in srgb, var(--hl-hue) 22%, transparent);
+  color: var(--muted); background: var(--well);
+  transition: background-color var(--dur-1) var(--ease-out);
 }
+.hl-chip::before {
+  content: ""; flex: none; width: 8px; height: 8px;
+  border-radius: 2px; background: var(--hl-ink);
+}
+.hl-chip:hover, .hl-chip[aria-expanded="true"] { color: var(--ink); background: var(--tint-strong); }
+.hl-tagpick { display: flex; flex-wrap: wrap; gap: 2px; margin: 2px 4px 4px 10px; }
 /* Two lines of the passage: enough to recognise it, never enough to retype the
    paragraph into the sidebar. */
 .hl-quote {
@@ -1890,21 +1958,21 @@ details.marginalia > summary:hover { color: var(--muted); }
 }
 .hl-page { font-size: 10.5px; color: var(--faint); }
 /* Cheap to remake, so the delete is one quiet click with a toast after it —
-   no confirm, no undo window. Visible on hover, and always to the keyboard. */
+   no confirm, no undo window. Present on every row rather than on hover: an
+   affordance nobody can see is not one. */
 .hl-del {
   flex: none; align-self: center; width: 20px; height: 20px; margin-right: 6px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 50%; font-size: 13px; line-height: 1; color: var(--faint);
-  opacity: 0;
+  transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
-.hl-item-wrap:hover .hl-del, .hl-del:focus-visible { opacity: 1; }
-.hl-del:hover { color: var(--bad); background: var(--tint-strong); }
+.hl-del:hover, .hl-del:focus-visible { color: var(--bad); background: var(--tint-strong); }
 /* A quote the page no longer contains. The row still jumps to the page it was
    made on — it just cannot be shown there. */
 .hl-item-wrap[data-orphan="true"] .hl-quote { color: var(--faint); font-style: italic; }
-.hl-item-wrap[data-orphan="true"] .hl-chip { background: var(--well); color: var(--faint); }
+.hl-item-wrap[data-orphan="true"] .hl-chip::before { filter: grayscale(1); opacity: 0.6; }
 @media (prefers-reduced-motion: reduce) {
-  .hl-tag { transition: none; }
+  .hl-tag, .hl-chip, .hl-del { transition: none; }
 }
 
 /* =====================================================================
@@ -1919,7 +1987,6 @@ details.marginalia > summary:hover { color: var(--muted); }
 .hl-item-main { display: flex; align-items: flex-start; }
 .note-list { padding: 2px 0 6px; border-bottom: 1px solid var(--hair); margin-bottom: 4px; }
 .note-item { position: relative; display: flex; align-items: flex-start; }
-.note-item:hover .hl-del, .note-item .hl-del:focus-visible { opacity: 1; }
 
 /* A saved note. Quiet enough to read past, warm enough to be recognisably a
    human sentence rather than another field of metadata. */

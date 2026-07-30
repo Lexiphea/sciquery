@@ -12,6 +12,8 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 from tests.test_api import ApiWorld, _read_sse, _write_pdf, api_world  # noqa: F401, F811
+from tests.test_digest import DigestWorld
+from tests.test_digest import world as digest_world  # noqa: F401
 
 import sciquery.api.routes.ingest as ingest_routes
 from sciquery.api.container import AppState
@@ -1438,3 +1440,72 @@ def test_chunk_rows_metadata_only_paper_is_single_chunk(api_world: ApiWorld) -> 
     rows = _chunk_rows(parsed, "paper-x", api_world.state)
     assert len(rows) == 1
     assert rows[0].section_name == "Metadata"
+
+
+# ------------------------------------------------------- POST /ingest/arxiv
+#
+# The single-paper counterpart to /ingest/source's batch job, used by the graph
+# panel to pull in a reference the corpus cites but does not hold. It runs the
+# same job path a digest accept runs, so it borrows that suite's mocked arXiv
+# adapter rather than a second stub of its own.
+
+
+def test_ingest_arxiv_adds_the_paper_and_reports_it_created(digest_world: DigestWorld) -> None:
+    response = digest_world.client.post("/ingest/arxiv", json={"arxiv_id": "2401.00003"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["created"] is True
+    assert body["arxiv_id"] == "2401.00003"
+    with digest_world.session_factory() as session:
+        paper = session.get(Paper, body["paper_id"])
+        assert paper is not None
+        assert paper.arxiv_id_key == "2401.00003"
+
+
+@pytest.mark.parametrize("value", ["arXiv:2401.00003v2", "https://arxiv.org/abs/2401.00003"])
+def test_ingest_arxiv_accepts_the_forms_a_reference_list_writes(
+    digest_world: DigestWorld, value: str
+) -> None:
+    """A citation row carries prose, not a normalized id."""
+    response = digest_world.client.post("/ingest/arxiv", json={"arxiv_id": value})
+
+    assert response.status_code == 200
+    assert response.json()["arxiv_id"] == "2401.00003"
+
+
+def test_ingest_arxiv_is_idempotent_and_never_fetches_twice(digest_world: DigestWorld) -> None:
+    first = digest_world.client.post("/ingest/arxiv", json={"arxiv_id": "2401.00003"}).json()
+    requests_after_first = len(digest_world.adapter.requests)
+
+    second = digest_world.client.post("/ingest/arxiv", json={"arxiv_id": "2401.00003"})
+
+    assert second.status_code == 200
+    assert second.json() == {
+        "paper_id": first["paper_id"],
+        "arxiv_id": "2401.00003",
+        "created": False,
+    }
+    assert len(digest_world.adapter.requests) == requests_after_first
+
+
+def test_ingest_arxiv_rejects_a_value_that_is_not_an_arxiv_id(digest_world: DigestWorld) -> None:
+    """No fetch is attempted for something that was never an identifier."""
+    response = digest_world.client.post("/ingest/arxiv", json={"arxiv_id": "see reference [4]"})
+
+    assert response.status_code == 422
+    assert not digest_world.adapter.requests
+
+
+def test_ingest_arxiv_reports_a_failed_ingestion_rather_than_a_paper_id(
+    digest_world: DigestWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure is the job's verdict. A 200 here would hand back a paper the
+    caller cannot open, and the graph panel would call it "in library"."""
+    monkeypatch.setattr(ingest_routes, "ingest_accepted", lambda _state, _arxiv_id: None)
+
+    response = digest_world.client.post("/ingest/arxiv", json={"arxiv_id": "2401.00003"})
+
+    assert response.status_code == 502
+    with digest_world.session_factory() as session:
+        assert session.scalar(select(Paper).where(Paper.arxiv_id_key == "2401.00003")) is None
