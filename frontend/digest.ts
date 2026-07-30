@@ -7,6 +7,7 @@
 // it is the same kind of surface: one thing at a time, over the whole app.
 
 import { api } from "./api.js";
+import { emit } from "./bus.js";
 import { $, authorsLine, busyLine, el, esc, scrim, statusLine, toast } from "./dom.js";
 
 interface DigestItem {
@@ -132,6 +133,9 @@ function setBadge(pending: number): void {
 function row(item: DigestItem): HTMLElement {
   const node = el('<article class="dg-row"></article>');
   node.dataset.id = item.id;
+  // A queue read back after a reload can already hold verdicts; an accepted one
+  // arrives settled rather than offering the decision a second time.
+  if (item.status === "accepted") node.classList.add("accepted");
   node.appendChild(
     el(
       '<a class="dg-title" href="https://arxiv.org/abs/' +
@@ -151,7 +155,7 @@ function row(item: DigestItem): HTMLElement {
       el('<details class="dg-abstract"><summary>Abstract</summary><p>' + esc(abstract) + "</p></details>"),
     );
   }
-  node.appendChild(verdicts(item));
+  node.appendChild(item.status === "accepted" ? added(item.paper_id) : verdicts(item));
   return node;
 }
 
@@ -188,6 +192,20 @@ function verdicts(item: DigestItem): HTMLElement {
   return wrap;
 }
 
+// The settled state of an accepted row. Ingestion gives back a paper id, so the
+// note can also be a way in: the panel steps aside and the reader takes over.
+function added(paperId: string | null | undefined): HTMLElement {
+  const note = el('<div class="dg-added"><span>added to library</span></div>');
+  if (!paperId) return note;
+  const open = el<HTMLButtonElement>('<button type="button" class="dg-open">open in reader</button>');
+  open.addEventListener("click", () => {
+    closePanel();
+    emit("open-reader", paperId);
+  });
+  note.appendChild(open);
+  return note;
+}
+
 // Accepting runs a real ingestion (metadata, PDF, parse, index), so the button
 // carries the busy idiom and both verdicts lock while it does.
 async function decide(
@@ -204,8 +222,9 @@ async function decide(
     pressed.classList.add("busy");
     pressed.textContent = "Adding…";
   }
+  let decided: DigestItem;
   try {
-    await api<DigestItem>("/digest/" + encodeURIComponent(item.id) + "/" + verdict, { method: "POST" });
+    decided = await api<DigestItem>("/digest/" + encodeURIComponent(item.id) + "/" + verdict, { method: "POST" });
   } catch (error: unknown) {
     pressed.classList.remove("busy");
     pressed.textContent = label;
@@ -214,17 +233,17 @@ async function decide(
     statusLine($("digest-status"), error instanceof Error ? error.message : String(error), "error");
     return;
   }
-  settle(item, verdict);
+  settle(item, verdict, decided.paper_id);
 }
 
 // A decided row does not vanish mid-review: accepted rows keep their place with
 // a quiet note, dismissed ones step out and let the queue close up.
-function settle(item: DigestItem, verdict: "accept" | "dismiss"): void {
+function settle(item: DigestItem, verdict: "accept" | "dismiss", paperId?: string | null): void {
   const node = list().querySelector<HTMLElement>('.dg-row[data-id="' + item.id + '"]');
   if (!node) return;
   if (verdict === "accept") {
     node.classList.add("accepted");
-    node.querySelector(".dg-actions")?.replaceWith(el('<div class="dg-added">added to library</div>'));
+    node.querySelector(".dg-actions")?.replaceWith(added(paperId));
   } else {
     node.remove();
     toast("Dismissed — later fetches will skip it.");
