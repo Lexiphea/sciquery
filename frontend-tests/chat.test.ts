@@ -107,6 +107,9 @@ async function openChat() {
   read.init();
   await read.activate();
   await vi.waitFor(() => expect(document.querySelector("#reader-title")?.textContent).toBe("Typed PDF"));
+  // The panel ships in its own chunk; its transcript container landing in the
+  // log is the signal that the dynamic import resolved and the form is wired.
+  await vi.waitFor(() => expect(document.querySelector("#chat-log .chat-turns")).not.toBeNull());
   return read;
 }
 
