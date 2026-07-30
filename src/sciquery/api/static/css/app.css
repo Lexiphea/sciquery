@@ -166,6 +166,19 @@ main { flex: 1; min-height: 0; display: flex; }
 .btn.ghost { border-color: var(--hair-strong); color: var(--ink); background: transparent; }
 .btn.ghost:hover { border-color: var(--faint); background: var(--well); }
 .btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+/* Ask and Search each show their own busy state, so one running flow never
+   makes the other look unavailable. */
+.btn.busy { opacity: 0.7; }
+.btn.busy::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px;
+  border: 1.5px solid color-mix(in srgb, currentcolor 30%, transparent); border-top-color: currentcolor;
+  border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+.quiet-cancel {
+  margin-left: 10px; font-family: var(--mono); font-size: 11px; color: var(--faint);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.quiet-cancel:hover { color: var(--accent); }
 
 .tool-btn {
   display: inline-flex; align-items: center; justify-content: center;
@@ -213,19 +226,29 @@ select { cursor: pointer; }
 .dropzone.dragging strong, .dropzone:hover strong { color: var(--accent); }
 .dropzone.uploading { cursor: wait; opacity: 0.6; }
 
-/* Ingestion progress: the fill width is driven per stage from upload.ts. */
-.progress {
-  margin-top: 6px; height: 3px; overflow: hidden;
-  background: var(--hair); border-radius: 2px;
+/* Ingestion progress: one line per real SSE stage from upload.ts. States change
+   only on a server event — the shimmer on the active stage says "working", it
+   does not stand in for a percentage. */
+.stage-list { margin-top: 7px; display: flex; flex-direction: column; gap: 1px; }
+.stage {
+  display: flex; align-items: baseline; gap: 6px;
+  font-family: var(--mono); font-size: 11px; line-height: 1.55; color: var(--faint);
 }
-.progress-fill {
-  display: block; width: 5%; height: 100%; border-radius: 2px;
-  background-color: var(--accent);
-  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-ink) 55%, transparent), transparent);
-  background-size: 45% 100%; background-repeat: no-repeat;
-  animation: progress-sheen 1.5s ease-in-out infinite;
+.stage .stage-mark { flex: none; width: 8px; text-align: center; }
+.stage[data-state="active"] { color: var(--ink); }
+.stage[data-state="active"] .stage-mark { color: var(--accent); }
+.stage[data-state="active"] .stage-name {
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 18%, transparent), transparent);
+  background-size: 55% 100%; background-repeat: no-repeat;
+  animation: stage-shimmer 1.6s ease-in-out infinite;
 }
-@keyframes progress-sheen { from { background-position: -45% 0; } to { background-position: 145% 0; } }
+.stage[data-state="done"] { color: var(--muted); }
+.stage[data-state="done"] .stage-mark { color: var(--ok); }
+.stage[data-state="skipped"] .stage-name { text-decoration: line-through; }
+.stage[data-state="failed"] { color: var(--bad); }
+.stage .stage-detail { color: var(--muted); }
+.stage .stage-detail::before { content: "— "; }
+@keyframes stage-shimmer { from { background-position: -55% 0; } to { background-position: 155% 0; } }
 
 details.fold { margin-top: 12px; }
 details.fold > summary {
@@ -724,8 +747,24 @@ details.marginalia > summary:hover { color: var(--muted); }
 .result-row .r-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .result-row .r-title { font-family: var(--serif); font-size: 15px; line-height: 1.35; color: var(--link); cursor: pointer; text-align: left; }
 .result-row .r-title:hover { text-decoration: underline; }
+/* A paper id standing in for a title the server could not give us. Mono, so it
+   never reads as the paper's real title. */
+.result-row .r-title.raw-id { font-family: var(--mono); font-size: 12.5px; }
 .result-row .r-score { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); }
 .result-row .r-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.result-row .r-sub .r-note { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+/* Placeholder for a title still in flight. */
+.skeleton-line {
+  display: block; width: 16em; max-width: 100%; height: 0.72em; border-radius: 2px;
+  background: var(--hair);
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--paper) 75%, transparent), transparent);
+  background-size: 45% 100%; background-repeat: no-repeat;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer { from { background-position: -45% 0; } to { background-position: 145% 0; } }
+
+.degrade-note { margin: 2px 0 8px; font-size: 11px; color: var(--warn); }
 .result-row .r-snippet {
   margin: 6px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -1063,7 +1102,9 @@ details.marginalia > summary:hover { color: var(--muted); }
   .gnode, .gnode circle, .gnode text, .glink, .cluster-hull, .hull-labels .hlab,
   .conf-hist-bar, .cl-chip, .tray-chevron, .gp-card-expand .chev { transition: none; }
   .worklog-line .cursor::after { animation: none; width: auto; }
-  .spinner { animation-duration: 1.6s; }
-  .progress-fill { background-image: none; animation: none; transition: none; }
+  .spinner, .btn.busy::before { animation-duration: 1.6s; }
+  /* No shimmer: the active stage stays legible through its mark and colour, and
+     a still skeleton still reads as "not here yet". */
+  .stage[data-state="active"] .stage-name, .skeleton-line { background-image: none; animation: none; }
   .pdf-page.flash, .source-row.flash { animation: none; }
 }

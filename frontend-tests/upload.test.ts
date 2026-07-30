@@ -34,6 +34,13 @@ const STAGE_EVENTS = ["parsing", "metadata", "enriching", "storing", "indexing"]
   (stage) => `event: stage\ndata: {"stage":"${stage}"}\n\n`,
 );
 
+function stageState(stage: string): string | undefined {
+  return document.querySelector<HTMLElement>(`.stage[data-stage="${stage}"]`)?.dataset.state;
+}
+function checklist(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".stage-list");
+}
+
 describe("PDF upload", () => {
   it("rejects a non-PDF before contacting the server", async () => {
     const fetchMock = vi.fn();
@@ -67,7 +74,7 @@ describe("PDF upload", () => {
     expect(input.disabled).toBe(false);
   });
 
-  it("shows each ingestion stage on the status line and the progress bar", async () => {
+  it("moves the stage checklist only on real stage events", async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -75,8 +82,10 @@ describe("PDF upload", () => {
     const encoder = new TextEncoder();
     const body = new ReadableStream({
       async start(controller) {
-        for (const block of STAGE_EVENTS.slice(0, 3)) controller.enqueue(encoder.encode(block));
+        for (const block of STAGE_EVENTS.slice(0, 2)) controller.enqueue(encoder.encode(block));
         await held;
+        // The server skipped `enriching`; `storing` is the next event it sends.
+        controller.enqueue(encoder.encode(STAGE_EVENTS[3]));
         controller.enqueue(encoder.encode('event: result\ndata: {"paper_id":"paper-1","chunks":3}\n\n'));
         controller.close();
       },
@@ -86,14 +95,47 @@ describe("PDF upload", () => {
     choose(input, new File(["%PDF"], "study.pdf", { type: "application/pdf" }));
 
     expect(status.textContent).toBe("Uploading study.pdf…");
-    await vi.waitFor(() => expect(status.textContent).toBe("Fetching metadata…"));
-    const bar = document.querySelector(".progress");
-    expect(bar?.getAttribute("role")).toBe("progressbar");
-    expect(bar?.getAttribute("aria-valuenow")).toBe("68");
-    expect(bar?.querySelector<HTMLElement>(".progress-fill")?.style.width).toBe("76%");
+    await vi.waitFor(() => expect(stageState("metadata")).toBe("active"));
+    expect(stageState("parsing")).toBe("done");
+    expect(stageState("enriching")).toBe("pending");
+    expect(checklist()?.getAttribute("role")).toBe("progressbar");
+    expect(checklist()?.getAttribute("aria-valuemax")).toBe("5");
+    expect(checklist()?.getAttribute("aria-valuenow")).toBe("1");
+
+    // Nothing may creep forward while the server is silent.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(checklist()?.getAttribute("aria-valuenow")).toBe("1");
+    expect(stageState("metadata")).toBe("active");
 
     release();
     await vi.waitFor(() => expect(status.textContent).toBe("Added study.pdf · 3 searchable chunks"));
+    expect(stageState("enriching")).toBe("skipped");
+    expect(stageState("storing")).toBe("done");
+    expect(stageState("indexing")).toBe("skipped");
+    expect(checklist()?.getAttribute("aria-valuenow")).toBe("3");
+  });
+
+  it("shows a failed stage inline on the checklist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          sseResponse([
+            ...STAGE_EVENTS.slice(0, 2),
+            'event: error\ndata: {"detail":"Ingestion failed while processing the PDF"}\n\n',
+          ]),
+        ),
+    );
+    const { input, status } = setup();
+    choose(input, new File(["%PDF"], "study.pdf", { type: "application/pdf" }));
+
+    await vi.waitFor(() => expect(status.className).toContain("error"));
+    expect(stageState("metadata")).toBe("failed");
+    expect(stageState("parsing")).toBe("done");
+    expect(stageState("storing")).toBe("pending");
+    const failed = document.querySelector<HTMLElement>('.stage[data-stage="metadata"] .stage-detail');
+    expect(failed?.textContent).toBe("Ingestion failed while processing the PDF");
   });
 
   it("surfaces a mid-pipeline error event and still re-enables the dropzone", async () => {
@@ -129,6 +171,8 @@ describe("PDF upload", () => {
 
     await vi.waitFor(() => expect(status.textContent).toBe("Upload failed: Uploaded file must be a PDF"));
     expect(status.className).toContain("error");
+    // No stage ever started, so there is nothing honest for the checklist to show.
+    expect(checklist()).toBeNull();
     expect(zone.hasAttribute("aria-busy")).toBe(false);
     expect(input.disabled).toBe(false);
   });
