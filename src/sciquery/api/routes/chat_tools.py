@@ -170,12 +170,12 @@ def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[
 def _comparison_roster(state: AppState) -> list[str] | None:
     """The papers the open turn is allowed to reach, or None when unrestricted.
 
-    A comparison conversation declares a closed scope, and until now only the
-    system prompt said so -- these tools take any ``paper_id``, so a model that
+    A comparison conversation declares a closed scope, and the system prompt
+    alone cannot hold it: these tools take any ``paper_id``, so a model that
     ignored the instruction could pull out-of-scope passages into the answer.
 
-    The turn is recoverable because the per-turn source registry is activated
-    under the pi lock with the conversation's own id as its token (see
+    The conversation is recoverable because the per-turn source registry is
+    activated under the pi lock with the conversation's own id as its token (see
     ``conversation_chat_events``), so the active token *is* the conversation id.
     Ad-hoc chat activates a random token that matches no conversation, and a
     focused or corpus conversation has no roster: both come back None.

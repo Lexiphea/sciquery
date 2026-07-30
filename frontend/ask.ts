@@ -370,8 +370,8 @@ function isAskMode(value: string | undefined): value is AskMode {
 }
 function rememberedMode(): AskMode {
   try {
-    const stored = localStorage.getItem(MODE_KEY);
-    if (isAskMode(stored ?? undefined)) return stored as AskMode;
+    const stored = localStorage.getItem(MODE_KEY) ?? undefined;
+    if (isAskMode(stored)) return stored;
   } catch {
     /* private mode */
   }
@@ -1081,12 +1081,11 @@ interface PaperGroup {
   paperId: string;
   hits: PassageHit[];
 }
-// Several passages from one paper are one paper in the ranking, not several: the
-// list used to show them as near-identical rows. Grouping is adjacency-only, so
-// the ranking order survives — a paper that lands at rank 1 and again at rank 7
-// keeps both positions. Two adjacent hits that would render identically (same
-// paper, same readable text — including two unreadable fragments) are the same
-// row twice, and collapse into one.
+// Several passages from one paper are one paper in the ranking, not several.
+// Grouping is adjacency-only, so the ranking order survives — a paper that lands
+// at rank 1 and again at rank 7 keeps both positions. Two adjacent hits that
+// would render identically (same paper, same readable text — including two
+// unreadable fragments) are the same row twice, and collapse into one.
 function groupPassages(results: SearchResult[]): PaperGroup[] {
   const groups: PaperGroup[] = [];
   let previous: string | null = null;

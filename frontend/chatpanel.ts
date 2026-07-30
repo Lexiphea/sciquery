@@ -386,8 +386,8 @@ export class ChatPanel {
         controller: null,
         conversationId: null, // active persistent conversation, if any
         conversations: [], // this scope's conversations, newest first
-        hydrated: false, // has the transcript been fetched for this scope?
-        hydration: null, // in-flight hydrate promise
+        hydrated: false,
+        hydration: null,
       };
       this.chats.set(key, st);
     }

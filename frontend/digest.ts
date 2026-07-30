@@ -220,7 +220,7 @@ async function decide(
 // A decided row does not vanish mid-review: accepted rows keep their place with
 // a quiet note, dismissed ones step out and let the queue close up.
 function settle(item: DigestItem, verdict: "accept" | "dismiss"): void {
-  const node = list().querySelector<HTMLElement>('.dg-row[data-id="' + cssEscape(item.id) + '"]');
+  const node = list().querySelector<HTMLElement>('.dg-row[data-id="' + item.id + '"]');
   if (!node) return;
   if (verdict === "accept") {
     node.classList.add("accepted");
@@ -232,10 +232,6 @@ function settle(item: DigestItem, verdict: "accept" | "dismiss"): void {
   const remaining = list().querySelectorAll(".dg-row:not(.accepted)").length;
   setBadge(remaining);
   if (!list().querySelector(".dg-row")) list().replaceChildren(emptyState());
-}
-
-function cssEscape(value: string): string {
-  return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/"/g, '\\"');
 }
 
 // =====================================================================
