@@ -74,6 +74,7 @@ interface TabDefinition {
   label: string;
   rows: PanelRow[];
   cite?: boolean;
+  failed?: boolean; // the fetch behind this tab errored — not "nothing to show"
   empty: string;
 }
 interface CitationRecord {
@@ -247,6 +248,7 @@ function initGraph() {
   // not drown under edges and node labels.
   G.hullLabelG = G.zoomLayer.append("g").attr("class", "hull-labels k-mid");
   resize();
+  trackToolbarHeight();
   G.sim = d3
     .forceSimulation<GraphNode>()
     .force(
@@ -335,6 +337,20 @@ function forceCluster(strength: number): D3.Force<GraphNode, GraphLink> {
   };
   return force;
 }
+// The truncation pill hangs just below the toolbar, which wraps to two or three
+// rows on a narrow stage — publish the toolbar's measured height so CSS can
+// place the pill under it instead of assuming a single row.
+function trackToolbarHeight() {
+  const stage = $("graph-stage");
+  const bar = document.querySelector<HTMLElement>(".graph-toolbar");
+  if (!bar) return;
+  const sync = () => {
+    stage.style.setProperty("--gt-h", bar.offsetHeight + "px");
+  };
+  sync();
+  if (typeof ResizeObserver === "function") new ResizeObserver(sync).observe(bar);
+  else window.addEventListener("resize", debounce(sync, 200));
+}
 function resize() {
   const r = $("graph-stage").getBoundingClientRect();
   if (r.width > 0) {
@@ -347,11 +363,20 @@ function resize() {
     G.sim.force("y", d3.forceY(G.h / 2).strength(0.05));
   }
 }
+// How far the fit may zoom *in*. A corpus-sized slice stops just above K_LOW
+// so the default framing reads as clusters + hubs rather than a wall of
+// labels; a small seeded neighbourhood has no wall to avoid, and under that cap
+// it sat as a speck in the middle of an empty stage — so sparse layouts are
+// allowed to fill the frame and name their nodes.
+function fitCap(n: number) {
+  if (n <= 12) return 2.2;
+  if (n <= 18) return 1.7;
+  if (n <= 45) return 1.15;
+  return 0.9;
+}
 // Frame the whole layout inside the (panel-aware) stage. Builds an absolute
 // transform from settled node positions — never composes with the current one,
-// so repeated reseeds can't drift the view. Cap the zoom-in at overview
-// altitude (just above K_LOW) so the default framing reads as clusters +
-// hubs, never a wall of labels — and a tiny graph can't balloon.
+// so repeated reseeds can't drift the view.
 function zoomToFit(padding = 48) {
   if (!G.active.length || !G.svg || !G.zoom) return;
   let minX = Infinity,
@@ -371,7 +396,7 @@ function zoomToFit(padding = 48) {
     bh = Math.max(1, maxY - minY);
   const availW = Math.max(1, G.w - padding * 2),
     availH = Math.max(1, G.h - padding * 2);
-  let k = Math.min(availW / bw, availH / bh, 0.9);
+  let k = Math.min(availW / bw, availH / bh, fitCap(G.active.length));
   k = Math.max(SCALE_EXTENT[0], Math.min(SCALE_EXTENT[1], k));
   const cx = (minX + maxX) / 2,
     cy = (minY + maxY) / 2;
@@ -761,21 +786,24 @@ function drawHulls() {
     .merge(sel);
   if (fullGeometry) pathSel.attr("d", (d: HullFrame & { hull: [number, number][] }) => HULL_LINE(d.hull));
   // Hull labels: cluster terms + paper count, rendered near the centroid.
-  // Text and dim state are static per hull-set/emphasis-state, so they're
-  // only (re)bound on enter or a full-geometry pass — never every tick.
+  // Text and dim state are static per hull-set/emphasis-state, so they're only
+  // (re)bound on a full-geometry pass — never every tick. They can't be
+  // enter-only: the data key is the cluster id, which survives a reseed while
+  // its terms and member count change, so an update-selection hull would keep
+  // the previous slice's label.
   const lab = G.hullLabelG.selectAll<SVGGElement, HullFrame>("g.hlab").data(hulls, (d: HullFrame) => d.cluster);
   lab.exit().remove();
   const le = lab.enter().append("g").attr("class", "hlab");
-  le.append("text")
-    .attr("class", "hull-label terms")
-    .text((d: HullFrame) => G.clusterLabelMap.get(d.cluster) || "");
-  le.append("text")
-    .attr("class", "hull-label count")
-    .attr("dy", "1.2em")
-    .text((d: HullFrame) => d.n + " paper" + (d.n === 1 ? "" : "s"));
+  // --hl carries the cluster hue to the label ink (dark mode tints hull labels
+  // with it so they read apart from the neutral node labels).
+  le.style("--hl", (d: HullFrame) => "var(--cluster-" + clIdx(d.cluster) + ")");
+  le.append("text").attr("class", "hull-label terms");
+  le.append("text").attr("class", "hull-label count").attr("dy", "1.2em");
   const merged = le.merge(lab);
   merged.attr("transform", (d: HullFrame) => "translate(" + d.cx + "," + d.cy + ")");
   if (fullGeometry) {
+    merged.select("text.terms").text((d: HullFrame) => G.clusterLabelMap.get(d.cluster) || "");
+    merged.select("text.count").text((d: HullFrame) => d.n + " paper" + (d.n === 1 ? "" : "s"));
     // Keep dim state in sync with the current cluster hover/isolate.
     const hv = G.isolateCluster != null ? G.isolateCluster : G.hoverCluster;
     merged.classed("dim", (d: HullFrame) => hv != null && d.cluster !== hv);
@@ -868,6 +896,18 @@ function updateAltitude(fromZoom = false) {
   }
   cands.sort((a: GraphNode, b: GraphNode) => labPrio(a) - labPrio(b) || (a.__labRank || 0) - (b.__labRank || 0));
   const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+  // Below K_HIGH the hull labels carry the overview reading, so they own their
+  // patch of screen: seed the occupancy list with them and node labels yield
+  // instead of striking through them. Above it they are faint tags and don't.
+  if (k < K_HIGH) {
+    const hfs = k < K_LOW ? 16 : 13;
+    for (const h of hullFrame) {
+      const chars = (G.clusterLabelMap.get(h.cluster) || "").length;
+      if (!chars) continue;
+      const w = chars * LABEL_EM * hfs;
+      placed.push({ x: t.applyX(h.cx) - w / 2, y: t.applyY(h.cy) - hfs, w, h: hfs * 2.6 });
+    }
+  }
   const vis = new Set<string>();
   for (const d of cands) {
     const w = (d.__labChars || 12) * LABEL_EM * LABEL_FS;
@@ -1023,16 +1063,21 @@ async function populatePanel(node: GraphNode) {
     '<div class="gp-tabs" role="tablist"></div>' +
     '<div class="gp-body"></div>';
   panel.querySelector<HTMLElement>(".gp-close")!.addEventListener("click", closePanel);
-  const [paper, citations, citedBy, neighbors] = await Promise.all([
-    api<PaperDetail>("/papers/" + encodeURIComponent(paperId)).catch(() => null),
-    api<CitationRecord[]>("/papers/" + encodeURIComponent(paperId) + "/citations").catch(() => []),
-    api<CitedByRecord[]>("/papers/" + encodeURIComponent(paperId) + "/cited-by").catch(() => []),
-    api<NeighborRecord[]>(
-      "/papers/" + encodeURIComponent(paperId) + "/neighbors?edge_types=SEMANTICALLY_SIMILAR_TO",
-    ).catch(() => null),
+  const retry = () => {
+    populatePanel(node);
+  };
+  // allSettled, not Promise.all with per-call .catch fallbacks: an empty tab and
+  // a tab whose fetch failed have to read differently (see renderTabs).
+  const [paperRes, citesRes, citedByRes, neighborsRes] = await Promise.allSettled([
+    api<PaperDetail>("/papers/" + encodeURIComponent(paperId)),
+    api<CitationRecord[]>("/papers/" + encodeURIComponent(paperId) + "/citations"),
+    api<CitedByRecord[]>("/papers/" + encodeURIComponent(paperId) + "/cited-by"),
+    api<NeighborRecord[]>("/papers/" + encodeURIComponent(paperId) + "/neighbors?edge_types=SEMANTICALLY_SIMILAR_TO"),
   ]);
   if (G.selected !== paperId || panel.hidden) return;
-  // Sub-line: authors · year.
+  const paper = paperRes.status === "fulfilled" ? paperRes.value : null;
+  const neighbors = neighborsRes.status === "fulfilled" ? neighborsRes.value : null;
+  // Sub-line: authors · year, or the failure if the record never arrived.
   const sub = panel.querySelector<HTMLElement>(".gp-sub")!;
   const bits: string[] = [];
   if (paper) {
@@ -1040,19 +1085,36 @@ async function populatePanel(node: GraphNode) {
     if (who) bits.push(esc(who));
   }
   if ((paper && paper.year) || node.year) bits.push(esc((paper && paper.year) || node.year));
-  sub.innerHTML = bits.join(" · ") || "&nbsp;";
+  if (paperRes.status === "rejected") {
+    sub.textContent = "";
+    sub.appendChild(failNote(retry));
+  } else {
+    sub.innerHTML = bits.join(" · ") || "&nbsp;";
+  }
   // Build the three lists, keeping only rows with a usable title.
-  const cites = ((citations as CitationRecord[] | null) || [])
+  const cites = (citesRes.status === "fulfilled" ? citesRes.value || [] : [])
     .map((c): PanelRow => ({ id: c.cited_paper_id, title: citeTitle(c) || "", year: c.year, ctx: c.context_sentence }))
     .filter((r) => Boolean(r.title));
-  const citedby = ((citedBy as CitedByRecord[] | null) || [])
+  const citedby = (citedByRes.status === "fulfilled" ? citedByRes.value || [] : [])
     .map((c): PanelRow => ({ id: c.citing_paper_id, title: c.citing_title || c.citing_paper_id || "", year: c.year }))
     .filter((r) => Boolean(r.title));
   const similar = similarRows(paperId, neighbors);
+  const citesFailed = citesRes.status === "rejected";
+  const citedByFailed = citedByRes.status === "rejected";
+  // similarRows falls back to the loaded graph edges, so a failed neighbours
+  // fetch is only a failure when that fallback also found nothing.
+  const similarFailed = neighborsRes.status === "rejected" && !similar.length;
   // Count line derived from the same arrays the lists render — never the graph
-  // edge counts, so "0 refs but entries listed" can't happen.
+  // edge counts, so "0 refs but entries listed" can't happen. A failed list
+  // counts as unknown, not zero.
+  const shown = (failed: boolean, n: number) => (failed ? "—" : String(n));
   panel.querySelector<HTMLElement>(".gp-count")!.textContent =
-    cites.length + " cites · " + citedby.length + " cited by · " + similar.length + " similar";
+    shown(citesFailed, cites.length) +
+    " cites · " +
+    shown(citedByFailed, citedby.length) +
+    " cited by · " +
+    shown(similarFailed, similar.length) +
+    " similar";
   const actions = panel.querySelector<HTMLElement>(".gp-actions")!;
   const readBtn = el('<button type="button" class="btn primary">Open in reader</button>');
   readBtn.addEventListener("click", () => emit("open-reader", paperId));
@@ -1060,17 +1122,41 @@ async function populatePanel(node: GraphNode) {
   detailBtn.addEventListener("click", () => openPaperDrawer(paperId));
   actions.appendChild(readBtn);
   actions.appendChild(detailBtn);
-  renderTabs(panel, [
-    {
-      key: "cites",
-      label: "Cites",
-      rows: cites,
-      cite: true,
-      empty: "This paper's references. None resolved into the corpus.",
-    },
-    { key: "citedby", label: "Cited by", rows: citedby, empty: "No corpus paper cites this one yet." },
-    { key: "similar", label: "Similar", rows: similar, empty: "No semantic neighbours in this slice." },
-  ]);
+  renderTabs(
+    panel,
+    [
+      {
+        key: "cites",
+        label: "Cites",
+        rows: cites,
+        cite: true,
+        failed: citesFailed,
+        empty: "This paper's references. None resolved into the corpus.",
+      },
+      {
+        key: "citedby",
+        label: "Cited by",
+        rows: citedby,
+        failed: citedByFailed,
+        empty: "No corpus paper cites this one yet.",
+      },
+      {
+        key: "similar",
+        label: "Similar",
+        rows: similar,
+        failed: similarFailed,
+        empty: "No semantic neighbours in this slice.",
+      },
+    ],
+    retry,
+  );
+}
+// Quiet inline failure state — an empty tab and a broken fetch must not look
+// alike, and the retry saves reopening the node to get another attempt.
+function failNote(retry: () => void) {
+  const note = el('<div class="gp-fail mono">couldn\'t load — <button type="button">retry</button></div>');
+  note.querySelector<HTMLButtonElement>("button")!.addEventListener("click", retry);
+  return note;
 }
 function similarRows(paperId: string, neighbors: NeighborRecord[] | null) {
   let similar: PanelRow[] = [];
@@ -1108,7 +1194,7 @@ function citeTitle(c: CitationRecord): string | null {
   if (s.length > 400 || !/[A-Za-z]{3,}/.test(s)) return null;
   return s.length > 140 ? s.slice(0, 139) + "…" : s;
 }
-function renderTabs(panel: HTMLElement, defs: TabDefinition[]) {
+function renderTabs(panel: HTMLElement, defs: TabDefinition[], retry: () => void) {
   const tabsEl = panel.querySelector<HTMLElement>(".gp-tabs")!;
   const body = panel.querySelector<HTMLElement>(".gp-body")!;
   tabsEl.innerHTML = "";
@@ -1119,14 +1205,16 @@ function renderTabs(panel: HTMLElement, defs: TabDefinition[]) {
       '<button type="button" class="gp-tab" role="tab">' +
         esc(d.label) +
         ' <span class="count mono">' +
-        d.rows.length +
+        (d.failed ? "—" : d.rows.length) +
         "</span></button>",
     );
     btn.addEventListener("click", () => activateTab(d.key));
     tabsEl.appendChild(btn);
     btn.dataset.tab = d.key;
     const sec = el('<div class="gp-tabpanel" role="tabpanel" hidden></div>');
-    if (!d.rows.length) {
+    if (d.failed) {
+      sec.appendChild(failNote(retry));
+    } else if (!d.rows.length) {
       sec.appendChild(el('<div class="gp-none">' + esc(d.empty) + "</div>"));
     } else {
       for (const r of d.rows.slice(0, 40)) sec.appendChild(cardEl(r, !!d.cite));
@@ -1382,6 +1470,11 @@ function wireTypeahead() {
     try {
       papers = await api<GraphNode[]>("/papers?limit=8&query=" + encodeURIComponent(q));
     } catch {
+      // Say so rather than leaving the last query's hits sitting there as if
+      // they still answered what was typed.
+      if (token !== searchToken) return;
+      box.innerHTML = '<div class="sg-empty mono">search unavailable — is the API up?</div>';
+      box.hidden = false;
       return;
     }
     if (token !== searchToken) return;
