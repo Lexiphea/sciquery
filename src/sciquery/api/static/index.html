@@ -103,9 +103,36 @@
     <section id="view-ask" class="view view-ask" hidden>
       <div class="ask-col">
         <h1 class="ask-title">Ask the literature.</h1>
-        <p class="ask-lede">A grounded synthesis across the corpus — every claim traced to a source, or an honest account of why not.</p>
+        <p class="ask-lede" id="ask-lede">A conversation across the whole corpus — it searches as it goes, and every claim carries the paper it came from.</p>
 
-        <form id="ask-form" autocomplete="off">
+        <div class="seg ask-mode-seg" id="ask-mode-seg" role="group" aria-label="Ask mode">
+          <button type="button" data-ask-mode="chat" aria-pressed="true">Chat</button>
+          <button type="button" data-ask-mode="report" aria-pressed="false">Report</button>
+          <button type="button" data-ask-mode="search" aria-pressed="false">Search</button>
+        </div>
+
+        <section class="ask-chat" id="ask-chat" aria-label="Chat across the corpus">
+          <div class="chat-head">
+            <span class="pane-label">Across the corpus</span>
+            <div class="chat-head-tools">
+              <div class="chat-history" id="ask-chat-history-wrap">
+                <button type="button" class="tool-btn" id="ask-chat-history"
+                        aria-haspopup="true" aria-expanded="false" hidden>History</button>
+                <div class="suggest chat-history-menu" id="ask-chat-history-menu" role="menu" hidden></div>
+              </div>
+              <button type="button" class="tool-btn" id="ask-chat-clear"
+                      title="Start a new conversation" hidden>New</button>
+            </div>
+          </div>
+          <div class="chat-log" id="ask-chat-log" aria-live="polite"></div>
+          <form class="chat-form" id="ask-chat-form">
+            <textarea id="ask-chat-input" rows="1" placeholder="Ask across every paper in the corpus…"
+                      aria-label="Ask across the corpus"></textarea>
+            <button type="submit" class="btn primary" id="ask-chat-send">Ask</button>
+          </form>
+        </section>
+
+        <form id="ask-form" autocomplete="off" hidden>
           <div class="ask-box">
             <input id="ask-query" type="search" required
                    placeholder="e.g. How does citation-graph expansion affect retrieval recall?">
@@ -176,38 +203,39 @@
               </div>
             </div>
           </details>
-
-          <details class="fold" id="grow-fold">
-            <summary>Grow the corpus</summary>
-            <div class="fold-body grow-body">
-              <div class="grow-card">
-                <h3>Add a PDF</h3>
-                <label class="dropzone" id="ask-drop" for="ask-file" role="button" tabindex="0">
-                  <span><strong>Drop a PDF here</strong> or click to browse (max 50&nbsp;MB)</span>
-                  <input class="visually-hidden" id="ask-file" type="file" accept="application/pdf,.pdf">
-                </label>
-                <div class="status-line" id="ask-upload-status" role="status" aria-live="polite"></div>
-              </div>
-              <div class="grow-card">
-                <h3>Fetch from arXiv</h3>
-                <div class="inline-form">
-                  <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
-                  <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
-                  <button type="button" class="btn ghost" id="arxiv-add">Fetch</button>
-                </div>
-                <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
-              </div>
-              <div class="grow-card">
-                <h3>Expand from references</h3>
-                <p class="grow-note">Pull in the arXiv papers your corpus already cites, so dangling references resolve.</p>
-                <button type="button" class="btn ghost" id="expand-btn">Preview expansion</button>
-                <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
-              </div>
-            </div>
-          </details>
         </form>
 
-        <div id="ask-result" class="ask-result"></div>
+        <!-- Outside #ask-form so growing the corpus stays available in Chat mode. -->
+        <details class="fold" id="grow-fold">
+          <summary>Grow the corpus</summary>
+          <div class="fold-body grow-body">
+            <div class="grow-card">
+              <h3>Add a PDF</h3>
+              <label class="dropzone" id="ask-drop" for="ask-file" role="button" tabindex="0">
+                <span><strong>Drop a PDF here</strong> or click to browse (max 50&nbsp;MB)</span>
+                <input class="visually-hidden" id="ask-file" type="file" accept="application/pdf,.pdf">
+              </label>
+              <div class="status-line" id="ask-upload-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="grow-card">
+              <h3>Fetch from arXiv</h3>
+              <div class="inline-form">
+                <input id="arxiv-query" type="text" placeholder="e.g. graph retrieval augmented generation" aria-label="arXiv query">
+                <input id="arxiv-max" type="number" min="1" max="200" value="10" aria-label="Max results">
+                <button type="button" class="btn ghost" id="arxiv-add">Fetch</button>
+              </div>
+              <div class="status-line" id="arxiv-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="grow-card">
+              <h3>Expand from references</h3>
+              <p class="grow-note">Pull in the arXiv papers your corpus already cites, so dangling references resolve.</p>
+              <button type="button" class="btn ghost" id="expand-btn">Preview expansion</button>
+              <div class="status-line" id="expand-status" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </details>
+
+        <div id="ask-result" class="ask-result" hidden></div>
       </div>
     </section>
 

@@ -718,7 +718,22 @@ details.marginalia > summary:hover { color: var(--muted); }
 .view-ask { overflow-y: auto; }
 .ask-col { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; }
 .ask-title { margin: 0 0 6px; font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: -0.005em; }
-.ask-lede { margin: 0 0 22px; font-size: 13.5px; color: var(--muted); max-width: 58ch; }
+.ask-lede { margin: 0 0 18px; font-size: 13.5px; color: var(--muted); max-width: 58ch; }
+.ask-mode-seg { margin: 0 0 20px; }
+
+/* The corpus conversation gets a bounded, framed surface rather than growing
+   the page: the composer stays put while the transcript scrolls, the same
+   bargain the reader's chat pane makes. Everything inside it is the shared
+   chat panel's own furniture. */
+.ask-chat {
+  display: flex; flex-direction: column;
+  height: min(64vh, 620px);
+  background: var(--paper);
+  border: 1px solid var(--hair); border-radius: 8px;
+  overflow: hidden;
+}
+.ask-chat .chat-log { padding: 16px 18px 12px; }
+.ask-chat .chat-empty { padding: 14px 2px; }
 
 .ask-box { display: flex; gap: 8px; }
 .ask-box input {
