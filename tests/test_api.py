@@ -232,6 +232,35 @@ def test_app_lifespan_initializes_database(tmp_path: Path) -> None:
     assert "ingestion_jobs" in inspect(state.engine).get_table_names()
 
 
+def test_app_lifespan_warms_retrieval_and_pi_before_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: set[str] = set()
+
+    class FakePiPool:
+        async def start(self) -> None:
+            events.add("pi_started")
+
+        async def close(self) -> None:
+            events.add("pi_closed")
+
+    settings = Settings(
+        db_url=f"sqlite:///{tmp_path / 'warm.db'}",
+        data_dir=str(tmp_path),
+        index_dir=str(tmp_path / "index"),
+        llm_provider="pi",
+        startup_warmup_enabled=True,
+    )
+    state = AppState(settings=settings, pi_rpc_chat=FakePiPool())
+    monkeypatch.setattr(state, "warm_retrieval", lambda: events.add("retrieval_warmed"))
+
+    with TestClient(create_app(state)) as client:
+        assert client.get("/health/ready").status_code == 200
+        assert events >= {"pi_started", "retrieval_warmed"}
+
+    assert "pi_closed" in events
+
+
 def test_app_lifespan_starts_and_cancels_ingestion_scheduler(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -9,10 +9,12 @@ import time
 from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sciquery.config import Settings
+from sciquery.synthesis.chat_sources import chat_worker_scope
 
 logger = logging.getLogger(__name__)
 PromptValue = str | None | Callable[[], str | None]
@@ -26,6 +28,7 @@ class PiRpcChat:
         *,
         command: Sequence[str] | None = None,
         internal_token: str | None = None,
+        worker_id: str | None = None,
     ) -> None:
         self.settings = settings
         self.timeout_seconds = max(180.0, settings.pi_timeout_seconds)
@@ -36,6 +39,7 @@ class PiRpcChat:
         self._pending: deque[dict[str, Any]] = deque()
         self._command_id = 0
         self._internal_token = internal_token or secrets.token_urlsafe(32)
+        self.worker_id = worker_id or secrets.token_hex(8)
         self._warned_internal_port = False
         self._session_files: dict[str, str] = {}
 
@@ -89,54 +93,62 @@ class PiRpcChat:
             )
             completed = False
             cleaned = False
-            try:
-                if on_acquired is not None:
-                    await _run_callback(on_acquired)
-                await self._ensure_process()
-                self._pending.clear()
-                resolved_prompt = _resolve(prompt)
-                if resolved_prompt is None:
-                    raise RuntimeError("pi chat prompt is unavailable")
-                active_prompt, active_session_id = await self._prepare_session(
-                    resolved_prompt,
-                    session_id=_resolve(session_id),
-                    recovery_prompt=_resolve(recovery_prompt),
-                )
-                if active_session_id is not None:
-                    yield {"type": "session", "session_id": active_session_id}
-                await self._send_and_wait({"type": "prompt", "message": active_prompt})
-                async for event in self._stream_events(operation_id):
-                    if event.get("type") == "done":
-                        completed = True
-                    yield event
-            except TimeoutError:
-                await self._abort_and_restart()
-                cleaned = True
-                yield {
-                    "type": "error",
-                    "message": f"pi chat timed out after {self.timeout_seconds:.0f}s",
-                }
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - subprocess failures become stream events
-                await self._abort_and_restart()
-                cleaned = True
-                yield {"type": "error", "message": str(exc) or "pi chat failed"}
-            finally:
+            with chat_worker_scope(self.worker_id):
                 try:
-                    if not completed and not cleaned:
-                        await self._abort_and_restart()
-                finally:
-                    if on_released is not None:
-                        await _run_callback(on_released)
-                    logger.info(
-                        "pi_chat_finished",
-                        extra={
-                            "operation_id": operation_id,
-                            "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
-                            "completed": completed,
-                        },
+                    if on_acquired is not None:
+                        await _run_callback(on_acquired)
+                    await self._ensure_process()
+                    self._pending.clear()
+                    resolved_prompt = _resolve(prompt)
+                    if resolved_prompt is None:
+                        raise RuntimeError("pi chat prompt is unavailable")
+                    active_prompt, active_session_id = await self._prepare_session(
+                        resolved_prompt,
+                        session_id=_resolve(session_id),
+                        recovery_prompt=_resolve(recovery_prompt),
                     )
+                    if active_session_id is not None:
+                        yield {"type": "session", "session_id": active_session_id}
+                    await self._send_and_wait({"type": "prompt", "message": active_prompt})
+                    async for event in self._stream_events(operation_id):
+                        if event.get("type") == "done":
+                            completed = True
+                        yield event
+                except TimeoutError:
+                    await self._abort_and_restart()
+                    cleaned = True
+                    yield {
+                        "type": "error",
+                        "message": f"pi chat timed out after {self.timeout_seconds:.0f}s",
+                    }
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - subprocess failures become stream events
+                    await self._abort_and_restart()
+                    cleaned = True
+                    yield {"type": "error", "message": str(exc) or "pi chat failed"}
+                finally:
+                    try:
+                        if not completed and not cleaned:
+                            await self._abort_and_restart()
+                    finally:
+                        if on_released is not None:
+                            await _run_callback(on_released)
+                        logger.info(
+                            "pi_chat_finished",
+                            extra={
+                                "operation_id": operation_id,
+                                "worker_id": self.worker_id,
+                                "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
+                                "completed": completed,
+                            },
+                        )
+
+    async def start(self) -> None:
+        """Spawn Pi and wait until its RPC command loop is responsive."""
+        async with self._lock:
+            await self._ensure_process()
+            await self._send_and_wait({"type": "get_state"}, discard_events=True)
 
     async def _prepare_session(
         self,
@@ -279,6 +291,7 @@ class PiRpcChat:
         env = os.environ.copy()
         env["SCIQUERY_INTERNAL_URL"] = f"http://127.0.0.1:{self.settings.internal_port}"
         env["SCIQUERY_INTERNAL_TOKEN"] = self._internal_token
+        env["SCIQUERY_CHAT_WORKER_ID"] = self.worker_id
         self._process = await asyncio.create_subprocess_exec(
             *self._command,
             stdin=asyncio.subprocess.PIPE,
@@ -382,6 +395,193 @@ class PiRpcChat:
     async def close(self) -> None:
         async with self._lock:
             await self._terminate()
+
+
+@dataclass
+class _PoolWorker:
+    chat: PiRpcChat
+    busy: bool = False
+    idle_since: float = 0.0
+
+
+class PiRpcChatPool:
+    """A bounded set of independent Pi RPC processes.
+
+    One Pi process can run only one agent turn at a time. The pool preserves that
+    invariant per process while allowing unrelated conversations to run in parallel.
+    Idle processes are reaped and recreated on demand.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        internal_token: str | None = None,
+        command: Sequence[str] | None = None,
+        max_workers: int | None = None,
+        initial_workers: int | None = None,
+        idle_seconds: float | None = None,
+    ) -> None:
+        self.settings = settings
+        self._internal_token = internal_token or secrets.token_urlsafe(32)
+        self._command = list(command) if command is not None else None
+        requested_max = settings.pi_rpc_max_workers if max_workers is None else max_workers
+        self.max_workers = max(1, requested_max)
+        requested_initial = (
+            settings.pi_rpc_initial_workers if initial_workers is None else initial_workers
+        )
+        self.initial_workers = min(self.max_workers, max(0, requested_initial))
+        self.idle_seconds = max(
+            0.01,
+            settings.pi_rpc_idle_seconds if idle_seconds is None else idle_seconds,
+        )
+        self._workers: list[_PoolWorker] = []
+        self._creating = 0
+        self._condition = asyncio.Condition()
+        self._start_lock = asyncio.Lock()
+        self._reaper: asyncio.Task[None] | None = None
+        self._started = False
+        self._closed = False
+
+    @property
+    def worker_count(self) -> int:
+        return len(self._workers)
+
+    async def start(self) -> None:
+        async with self._start_lock:
+            if self._started:
+                return
+            if self._closed:
+                raise RuntimeError("Pi RPC pool is closed")
+            async with asyncio.TaskGroup() as group:
+                tasks = [
+                    group.create_task(self._create_worker()) for _ in range(self.initial_workers)
+                ]
+            self._workers.extend(task.result() for task in tasks)
+            self._reaper = asyncio.create_task(self._reap_idle_workers())
+            self._started = True
+
+    async def stream(
+        self,
+        prompt: str | Callable[[], str],
+        *,
+        session_id: str | None | Callable[[], str | None] = None,
+        recovery_prompt: PromptValue = None,
+        on_acquired: Callback | None = None,
+        on_released: Callback | None = None,
+    ) -> AsyncGenerator[dict[str, str], None]:
+        await self.start()
+        queued_at = time.perf_counter()
+        worker = await self._acquire()
+        logger.info(
+            "pi_pool_worker_acquired",
+            extra={
+                "worker_id": worker.chat.worker_id,
+                "queue_wait_ms": round((time.perf_counter() - queued_at) * 1000, 3),
+                "worker_count": self.worker_count,
+            },
+        )
+        try:
+            async for event in worker.chat.stream(
+                prompt,
+                session_id=session_id,
+                recovery_prompt=recovery_prompt,
+                on_acquired=on_acquired,
+                on_released=on_released,
+            ):
+                yield event
+        finally:
+            await self._release(worker)
+
+    async def _create_worker(self) -> _PoolWorker:
+        started_at = time.perf_counter()
+        chat = PiRpcChat(
+            self.settings,
+            command=self._command,
+            internal_token=self._internal_token,
+        )
+        try:
+            await chat.start()
+        except BaseException:
+            await chat.close()
+            raise
+        logger.info(
+            "pi_pool_worker_ready",
+            extra={
+                "worker_id": chat.worker_id,
+                "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
+            },
+        )
+        return _PoolWorker(chat=chat, idle_since=time.monotonic())
+
+    async def _acquire(self) -> _PoolWorker:
+        while True:
+            async with self._condition:
+                if self._closed:
+                    raise RuntimeError("Pi RPC pool is closed")
+                worker = next((item for item in self._workers if not item.busy), None)
+                if worker is not None:
+                    worker.busy = True
+                    return worker
+                if len(self._workers) + self._creating < self.max_workers:
+                    self._creating += 1
+                    break
+                await self._condition.wait()
+        try:
+            worker = await self._create_worker()
+        finally:
+            async with self._condition:
+                self._creating -= 1
+                self._condition.notify_all()
+        async with self._condition:
+            if self._closed:
+                await worker.chat.close()
+                raise RuntimeError("Pi RPC pool is closed")
+            worker.busy = True
+            self._workers.append(worker)
+            return worker
+
+    async def _release(self, worker: _PoolWorker) -> None:
+        async with self._condition:
+            if worker in self._workers:
+                worker.busy = False
+                worker.idle_since = time.monotonic()
+            self._condition.notify_all()
+
+    async def _reap_idle_workers(self) -> None:
+        interval = max(0.01, min(self.idle_seconds / 2, 30.0))
+        while True:
+            await asyncio.sleep(interval)
+            cutoff = time.monotonic() - self.idle_seconds
+            async with self._condition:
+                expired = [
+                    worker
+                    for worker in self._workers
+                    if not worker.busy and worker.idle_since <= cutoff
+                ]
+                self._workers = [worker for worker in self._workers if worker not in expired]
+                self._condition.notify_all()
+            for worker in expired:
+                await worker.chat.close()
+                logger.info(
+                    "pi_pool_worker_reaped",
+                    extra={"worker_id": worker.chat.worker_id},
+                )
+
+    async def close(self) -> None:
+        async with self._start_lock:
+            if self._closed:
+                return
+            self._closed = True
+            reaper, self._reaper = self._reaper, None
+            if reaper is not None:
+                reaper.cancel()
+                with suppress(asyncio.CancelledError):
+                    await reaper
+            async with self._condition:
+                workers, self._workers = self._workers, []
+                self._condition.notify_all()
+            await asyncio.gather(*(worker.chat.close() for worker in workers))
 
 
 def _compact_json(value: object) -> str:

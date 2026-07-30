@@ -52,6 +52,9 @@ class SentenceTransformerEmbedder(BaseEmbedder):
     def embed_query(self, text: str) -> np.ndarray:
         return self.embed_texts([text])[0]
 
+    def warmup(self) -> None:
+        self.embed_query("sciquery startup readiness")
+
     def _get_model(self) -> Any:
         if self._model is not None:
             return self._model
