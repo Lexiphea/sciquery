@@ -40,7 +40,7 @@ class PiRpcChat:
         self._session_files: dict[str, str] = {}
 
     def _build_command(self) -> list[str]:
-        return [
+        command = [
             self.settings.pi_path,
             "--mode",
             "rpc",
@@ -53,6 +53,11 @@ class PiRpcChat:
             "--no-builtin-tools",
             "-e",
             os.path.abspath(self.settings.pi_chat_extension_path),
+        ]
+        web_access_path = self.settings.pi_web_access_extension_path
+        if web_access_path is not None and web_access_path.is_file():
+            command += ["-e", str(web_access_path)]
+        command += [
             "--provider",
             self.settings.pi_provider,
             "--model",
@@ -60,6 +65,7 @@ class PiRpcChat:
             "--thinking",
             self.settings.pi_thinking_level,
         ]
+        return command
 
     async def stream(
         self,

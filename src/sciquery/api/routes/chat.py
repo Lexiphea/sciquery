@@ -79,6 +79,8 @@ def stream_chat(request: ChatRequest, state: StateDep) -> StreamingResponse:
             retriever=state.retriever,
             pi_chat=state.pi_rpc_chat,
             source_registry=state.chat_source_registry,
+            session_factory=state.session_factory,
+            inline_text_max_chars=state.settings.chat_inline_text_max_chars,
         )
         content = (sse_event(event, payload) async for event, payload in events)
     else:
@@ -148,6 +150,7 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
         pi_chat=state.pi_rpc_chat,
         source_registry=state.chat_source_registry,
         session_factory=state.session_factory,
+        inline_text_max_chars=state.settings.chat_inline_text_max_chars,
         compared_papers=compared_papers or None,
     )
     return StreamingResponse(
