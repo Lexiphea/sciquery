@@ -3,8 +3,22 @@ from __future__ import annotations
 import re
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 _SOURCE_MARKER = re.compile(r"\[S(\d+)\]")
+_DEFAULT_WORKER = "default"
+_CURRENT_WORKER: ContextVar[str] = ContextVar("sciquery_chat_worker", default=_DEFAULT_WORKER)
+
+
+@contextmanager
+def chat_worker_scope(worker_id: str) -> Iterator[None]:
+    token = _CURRENT_WORKER.set(worker_id)
+    try:
+        yield
+    finally:
+        _CURRENT_WORKER.reset(token)
 
 
 class ChatSourceRegistry:
@@ -13,7 +27,7 @@ class ChatSourceRegistry:
         self.max_sessions = max_sessions
         self.max_sources = max_sources
         self._lock = threading.Lock()
-        self._active_token: str | None = None
+        self._active_tokens: dict[str, str] = {}
 
     def create(
         self,
@@ -46,32 +60,42 @@ class ChatSourceRegistry:
                 return _numbered(items)
             return self._register_locked(token, items)
 
-    def activate(self, token: str) -> None:
+    def activate(self, token: str, *, worker_id: str | None = None) -> None:
+        key = worker_id or _CURRENT_WORKER.get()
         with self._lock:
-            self._active_token = token if token in self.entries else None
+            if token in self.entries:
+                self._active_tokens[key] = token
+            else:
+                self._active_tokens.pop(key, None)
 
     @property
     def active_token(self) -> str | None:
-        """The token this turn's tool calls register against, if a turn is open.
+        return self.active_token_for()
 
-        A persistent conversation activates its own id (see
-        ``conversation_chat_events``), so this is how an internal tool route
-        recovers *which* conversation a tool call belongs to -- the tool call
-        itself carries no conversation id.
-        """
+    def active_token_for(self, worker_id: str | None = None) -> str | None:
+        """Return the conversation routed through one Pi RPC worker."""
+        key = worker_id or _CURRENT_WORKER.get()
         with self._lock:
-            return self._active_token
+            return self._active_tokens.get(key)
 
-    def clear_active(self, token: str) -> None:
+    def clear_active(self, token: str, *, worker_id: str | None = None) -> None:
+        key = worker_id or _CURRENT_WORKER.get()
         with self._lock:
-            if self._active_token == token:
-                self._active_token = None
+            if self._active_tokens.get(key) == token:
+                self._active_tokens.pop(key, None)
 
-    def register_active(self, items: list[dict[str, object]]) -> list[dict[str, object]]:
+    def register_active(
+        self,
+        items: list[dict[str, object]],
+        *,
+        worker_id: str | None = None,
+    ) -> list[dict[str, object]]:
+        key = worker_id or _CURRENT_WORKER.get()
         with self._lock:
-            if self._active_token not in self.entries:
+            active_token = self._active_tokens.get(key)
+            if active_token not in self.entries:
                 return _numbered(items)
-            return self._register_locked(self._active_token, items)
+            return self._register_locked(active_token, items)
 
     def cited(self, token: str, text: str) -> list[dict[str, object]]:
         _snapshot, cited = self.snapshot_cited(token, text)
@@ -99,8 +123,11 @@ class ChatSourceRegistry:
 
     def delete(self, token: str) -> None:
         with self._lock:
-            if self._active_token == token:
-                self._active_token = None
+            self._active_tokens = {
+                worker_id: active_token
+                for worker_id, active_token in self._active_tokens.items()
+                if active_token != token
+            }
             self.entries.pop(token, None)
 
     def _register_locked(

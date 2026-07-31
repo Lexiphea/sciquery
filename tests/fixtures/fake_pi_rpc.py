@@ -69,6 +69,8 @@ for raw in sys.stdin:
         if "FAKE_TIMEOUT" in str(command.get("message")):
             time.sleep(60)
             continue
+        if "FAKE_DELAY" in str(command.get("message")):
+            time.sleep(0.15)
         sys.stdout.write("not-json\n")
         emit({"type": "agent_start"})
         emit(

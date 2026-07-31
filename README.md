@@ -183,6 +183,10 @@ from the process environment or a `.env` file. Defaults come from
 | `SCIQUERY_PI_MODEL` | `gpt-5.6-luna` | Pi synthesis model |
 | `SCIQUERY_PI_THINKING_LEVEL` | `high` | Pi reasoning level passed via `--thinking` |
 | `SCIQUERY_PI_TIMEOUT_SECONDS` | `120.0` | Pi subprocess timeout |
+| `SCIQUERY_PI_RPC_MAX_WORKERS` | `2` | Maximum concurrent persistent Pi chat processes |
+| `SCIQUERY_PI_RPC_INITIAL_WORKERS` | `2` | Pi chat processes started concurrently during warm-up |
+| `SCIQUERY_PI_RPC_IDLE_SECONDS` | `900` | Shut down an unused Pi chat process after this many seconds |
+| `SCIQUERY_STARTUP_WARMUP_ENABLED` | `false` | Load retrieval models and Pi chat workers before readiness; Docker enables this |
 | `SCIQUERY_SEMANTIC_SCHOLAR_API_KEY` | (unset) | Optional Semantic Scholar Graph API key |
 | `SCIQUERY_HNSW_M` | `16` | HNSW graph degree |
 | `SCIQUERY_HNSW_EF_CONSTRUCTION` | `200` | HNSW build-time search width |

@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     pi_web_access_extension_path: Path | None = Field(default_factory=_default_web_access_path)
     pi_session_dir: str = "data/index/pi-sessions"
     enable_pi_rpc_chat: bool = True
+    pi_rpc_max_workers: int = 2
+    pi_rpc_initial_workers: int = 2
+    pi_rpc_idle_seconds: float = 900.0
+    # Disabled for library/test construction; Docker enables it so container
+    # readiness includes retrieval models and the initial Pi RPC workers.
+    startup_warmup_enabled: bool = False
     # A focused chat inlines the paper's whole text on the first turn when it fits
     # in this budget (References excluded, they are fetched with read_section).
     # Longer papers fall back to a section outline plus retrieved excerpts.

@@ -3,13 +3,19 @@ import { Type } from "typebox";
 
 const baseUrl = process.env.SCIQUERY_INTERNAL_URL;
 const internalToken = process.env.SCIQUERY_INTERNAL_TOKEN;
+const chatWorkerId = process.env.SCIQUERY_CHAT_WORKER_ID;
 
 async function request(path: string, body: object, signal?: AbortSignal): Promise<string> {
   if (!baseUrl) throw new Error("SCIQUERY_INTERNAL_URL is not configured");
   if (!internalToken) throw new Error("SCIQUERY_INTERNAL_TOKEN is not configured");
+  if (!chatWorkerId) throw new Error("SCIQUERY_CHAT_WORKER_ID is not configured");
   const response = await fetch(`${baseUrl}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "X-Internal-Token": internalToken },
+    headers: {
+      "content-type": "application/json",
+      "X-Internal-Token": internalToken,
+      "X-Chat-Worker-Id": chatWorkerId,
+    },
     body: JSON.stringify(body),
     signal,
   });

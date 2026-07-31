@@ -21,6 +21,8 @@ from sciquery.synthesis.paper_text import find_section_run, load_section_runs, r
 
 router = APIRouter(prefix="/internal/chat-tools", tags=["internal-chat-tools"])
 StateDep = Annotated[AppState, Depends(get_state)]
+InternalToken = Annotated[str | None, Header(alias="X-Internal-Token")]
+ChatWorkerId = Annotated[str | None, Header(alias="X-Chat-Worker-Id")]
 logger = logging.getLogger(__name__)
 SIMILAR_PAPERS_LIMIT = 8
 READ_SECTION_MAX_CHARS = 40_000
@@ -82,10 +84,11 @@ class ViewPageRequest(BaseModel):
 def search_paper(
     request: SearchPaperRequest,
     state: StateDep,
-    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+    internal_token: InternalToken = None,
+    chat_worker_id: ChatWorkerId = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
-    roster = _comparison_roster(state)
+    roster = _comparison_roster(state, chat_worker_id)
     if roster is not None and request.paper_id not in roster:
         return {"passages": [], "note": _OUT_OF_SCOPE_PAPER}
     metadata = _require_metadata(state, request.paper_id)
@@ -98,7 +101,7 @@ def search_paper(
     passages = [
         _passage_source(result, metadata) for result in results if result.chunk_id is not None
     ]
-    passages = state.chat_source_registry.register_active(passages)
+    passages = state.chat_source_registry.register_active(passages, worker_id=chat_worker_id)
     return {"passages": passages}
 
 
@@ -106,10 +109,11 @@ def search_paper(
 def search_corpus(
     request: SearchCorpusRequest,
     state: StateDep,
-    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+    internal_token: InternalToken = None,
+    chat_worker_id: ChatWorkerId = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
-    if _comparison_roster(state) is not None:
+    if _comparison_roster(state, chat_worker_id) is not None:
         return {"papers": [], "note": _OUT_OF_SCOPE_CORPUS}
     results = state.retriever.retrieve(
         request.query,
@@ -121,7 +125,7 @@ def search_corpus(
     papers = [
         _passage_source(result, metadata.get(result.paper_id, {})) for result in corpus_results
     ]
-    papers = state.chat_source_registry.register_active(papers)
+    papers = state.chat_source_registry.register_active(papers, worker_id=chat_worker_id)
     return {"papers": papers}
 
 
@@ -129,7 +133,8 @@ def search_corpus(
 def similar_papers(
     request: SimilarPapersRequest,
     state: StateDep,
-    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+    internal_token: InternalToken = None,
+    chat_worker_id: ChatWorkerId = None,
 ) -> dict[str, object]:
     _require_internal_token(state, internal_token)
     # Not roster-gated, unlike search_paper/search_corpus: this returns titles and
@@ -147,14 +152,15 @@ def similar_papers(
         }
         for item in find_similar_papers(state, request.paper_id, SIMILAR_PAPERS_LIMIT)
     ]
-    return {"papers": state.chat_source_registry.register_active(papers)}
+    return {"papers": state.chat_source_registry.register_active(papers, worker_id=chat_worker_id)}
 
 
 @router.post("/search-notes")
 def search_my_notes(
     request: SearchMyNotesRequest,
     state: StateDep,
-    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+    internal_token: InternalToken = None,
+    chat_worker_id: ChatWorkerId = None,
 ) -> dict[str, object]:
     """The reader's own notes, from the namespace only chat can reach.
 
@@ -164,14 +170,15 @@ def search_my_notes(
     """
     _require_internal_token(state, internal_token)
     notes = [_note_source(hit) for hit in search_notes(state, request.query, request.top_k)]
-    return {"notes": state.chat_source_registry.register_active(notes)}
+    return {"notes": state.chat_source_registry.register_active(notes, worker_id=chat_worker_id)}
 
 
 @router.post("/read-section")
 def read_section(
     request: ReadSectionRequest,
     state: StateDep,
-    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+    internal_token: InternalToken = None,
+    chat_worker_id: ChatWorkerId = None,
 ) -> dict[str, object]:
     """One section of a paper, verbatim and overlap-stripped.
 
@@ -180,7 +187,7 @@ def read_section(
     would click. ``search_paper`` remains the way to earn a citable passage.
     """
     _require_internal_token(state, internal_token)
-    roster = _comparison_roster(state)
+    roster = _comparison_roster(state, chat_worker_id)
     if roster is not None and request.paper_id not in roster:
         return {"text": "", "note": _OUT_OF_SCOPE_PAPER}
     _require_metadata(state, request.paper_id)
@@ -221,7 +228,8 @@ def read_section(
 def view_page(
     request: ViewPageRequest,
     state: StateDep,
-    internal_token: Annotated[str | None, Header(alias="X-Internal-Token")] = None,
+    internal_token: InternalToken = None,
+    chat_worker_id: ChatWorkerId = None,
 ) -> dict[str, object]:
     """A rendered page image, for questions the extracted text cannot answer.
 
@@ -231,7 +239,7 @@ def view_page(
     reader the turn over a mistake the model could simply correct.
     """
     _require_internal_token(state, internal_token)
-    roster = _comparison_roster(state)
+    roster = _comparison_roster(state, chat_worker_id)
     if roster is not None and request.paper_id not in roster:
         return {"page": request.page, "note": _OUT_OF_SCOPE_PAPER}
     if request.page < 1:
@@ -324,7 +332,7 @@ def _passage_source(result: RetrievedItem, metadata: dict[str, object]) -> dict[
     }
 
 
-def _comparison_roster(state: AppState) -> list[str] | None:
+def _comparison_roster(state: AppState, worker_id: str | None = None) -> list[str] | None:
     """The papers the open turn is allowed to reach, or None when unrestricted.
 
     A comparison conversation declares a closed scope, and the system prompt
@@ -337,7 +345,7 @@ def _comparison_roster(state: AppState) -> list[str] | None:
     Ad-hoc chat activates a random token that matches no conversation, and a
     focused or corpus conversation has no roster: both come back None.
     """
-    token = state.chat_source_registry.active_token
+    token = state.chat_source_registry.active_token_for(worker_id)
     if token is None:
         return None
     with state.session_factory() as session:

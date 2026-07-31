@@ -6,12 +6,13 @@ import sys
 from pathlib import Path
 
 from sciquery.config import Settings
-from sciquery.synthesis.pi_rpc import PiRpcChat
+from sciquery.synthesis.chat_sources import ChatSourceRegistry, chat_worker_scope
+from sciquery.synthesis.pi_rpc import PiRpcChat, PiRpcChatPool
 
 FAKE_PI = Path(__file__).parent / "fixtures" / "fake_pi_rpc.py"
 
 
-async def _collect(chat: PiRpcChat, prompt: str) -> list[dict[str, str]]:
+async def _collect(chat: PiRpcChat | PiRpcChatPool, prompt: str) -> list[dict[str, str]]:
     return [event async for event in chat.stream(prompt)]
 
 
@@ -233,6 +234,54 @@ async def test_pi_rpc_finds_session_file_after_restart(
     commands = [json.loads(line) for line in log_path.read_text().splitlines()]
     assert [command["type"] for command in commands] == ["switch_session", "prompt"]
     assert commands[0]["sessionPath"] == str(session_file.resolve())
+
+
+async def test_pi_rpc_pool_runs_concurrently_and_reaps_idle_workers(tmp_path: Path) -> None:
+    pool = PiRpcChatPool(
+        _settings(tmp_path),
+        command=[sys.executable, str(FAKE_PI)],
+        max_workers=2,
+        initial_workers=1,
+        idle_seconds=0.05,
+    )
+    try:
+        await pool.start()
+        assert pool.worker_count == 1
+
+        await asyncio.gather(
+            _collect(pool, "FAKE_DELAY first"),
+            _collect(pool, "FAKE_DELAY second"),
+        )
+        assert pool.worker_count == 2
+
+        for _ in range(20):
+            if pool.worker_count == 0:
+                break
+            await asyncio.sleep(0.02)
+        assert pool.worker_count == 0
+
+        events = await _collect(pool, "after idle")
+        assert events[-1] == {"type": "done", "text": "Grounded answer [S1]."}
+    finally:
+        await pool.close()
+
+
+def test_chat_source_registry_routes_concurrent_pi_workers() -> None:
+    registry = ChatSourceRegistry()
+    registry.create("conversation-a")
+    registry.create("conversation-b")
+    with chat_worker_scope("worker-a"):
+        registry.activate("conversation-a")
+    with chat_worker_scope("worker-b"):
+        registry.activate("conversation-b")
+
+    source_a = registry.register_active([{"paper_id": "p1", "chunk_id": "a"}], worker_id="worker-a")
+    source_b = registry.register_active([{"paper_id": "p2", "chunk_id": "b"}], worker_id="worker-b")
+
+    assert source_a[0]["source_id"] == "S1"
+    assert source_b[0]["source_id"] == "S1"
+    assert registry.active_token_for("worker-a") == "conversation-a"
+    assert registry.active_token_for("worker-b") == "conversation-b"
 
 
 async def _collect_with_options(

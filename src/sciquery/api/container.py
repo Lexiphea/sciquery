@@ -270,6 +270,15 @@ class AppState:
             reranker=self.reranker,
         )
 
+    def warm_retrieval(self) -> None:
+        """Load retrieval indexes and local models before accepting traffic."""
+        retriever = self.retriever
+        retriever.embedder.warmup()
+        if retriever.general_embedder is not None:
+            retriever.general_embedder.warmup()
+        if retriever.reranker is not None:
+            retriever.reranker.warmup()
+
     @property
     def llm_provider(self) -> BaseLLMProvider:
         if self._llm_provider is _UNSET:
@@ -291,10 +300,16 @@ class AppState:
     @property
     def pi_rpc_chat(self) -> Any:
         if self._pi_rpc_chat is _UNSET:
-            from sciquery.synthesis.pi_rpc import PiRpcChat
+            from sciquery.synthesis.pi_rpc import PiRpcChatPool
 
-            self._pi_rpc_chat = PiRpcChat(self.settings, internal_token=self.internal_token)
+            self._pi_rpc_chat = PiRpcChatPool(
+                self.settings,
+                internal_token=self.internal_token,
+            )
         return self._pi_rpc_chat
+
+    async def start_pi_rpc_chat(self) -> None:
+        await self.pi_rpc_chat.start()
 
     async def close_pi_rpc_chat(self) -> None:
         if self._pi_rpc_chat is not _UNSET:

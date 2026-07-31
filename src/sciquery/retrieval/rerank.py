@@ -46,6 +46,10 @@ class CrossEncoderReranker:
             )
         return sorted(reranked, key=lambda item: item.score, reverse=True)[:top_k]
 
+    def warmup(self) -> None:
+        if self.scorer is None:
+            self._load_model()
+
     def _score(self, query: str, texts: list[str]) -> list[float]:
         if self.scorer is not None:
             return [float(score) for score in self.scorer(query, texts)]

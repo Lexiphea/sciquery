@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -48,6 +50,9 @@ from sciquery.ingestion.jobs import sweep_stale_jobs
 from sciquery.ingestion.pipeline import process_paper_callback, rebuild_ingestion_indexes
 from sciquery.ingestion.scheduler import IngestionScheduler
 from sciquery.logging import configure_logging
+from sciquery.synthesis.llm import normalize_provider_name
+
+logger = logging.getLogger(__name__)
 
 # Routers mounted under both the unversioned legacy paths and the /v1 prefix.
 _VERSIONED_ROUTERS = (
@@ -209,6 +214,21 @@ def _digest_runner(app_state: AppState) -> Callable[[], None] | None:
     return run
 
 
+async def _warm_startup(app_state: AppState) -> None:
+    started_at = time.perf_counter()
+    tasks: list[Awaitable[object]] = [asyncio.to_thread(app_state.warm_retrieval)]
+    if (
+        normalize_provider_name(app_state.settings.llm_provider) == "pi"
+        and app_state.settings.enable_pi_rpc_chat
+    ):
+        tasks.append(app_state.start_pi_rpc_chat())
+    await asyncio.gather(*tasks)
+    logger.info(
+        "startup_warmup_finished",
+        extra={"duration_ms": round((time.perf_counter() - started_at) * 1000, 3)},
+    )
+
+
 def _lifespan(app_state: AppState):
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -217,6 +237,8 @@ def _lifespan(app_state: AppState):
             app_state.session_factory,
             app_state.settings.ingestion_stale_job_seconds,
         )
+        if app_state.settings.startup_warmup_enabled:
+            await _warm_startup(app_state)
         task = None
         if app_state.settings.ingestion_scheduler_enabled:
             scheduler = IngestionScheduler(
