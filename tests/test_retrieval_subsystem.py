@@ -672,8 +672,36 @@ def test_rerank_cap_keeps_full_top_k_and_flags_degradation(world: RetrievalWorld
     )
 
     assert len(items) > 1  # would collapse to 1 if overflow were dropped
-    assert report.candidate_counts["reranked"] == 1
+    assert report.candidate_counts["reranked"] >= 1
     assert "rerank_cap_exceeded" in report.degradations
+
+
+def test_rerank_cap_keeps_each_channel_leader(world: RetrievalWorld) -> None:
+    world.retriever.reranker = CrossEncoderReranker("fake", scorer=_token_overlap_scores)
+    items = [
+        RetrievedItem(
+            paper_id=f"dense-{i}",
+            text="unrelated",
+            score=1.0 - i / 100,
+            score_breakdown={"semantic": 1.0 - i / 100},
+        )
+        for i in range(5)
+    ]
+    items.append(
+        RetrievedItem(
+            paper_id="exact",
+            text="latentmoe",
+            score=0.01,
+            score_breakdown={"bm25": 10.0},
+        )
+    )
+    policy = ModePolicy("capped", None, 3, 1, None, None, None)
+
+    reranked = world.retriever._rerank_if_enabled(  # noqa: SLF001
+        "latentmoe", items, policy, RetrievalReport()
+    )
+
+    assert reranked[0].paper_id == "exact"
 
 
 def test_filters_drop_out_of_range_years(world: RetrievalWorld) -> None:

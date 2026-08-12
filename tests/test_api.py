@@ -4826,6 +4826,52 @@ def test_cancel_synthesis_job_terminal_status_is_unchanged(api_world: ApiWorld) 
     assert response.json()["status"] == "completed"
 
 
+def test_synthesis_terminal_commit_retries(api_world: ApiWorld) -> None:
+    import sciquery.api.routes.search as search_routes
+
+    attempts = 0
+    real_factory = api_world.state.session_factory
+
+    class FlakySession:
+        def __init__(self) -> None:
+            self.session = real_factory()
+
+        def __enter__(self):
+            self.session.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.session.__exit__(*args)
+
+        def get(self, *args):
+            return self.session.get(*args)
+
+        def commit(self) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("database is locked")
+            self.session.commit()
+
+    with real_factory() as session:
+        session.add(SynthesisJob(job_id="synth-retry", status="running", query_hash="hash"))
+        session.commit()
+
+    original_factory = api_world.state._session_factory
+    api_world.state._session_factory = FlakySession
+    try:
+        search_routes._commit_synthesis_job(  # noqa: SLF001
+            api_world.state, "synth-retry", lambda job: setattr(job, "status", "completed")
+        )
+    finally:
+        api_world.state._session_factory = original_factory
+
+    with real_factory() as session:
+        row = session.get(SynthesisJob, "synth-retry")
+        assert row is not None and row.status == "completed"
+    assert attempts == 2
+
+
 def test_run_synthesis_job_skips_already_claimed_job(api_world: ApiWorld) -> None:
     from sciquery.api.routes.search import _run_synthesis_job
 

@@ -668,14 +668,23 @@ class Retriever(BaseRetriever):
             report.degrade("reranker_unavailable")
             return items
         cap = policy.rerank_cap if policy.rerank_cap is not None else len(items)
+        head = list(items[:cap])
+        for channel in _FUSION_CHANNELS:
+            channel_head = sorted(
+                (item for item in items if channel in item.score_breakdown),
+                key=lambda item: item.score_breakdown[channel],
+                reverse=True,
+            )[:3]
+            head.extend(item for item in channel_head if item not in head)
+        overflow = [item for item in items if item not in head]
         with report.stage("rerank"):
-            reranked = self.reranker.rerank(query, items[:cap], cap)
+            reranked = self.reranker.rerank(query, head, len(head))
         report.candidate_counts["reranked"] = len(reranked)
         if len(items) > cap:
-            # rerank() returns at most ``cap`` items; keep the overflow (in fused
-            # order) after the reranked block instead of dropping it.
             report.degrade("rerank_cap_exceeded")
-            return [*reranked, *items[cap:]]
+        if overflow:
+            # Keep the overflow in fused order instead of dropping it.
+            return [*reranked, *overflow]
         return reranked
 
     def _gate_graph_only(

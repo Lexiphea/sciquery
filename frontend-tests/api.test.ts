@@ -66,4 +66,18 @@ describe("frontend API client", () => {
       ["done", { answer: "yes" }],
     ]);
   });
+
+  it("can open a bodyless POST stream", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(""));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await sseStream("/jobs/1/stream", undefined, () => {});
+
+    expect(fetchMock).toHaveBeenCalledWith("/jobs/1/stream", {
+      method: "POST",
+      headers: undefined,
+      body: undefined,
+      signal: undefined,
+    });
+  });
 });

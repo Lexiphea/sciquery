@@ -8,9 +8,8 @@
 //           honest "no grounded answer" state instead of a dressed-up refusal
 //   Search  ranked passages, with the retrieval channels behind each hit
 //
-// Report and Search are independent flows with their own busy state; they share
-// one result region, so whichever starts last stops the other. Chat has its own
-// surface and never touches that region.
+// Report and Search are independent flows with their own busy state and result
+// region. Chat has its own surface and never touches either region.
 import { ApiError, api, sseStream } from "./api.js";
 import { emit } from "./bus.js";
 import { ChatPanel } from "./chatpanel.js";
@@ -171,10 +170,8 @@ let askRunning = false;
 let searchRunning = false;
 let askCancel: (() => void) | null = null;
 let searchAbort: AbortController | null = null;
-// Synthesis runs are generation-scoped. A Search takeover cancels the Ask and
-// frees the Ask button while a poll may still be in flight, so a new Ask can
-// start before the old one's request resolves; without a run id the old chain
-// would re-arm the timer and render its answer over the new run's.
+// Synthesis runs are generation-scoped so a cancelled run cannot render a late
+// response over a newer one.
 let askRun = 0;
 const growTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -189,6 +186,7 @@ const MODE_LEDE: Record<AskMode, string> = {
 };
 const MODE_KEY = "sciquery.ask.mode";
 const ACTIVE_ASK_KEY = "sciquery.ask.active";
+const ASK_MONITOR_TIMEOUT_MS = 5 * 60 * 1000;
 interface ActiveAsk {
   jobId: string;
   controls: AskControls;
@@ -400,20 +398,14 @@ function setAskMode(mode: AskMode): void {
     });
   $("ask-lede").textContent = MODE_LEDE[mode];
   $("ask-form").hidden = mode === "chat";
-  $("ask-result").hidden = mode === "chat";
+  $("ask-report-result").hidden = mode !== "report";
+  $("ask-search-result").hidden = mode !== "search";
   $("ask-chat").hidden = mode !== "chat";
   // The one-paper filter narrows a ranking of passages; Report has no such
   // ranking to narrow, so it only exists where it means something.
   $("ask-paper-ctl").hidden = mode !== "search";
-  // Both answers stay one click away — the mode only says which of them the
-  // box is pointed at, and so which one Enter runs.
-  for (const [id, primary] of [
-    ["ask-btn", mode !== "search"],
-    ["search-btn", mode === "search"],
-  ] as const) {
-    $(id).classList.toggle("primary", primary);
-    $(id).classList.toggle("ghost", !primary);
-  }
+  $("ask-btn").hidden = mode !== "report";
+  $("search-btn").hidden = mode !== "search";
   if (mode === "chat") corpusChat.show(chatScope);
 }
 // Attaching the transcript is free; fetching it is not, so only entering the
@@ -445,8 +437,11 @@ function baseBody(c: AskControls): AskBody {
   if (c.venue) body.venue = c.venue;
   return body;
 }
-function resultRegion(): HTMLElement {
-  return $("ask-result");
+function reportRegion(): HTMLElement {
+  return $("ask-report-result");
+}
+function searchRegion(): HTMLElement {
+  return $("ask-search-result");
 }
 function setBtnBusy(id: string, busy: boolean): void {
   const btn = $<HTMLButtonElement>(id);
@@ -515,7 +510,7 @@ async function monitorAsk(active: ActiveAsk, myRun: number): Promise<void> {
   let cancelled = false;
   const stale = (): boolean => cancelled || myRun !== askRun;
   setAskBusy(true);
-  const region = resultRegion();
+  const region = reportRegion();
   region.innerHTML = ruleLabel("Answer");
   const wl = new Worklog(region);
   const cancelRow = el('<div style="margin-top:8px"><button type="button" class="btn ghost">Cancel</button></div>');
@@ -533,9 +528,16 @@ async function monitorAsk(active: ActiveAsk, myRun: number): Promise<void> {
   advanceStage();
   const stageTimer = setInterval(advanceStage, 1000);
   const streamAbort = new AbortController();
+  const monitorTimer = setTimeout(() => {
+    if (stale()) return;
+    finish("error");
+    region.innerHTML =
+      ruleLabel("Answer") + errorBlock("Synthesis is taking too long.", "Try again, or refresh to reconnect.");
+  }, ASK_MONITOR_TIMEOUT_MS);
   const finish = (fn: "done" | "error"): void => {
     if (myRun !== askRun) return;
     clearInterval(stageTimer);
+    clearTimeout(monitorTimer);
     streamAbort.abort();
     wl[fn === "error" ? "fail" : "done"]();
     cancelRow.remove();
@@ -557,7 +559,7 @@ async function monitorAsk(active: ActiveAsk, myRun: number): Promise<void> {
   try {
     await sseStream<SynthesisJob>(
       "/synthesize/jobs/" + encodeURIComponent(jobId) + "/stream",
-      {},
+      undefined,
       (event, job) => {
         if (event !== "job" || stale()) return;
         if (job.status === "pending" || job.status === "running") return;
@@ -599,11 +601,10 @@ async function runAsk(ev?: Event): Promise<void> {
     $<HTMLInputElement>("ask-query").focus();
     return;
   }
-  abortSearch(); // taking over the shared result region
   const myRun = ++askRun;
   const stale = (): boolean => myRun !== askRun;
   setAskBusy(true);
-  const region = resultRegion();
+  const region = reportRegion();
   region.innerHTML = ruleLabel("Answer");
   const cancelRow = el(
     '<div class="state-quiet">Starting synthesis… <button type="button" class="btn ghost">Cancel</button></div>',
@@ -675,7 +676,7 @@ function isRefusal(data: SynthesisResult): boolean {
   return /insufficient grounded evidence/i.test(String(data.answer || ""));
 }
 function renderSynthesis(data: SynthesisResult, controls: AskControls): void {
-  const region = resultRegion();
+  const region = reportRegion();
   region.innerHTML = "";
   const sources = data.sources || [];
   if (isRefusal(data)) {
@@ -909,7 +910,7 @@ function sourceList(sources: Source[]): HTMLElement {
   return list;
 }
 function sourceRow(marker: string | undefined): HTMLElement | null {
-  return resultRegion().querySelector('.source-row[data-marker="' + marker + '"]');
+  return reportRegion().querySelector('.source-row[data-marker="' + marker + '"]');
 }
 function flashSource(marker: string | undefined): void {
   const row = sourceRow(marker);
@@ -1035,13 +1036,14 @@ function wirePaperFilter(): void {
 async function runSearch(): Promise<void> {
   if (searchRunning) return;
   const c = readControls();
-  if (!c.query) {
-    $<HTMLInputElement>("ask-query").focus();
+  const queryInput = $<HTMLInputElement>("ask-query");
+  queryInput.setCustomValidity(c.query.length && c.query.length < 3 ? "Enter at least 3 characters." : "");
+  if (!c.query || !queryInput.reportValidity()) {
+    queryInput.focus();
     return;
   }
-  askCancel?.(); // taking over the shared result region
   setSearchBusy(true);
-  const region = resultRegion();
+  const region = searchRegion();
   region.innerHTML = ruleLabel(SEARCH_LABEL);
   const control = new AbortController();
   searchAbort = control;
@@ -1061,7 +1063,7 @@ async function runSearch(): Promise<void> {
   if (paperFilter) body.paper_id = paperFilter.id;
   try {
     const data = await api<SearchResponse>("/search", { method: "POST", body: { ...body }, signal: control.signal });
-    // A cancel or an Ask takeover owns the region now; drop the late response.
+    // A cancel owns the region now; drop the late response.
     if (control.signal.aborted) return;
     const groups = groupPassages((data && data.results) || []);
     const passages = groups.reduce((total, group) => total + group.hits.length, 0);
@@ -1090,8 +1092,7 @@ async function runSearch(): Promise<void> {
       region.appendChild(resultList(groups));
     }
   } catch (e) {
-    // An abort is either the user's Cancel or an Ask takeover; abortSearch() has
-    // already cleared the busy state and whoever aborted owns the region.
+    // abortSearch() already cleared the busy state and the caller owns the region.
     if (control.signal.aborted) return;
     region.innerHTML = ruleLabel(SEARCH_LABEL) + errorBlock("Search failed.", errorMessage(e));
   }

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Protocol, runtime_checkable
 
@@ -45,6 +46,8 @@ QUERY_MAX_LENGTH = 2000
 # treated as abandoned (e.g. a worker crash) and marked failed when next
 # observed by the GET handler -- there is no separate sweeper for synthesis jobs.
 SYNTHESIS_STALE_SECONDS = 15 * 60
+SYNTHESIS_COMMIT_ATTEMPTS = 3
+SYNTHESIS_COMMIT_RETRY_SECONDS = 0.1
 
 
 @runtime_checkable
@@ -388,10 +391,7 @@ def _run_synthesis_job(state: AppState, job_id: str) -> None:
         _mark_failed(state, job_id, exc)
         return
 
-    with state.session_factory() as session:
-        job = session.get(SynthesisJob, job_id)
-        if job is None:
-            return
+    def complete(job: SynthesisJob) -> None:
         if job.cancel_requested:
             job.status = "cancelled"
         else:
@@ -399,7 +399,11 @@ def _run_synthesis_job(state: AppState, job_id: str) -> None:
             job.result = payload.model_dump(mode="json")
         job.finished_at = _now()
         job.query_text = None
-        session.commit()
+
+    try:
+        _commit_synthesis_job(state, job_id, complete)
+    except Exception as exc:  # noqa: BLE001 - persist a terminal failure after retry exhaustion
+        _mark_failed(state, job_id, exc)
 
 
 def _cancel_requested(state: AppState, job_id: str) -> bool:
@@ -408,28 +412,44 @@ def _cancel_requested(state: AppState, job_id: str) -> bool:
         return bool(job is not None and job.cancel_requested)
 
 
+def _commit_synthesis_job(
+    state: AppState,
+    job_id: str,
+    update: Callable[[SynthesisJob], None],
+) -> None:
+    for attempt in range(SYNTHESIS_COMMIT_ATTEMPTS):
+        try:
+            with state.session_factory() as session:
+                job = session.get(SynthesisJob, job_id)
+                if job is None:
+                    return
+                update(job)
+                session.commit()
+                return
+        except Exception:  # noqa: BLE001 - SQLite lock and disconnect errors are retryable here
+            if attempt + 1 == SYNTHESIS_COMMIT_ATTEMPTS:
+                raise
+            time.sleep(SYNTHESIS_COMMIT_RETRY_SECONDS)
+
+
 def _mark_cancelled(state: AppState, job_id: str) -> None:
-    with state.session_factory() as session:
-        job = session.get(SynthesisJob, job_id)
-        if job is None:
-            return
+    def cancel(job: SynthesisJob) -> None:
         job.status = "cancelled"
         job.finished_at = _now()
         job.query_text = None
-        session.commit()
+
+    _commit_synthesis_job(state, job_id, cancel)
 
 
 def _mark_failed(state: AppState, job_id: str, exc: Exception) -> None:
-    with state.session_factory() as session:
-        job = session.get(SynthesisJob, job_id)
-        if job is None:
-            return
+    def fail(job: SynthesisJob) -> None:
         job.status = "failed"
         job.failure_code = _failure_code(exc)
         job.error = str(exc)
         job.finished_at = _now()
         job.query_text = None
-        session.commit()
+
+    _commit_synthesis_job(state, job_id, fail)
 
 
 def _failure_code(exc: Exception) -> str:

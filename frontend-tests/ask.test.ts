@@ -46,8 +46,8 @@ function routes(table: Record<string, Route>): void {
   );
 }
 
-// The view opens in Chat mode; everything below is about the other two, which
-// share the question box and the result region.
+// The view opens in Chat mode; Report and Search share the question box but
+// keep independent actions and result regions.
 async function startAsk(): Promise<void> {
   const ask = await import("../frontend/ask.js");
   ask.init();
@@ -340,7 +340,7 @@ it("narrows the search to one picked paper, and lets the chip give it back", asy
   expect($("#ask-paper-chip-label").textContent).toBe("Hops and recall");
   expect(picker.hidden).toBe(true);
   // The empty state owns up to the filter rather than blaming the corpus.
-  await vi.waitFor(() => expect($("#ask-result").textContent).toContain("No passages in this paper matched"));
+  await vi.waitFor(() => expect($("#ask-search-result").textContent).toContain("No passages in this paper matched"));
 
   $<HTMLButtonElement>("#ask-paper-clear").click();
   await vi.waitFor(() => expect(bodies.length).toBe(2));
@@ -410,53 +410,36 @@ it("keeps Ask usable while a search runs, and cancels the search on demand", asy
 
   $<HTMLButtonElement>(".quiet-cancel").click();
   await vi.waitFor(() => expect($<HTMLButtonElement>("#search-btn").disabled).toBe(false));
-  expect($("#ask-result").textContent).toContain("Search cancelled.");
+  expect($("#ask-search-result").textContent).toContain("Search cancelled.");
   releaseSearch(Response.json(SEARCH_BODY));
 });
 
-it("drops a synthesis stream that lands after a newer Ask has taken over", async () => {
-  let releaseStaleStream: (response: Response) => void = () => {
-    throw new Error("The first synthesis stream did not start");
-  };
-  let jobs = 0;
+it("shows one action per mode and preserves each mode's last result", async () => {
   routes({
-    "/synthesize/jobs": () => Response.json({ job_id: `job-${++jobs}` }),
+    "/search": () => Response.json({ ...SEARCH_BODY, results: [] }),
+    "/synthesize/jobs": () => Response.json({ job_id: "job-1" }),
     "/synthesize/jobs/job-1/stream": () =>
-      new Promise<Response>((resolve) => {
-        releaseStaleStream = resolve;
-      }),
-    "/synthesize/jobs/job-1/cancel": () => Response.json({ status: "cancelled" }),
-    "/synthesize/jobs/job-2/stream": () => new Promise<Response>(() => {}),
-    "/search": () => new Promise<Response>(() => {}),
+      new Response(
+        'event: job\ndata: {"status":"completed","result":{"answer":"Report answer.","sources":[],"claims":[]}}\n\n',
+      ),
   });
   await startAsk();
 
-  const asked = (path: string) => vi.mocked(fetch).mock.calls.some(([called]) => called === path);
+  expect($("#ask-btn").hidden).toBe(false);
+  expect($("#search-btn").hidden).toBe(true);
   $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-1/stream")).toBe(true));
+  await vi.waitFor(() => expect($("#ask-report-result").textContent).toContain("Report answer."));
 
-  // A Search takeover cancels the Ask — and frees the Ask button — while that
-  // first poll is still in flight.
-  $("#search-btn").click();
-  await vi.waitFor(() => expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(false));
-
-  // The user asks again before the old poll resolves.
+  $('#ask-mode-seg button[data-ask-mode="search"]').click();
+  expect($("#ask-btn").hidden).toBe(true);
+  expect($("#search-btn").hidden).toBe(false);
   $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-2/stream")).toBe(true));
-  expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(true);
+  await vi.waitFor(() => expect($("#ask-search-result").textContent).toContain("No passages matched"));
 
-  releaseStaleStream(
-    new Response(
-      'event: job\ndata: {"status":"completed","result":{"answer":"Stale answer.","sources":[],"claims":[]}}\n\n',
-    ),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-
-  // The stale run owns nothing: not the region, not the busy state, not Cancel.
-  expect($("#ask-result").textContent).not.toContain("Stale answer.");
-  expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(true);
-  expect(document.querySelector("#ask-result .btn.ghost")).not.toBeNull();
+  $('#ask-mode-seg button[data-ask-mode="report"]').click();
+  expect($("#ask-report-result").textContent).toContain("Report answer.");
+  $('#ask-mode-seg button[data-ask-mode="search"]').click();
+  expect($("#ask-search-result").textContent).toContain("No passages matched");
 });
 
 it("reconnects to an active synthesis after refresh and renders its result", async () => {
@@ -480,7 +463,7 @@ it("reconnects to an active synthesis after refresh and renders its result", asy
   const ask = await import("../frontend/ask.js");
   ask.init();
 
-  await vi.waitFor(() => expect($("#ask-result").textContent).toContain("Recovered answer."));
+  await vi.waitFor(() => expect($("#ask-report-result").textContent).toContain("Recovered answer."));
   expect($<HTMLInputElement>("#ask-query").value).toBe("graph retrieval");
   expect(localStorage.getItem("sciquery.ask.active")).toBeNull();
 });
@@ -497,7 +480,7 @@ it("keeps Search usable while a synthesis runs", async () => {
   expect($<HTMLButtonElement>("#search-btn").disabled).toBe(false);
 
   // Cancelling releases only the Ask button.
-  $<HTMLButtonElement>("#ask-result .btn.ghost").click();
+  $<HTMLButtonElement>("#ask-report-result .btn.ghost").click();
   await vi.waitFor(() => expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(false));
-  expect($("#ask-result").textContent).toContain("Synthesis cancelled.");
+  expect($("#ask-report-result").textContent).toContain("Synthesis cancelled.");
 });
