@@ -110,12 +110,15 @@ it("accepting a candidate keeps the row and marks it added to the library", asyn
     [PENDING_PATH]: () => json(queue()),
     "POST /digest/d1/accept": () => json({ ...ITEMS[0], status: "accepted", paper_id: "p9" }),
   });
+  const { on } = await import("../frontend/bus.js");
+  let libraryChanges = 0;
+  on("library-changed", () => libraryChanges++);
   await openDigest();
 
   const accept = $<HTMLButtonElement>('.dg-row[data-id="d1"] .dg-accept');
   accept.click();
-  // The verdict runs a real ingestion, so it wears the busy idiom while it does.
   expect(accept.classList.contains("busy")).toBe(true);
+  expect(accept.textContent).toContain("Downloading");
   expect(accept.disabled).toBe(true);
   expect($<HTMLButtonElement>('.dg-row[data-id="d1"] .dg-dismiss').disabled).toBe(true);
   await flush();
@@ -124,6 +127,8 @@ it("accepting a candidate keeps the row and marks it added to the library", asyn
   expect(row.classList.contains("accepted")).toBe(true);
   expect(row.querySelector(".dg-added > span")?.textContent).toBe("added to library");
   expect(row.querySelector(".dg-actions")).toBeNull();
+  expect($("#digest-status").textContent).toContain("Added to your library");
+  expect(libraryChanges).toBe(1);
   // The row stays; only the review count drops.
   expect(all(".dg-row").length).toBe(2);
   expect($("#digest-badge").textContent).toBe("1");

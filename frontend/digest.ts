@@ -8,7 +8,7 @@
 
 import { api } from "./api.js";
 import { emit } from "./bus.js";
-import { $, authorsLine, busyLine, el, esc, scrim, statusLine, toast } from "./dom.js";
+import { $, authorsLine, busyLine, el, esc, scrim, showElapsed, statusLine, toast } from "./dom.js";
 
 interface DigestItem {
   id: string;
@@ -218,14 +218,13 @@ async function decide(
   const label = pressed.textContent || "";
   pressed.disabled = true;
   other.disabled = true;
-  if (verdict === "accept") {
-    pressed.classList.add("busy");
-    pressed.textContent = "Adding…";
-  }
+  const stopTimer = verdict === "accept" ? showElapsed(pressed, "Downloading and indexing") : null;
+  if (verdict === "accept") pressed.classList.add("busy");
   let decided: DigestItem;
   try {
     decided = await api<DigestItem>("/digest/" + encodeURIComponent(item.id) + "/" + verdict, { method: "POST" });
   } catch (error: unknown) {
+    stopTimer?.();
     pressed.classList.remove("busy");
     pressed.textContent = label;
     pressed.disabled = false;
@@ -233,7 +232,12 @@ async function decide(
     statusLine($("digest-status"), error instanceof Error ? error.message : String(error), "error");
     return;
   }
+  stopTimer?.();
   settle(item, verdict, decided.paper_id);
+  if (verdict === "accept") {
+    statusLine($("digest-status"), "Added to your library.", "success");
+    emit("library-changed", decided.paper_id ?? null);
+  }
 }
 
 // A decided row does not vanish mid-review: accepted rows keep their place with

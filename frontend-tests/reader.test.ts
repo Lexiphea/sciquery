@@ -182,6 +182,20 @@ it("resizes both reader sidebars with accessible separator keys", async () => {
   expect(right.tabIndex).toBe(0);
 });
 
+it("refreshes a loaded library when another view adds a paper", async () => {
+  const read = await import("../frontend/read.js");
+  const { emit } = await import("../frontend/bus.js");
+  read.init();
+  await read.activate();
+  vi.mocked(fetch).mockClear();
+
+  emit("library-changed", "paper-3");
+
+  await vi.waitFor(() =>
+    expect(vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/papers?"))).toHaveLength(1),
+  );
+});
+
 it("coalesces the startup library preload", async () => {
   const read = await import("../frontend/read.js");
 

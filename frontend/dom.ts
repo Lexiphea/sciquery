@@ -80,6 +80,16 @@ export function busyLine(verb: string, trailing = ""): string {
   return '<div class="busy-line"><span class="spinner"></span>' + esc(verb) + trailing + "</div>";
 }
 
+export function showElapsed(button: HTMLButtonElement, verb: string): () => void {
+  const started = performance.now();
+  const update = () => {
+    button.textContent = verb + " · " + ((performance.now() - started) / 1000).toFixed(1) + "s";
+  };
+  update();
+  const timer = setInterval(update, 200);
+  return () => clearInterval(timer);
+}
+
 // A toast may carry one action — the undo affordance that lets a destructive
 // gesture skip its confirm dialog. Showing a new action toast retires the old
 // one, so the action must be idempotent from the caller's side. A plain toast

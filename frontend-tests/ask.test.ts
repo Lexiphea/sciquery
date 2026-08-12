@@ -5,8 +5,23 @@ const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
 
 type Route = (path: string) => Response | Promise<Response>;
 
+function memoryStorage(): Storage {
+  const entries = new Map<string, string>();
+  return {
+    get length() {
+      return entries.size;
+    },
+    clear: () => entries.clear(),
+    getItem: (key) => entries.get(key) ?? null,
+    key: (index) => [...entries.keys()][index] ?? null,
+    removeItem: (key) => entries.delete(key),
+    setItem: (key, value) => entries.set(key, value),
+  };
+}
+
 beforeEach(() => {
   vi.resetModules();
+  vi.stubGlobal("localStorage", memoryStorage());
   document.documentElement.innerHTML = shell;
   window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
 });
@@ -334,6 +349,24 @@ it("narrows the search to one picked paper, and lets the chip give it back", asy
   expect(picker.hidden).toBe(false);
 });
 
+it("refreshes the library when an arXiv ingestion job completes", async () => {
+  const { on } = await import("../frontend/bus.js");
+  let libraryChanges = 0;
+  on("library-changed", () => libraryChanges++);
+  routes({
+    "/ingest/source": () => Response.json({ job_id: "ingest-1" }),
+    "/jobs/ingest-1": () => Response.json({ status: "completed", papers_processed: 2 }),
+  });
+  await startAsk();
+  $<HTMLInputElement>("#arxiv-query").value = "citation retrieval";
+
+  $("#arxiv-add").click();
+
+  await vi.waitFor(() => expect($("#arxiv-status").textContent).toContain("completed"));
+  expect($("#arxiv-status").textContent).toContain("2 processed");
+  expect(libraryChanges).toBe(1);
+});
+
 it("sends the venue and graph-hop controls with both search and synthesis", async () => {
   const bodies: string[] = [];
   vi.stubGlobal(
@@ -424,6 +457,32 @@ it("drops a synthesis stream that lands after a newer Ask has taken over", async
   expect($("#ask-result").textContent).not.toContain("Stale answer.");
   expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(true);
   expect(document.querySelector("#ask-result .btn.ghost")).not.toBeNull();
+});
+
+it("reconnects to an active synthesis after refresh and renders its result", async () => {
+  let streams = 0;
+  routes({
+    "/synthesize/jobs": () => Response.json({ job_id: "job-1" }),
+    "/synthesize/jobs/job-1/stream": () => {
+      streams += 1;
+      if (streams === 1) return new Promise<Response>(() => {});
+      return new Response(
+        'event: job\ndata: {"status":"completed","result":{"answer":"Recovered answer.","sources":[],"claims":[]}}\n\n',
+      );
+    },
+  });
+  await startAsk();
+  $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() => expect(localStorage.getItem("sciquery.ask.active")).toContain("job-1"));
+
+  vi.resetModules();
+  document.documentElement.innerHTML = shell;
+  const ask = await import("../frontend/ask.js");
+  ask.init();
+
+  await vi.waitFor(() => expect($("#ask-result").textContent).toContain("Recovered answer."));
+  expect($<HTMLInputElement>("#ask-query").value).toBe("graph retrieval");
+  expect(localStorage.getItem("sciquery.ask.active")).toBeNull();
 });
 
 it("keeps Search usable while a synthesis runs", async () => {

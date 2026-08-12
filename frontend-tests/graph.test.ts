@@ -256,6 +256,9 @@ describe("adding a cited paper from arXiv", () => {
   });
 
   it("sends the arXiv id, then turns the row into a live cross-reference", async () => {
+    const { on } = await import("../frontend/bus.js");
+    let libraryChanges = 0;
+    on("library-changed", () => libraryChanges++);
     ingest = () =>
       new Response(JSON.stringify({ paper_id: "p9", created: true }), {
         status: 200,
@@ -264,7 +267,9 @@ describe("adding a cited paper from arXiv", () => {
     await openPanel();
 
     const card = cards()[0];
-    card.querySelector<HTMLButtonElement>(".gp-add")!.click();
+    const add = card.querySelector<HTMLButtonElement>(".gp-add")!;
+    add.click();
+    expect(add.textContent).toContain("downloading");
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(fetch).toHaveBeenCalledWith(
@@ -275,6 +280,8 @@ describe("adding a cited paper from arXiv", () => {
     expect(card.querySelector(".gp-tag")?.textContent).toBe("in library");
     expect(card.querySelector(".gp-card-title")?.tagName).toBe("BUTTON");
     expect([...card.querySelectorAll(".gp-mini")].map((b) => b.textContent)).toEqual(["Show in graph", "Reader"]);
+    expect(libraryChanges).toBe(1);
+    expect(element("#toast").textContent).toContain("Added from arXiv");
   });
 
   it("keeps the row addable and says why when the ingestion fails", async () => {

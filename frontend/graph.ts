@@ -12,7 +12,7 @@ import * as d3 from "d3";
 // round-trip. Depth and seed still refetch.
 import { api } from "./api.js";
 import { emit } from "./bus.js";
-import { $, authorsLine, busyLine, debounce, el, esc, num, skeleton, toast } from "./dom.js";
+import { $, authorsLine, busyLine, debounce, el, esc, num, showElapsed, skeleton, toast } from "./dom.js";
 import { openPaperDrawer } from "./drawer.js";
 import * as trace from "./trace.js";
 import { mountPaperTypeahead } from "./typeahead.js";
@@ -1433,21 +1433,24 @@ async function addFromArxiv(card: HTMLElement, r: PanelRow, btn: HTMLButtonEleme
   if (btn.disabled) return;
   btn.disabled = true;
   btn.classList.add("busy");
-  btn.textContent = "adding…";
+  const stopTimer = showElapsed(btn, "downloading and indexing");
   let added: IngestedPaper;
   try {
     added = await api<IngestedPaper>("/ingest/arxiv", { method: "POST", body: { arxiv_id: r.arxivId! } });
   } catch (error: unknown) {
+    stopTimer();
     btn.disabled = false;
     btn.classList.remove("busy");
     btn.textContent = "add from arXiv";
     toast(error instanceof Error ? error.message : String(error));
     return;
   }
+  stopTimer();
   r.id = added.paper_id;
   r.added = true;
   fillCard(card, r);
-  toast(added.created ? "Added from arXiv." : "Already in your library.");
+  emit("library-changed", added.paper_id);
+  toast(added.created ? "Added from arXiv — ready in your library." : "Already in your library.");
 }
 // =====================================================================
 // Legend — links line + interactive cluster chips

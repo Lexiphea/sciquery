@@ -2,6 +2,7 @@
 
 type Events = {
   "open-reader": string;
+  "library-changed": string | null;
   "seed-graph": { paperId: string; title: string };
   "show-ask-grow": undefined;
 };

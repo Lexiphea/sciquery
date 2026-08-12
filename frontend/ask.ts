@@ -188,6 +188,12 @@ const MODE_LEDE: Record<AskMode, string> = {
   search: "The corpus ranked passage by passage, each hit showing the retrieval channels that found it.",
 };
 const MODE_KEY = "sciquery.ask.mode";
+const ACTIVE_ASK_KEY = "sciquery.ask.active";
+interface ActiveAsk {
+  jobId: string;
+  controls: AskControls;
+  startedAt: number;
+}
 // Chat mode has two scopes: the whole corpus, and a comparison pinned to the
 // 2-3 papers the reader chose. Each keeps its own transcript, so leaving a
 // comparison gives the corpus conversation back untouched.
@@ -472,16 +478,40 @@ function ruleLabel(text: string, meta?: string): string {
 // =====================================================================
 // Synthesis flow
 // =====================================================================
-async function runAsk(ev?: Event): Promise<void> {
-  if (ev) ev.preventDefault();
-  if (askRunning) return;
-  const c = readControls();
-  if (!c.query) {
-    $<HTMLInputElement>("ask-query").focus();
-    return;
+function saveActiveAsk(active: ActiveAsk | null): void {
+  try {
+    if (active) localStorage.setItem(ACTIVE_ASK_KEY, JSON.stringify(active));
+    else localStorage.removeItem(ACTIVE_ASK_KEY);
+  } catch {
+    /* private mode */
   }
-  abortSearch(); // taking over the shared result region
-  const myRun = ++askRun;
+}
+function loadActiveAsk(): ActiveAsk | null {
+  try {
+    const active = JSON.parse(localStorage.getItem(ACTIVE_ASK_KEY) || "null") as ActiveAsk | null;
+    return active?.jobId && active.controls?.query ? active : null;
+  } catch {
+    return null;
+  }
+}
+function restoreControls(c: AskControls): void {
+  $<HTMLInputElement>("ask-query").value = c.query;
+  $<HTMLSelectElement>("retrieval-mode").value = c.retrievalMode;
+  $<HTMLInputElement>("top-k").value = String(c.topK);
+  $<HTMLInputElement>("year-min").value = c.yearMin == null ? "" : String(c.yearMin);
+  $<HTMLInputElement>("year-max").value = c.yearMax == null ? "" : String(c.yearMax);
+  $<HTMLInputElement>("ask-venue").value = c.venue;
+  $<HTMLSelectElement>("max-hops").value = String(c.maxHops);
+  $<HTMLSelectElement>("output-format").value = c.format;
+  $("mode-seg")
+    .querySelectorAll<HTMLButtonElement>("button")
+    .forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === c.mode));
+    });
+}
+
+async function monitorAsk(active: ActiveAsk, myRun: number): Promise<void> {
+  const { jobId, controls: c, startedAt } = active;
   let cancelled = false;
   const stale = (): boolean => cancelled || myRun !== askRun;
   setAskBusy(true);
@@ -490,45 +520,33 @@ async function runAsk(ev?: Event): Promise<void> {
   const wl = new Worklog(region);
   const cancelRow = el('<div style="margin-top:8px"><button type="button" class="btn ghost">Cancel</button></div>');
   region.appendChild(cancelRow);
-  const started = performance.now();
   let stageIdx = -1;
-  const advanceStage = (sourceCount?: number): void => {
-    const elapsed = (performance.now() - started) / 1000;
+  const advanceStage = (): void => {
+    const elapsed = (Date.now() - startedAt) / 1000;
     let idx = 0;
     for (let i = 0; i < STAGES.length; i++) if (elapsed >= STAGES[i][0]) idx = i;
     if (idx !== stageIdx) {
       stageIdx = idx;
-      wl.status(STAGES[idx][1] + (sourceCount ? " — " + sourceCount + " sources in hand" : ""));
+      wl.status(STAGES[idx][1]);
     }
   };
   advanceStage();
-  const body = baseBody(c);
-  body.mode = c.mode;
-  body.output_format = c.format;
-  body.expand_citations = true;
-  body.include_citation_contexts = true;
-  let jobId: string | null = null;
+  const stageTimer = setInterval(advanceStage, 1000);
   const streamAbort = new AbortController();
   const finish = (fn: "done" | "error"): void => {
-    // Generation only: cancel() marks itself cancelled and still has to tear
-    // its own run down.
     if (myRun !== askRun) return;
+    clearInterval(stageTimer);
     streamAbort.abort();
     wl[fn === "error" ? "fail" : "done"]();
     cancelRow.remove();
     askCancel = null;
     setAskBusy(false);
+    saveActiveAsk(null);
   };
-  // Stops the flow without touching the region, so a takeover can render its
-  // own output over it; the Cancel button adds the "cancelled" note itself.
   const cancel = (): void => {
     if (stale()) return;
     cancelled = true;
-    if (jobId) {
-      api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" }).catch(() => {
-        /* best effort */
-      });
-    }
+    void api("/synthesize/jobs/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" }).catch(() => {});
     finish("error");
   };
   askCancel = cancel;
@@ -536,43 +554,14 @@ async function runAsk(ev?: Event): Promise<void> {
     cancel();
     region.innerHTML = ruleLabel("Answer") + '<div class="state-quiet">Synthesis cancelled.</div>';
   });
-  // Prefer the async job resource; fall back to sync on 404.
-  let created: CreatedJob | null = null;
-  try {
-    created = await api<CreatedJob>("/synthesize/jobs", { method: "POST", body: { ...body } });
-  } catch (e) {
-    if (stale()) return;
-    if (!(e instanceof ApiError && e.status === 404)) {
-      finish("error");
-      region.innerHTML = ruleLabel("Answer") + errorBlock("Synthesis failed to start.", errorMessage(e));
-      return;
-    }
-  }
-  if (stale()) return;
-  if (!created || !created.job_id) {
-    // Synchronous fallback.
-    try {
-      const data = await api<SynthesisResult>("/synthesize", { method: "POST", body: { ...body } });
-      if (stale()) return;
-      finish("done");
-      renderSynthesis(data, c);
-    } catch (e) {
-      if (stale()) return;
-      finish("error");
-      region.innerHTML = ruleLabel("Answer") + errorBlock("Synthesis failed.", errorMessage(e));
-    }
-    return;
-  }
-  jobId = created.job_id;
   try {
     await sseStream<SynthesisJob>(
       "/synthesize/jobs/" + encodeURIComponent(jobId) + "/stream",
       {},
       (event, job) => {
         if (event !== "job" || stale()) return;
-        if (job.status === "pending" || job.status === "running") {
-          advanceStage(job.result && job.result.sources ? job.result.sources.length : 0);
-        } else if (job.status === "completed" && job.result) {
+        if (job.status === "pending" || job.status === "running") return;
+        if (job.status === "completed" && job.result) {
           finish("done");
           renderSynthesis(job.result, c);
         } else if (job.status === "cancelled") {
@@ -592,9 +581,88 @@ async function runAsk(ev?: Event): Promise<void> {
     );
   } catch (e) {
     if (stale() || (e instanceof DOMException && e.name === "AbortError")) return;
-    finish("error");
-    region.innerHTML = ruleLabel("Answer") + errorBlock("Lost track of the synthesis job.", errorMessage(e));
+    clearInterval(stageTimer);
+    wl.fail();
+    cancelRow.remove();
+    askCancel = null;
+    setAskBusy(false);
+    region.innerHTML =
+      ruleLabel("Answer") + errorBlock("Lost track of the synthesis job.", errorMessage(e) + " Refresh to reconnect.");
   }
+}
+
+async function runAsk(ev?: Event): Promise<void> {
+  if (ev) ev.preventDefault();
+  if (askRunning) return;
+  const c = readControls();
+  if (!c.query) {
+    $<HTMLInputElement>("ask-query").focus();
+    return;
+  }
+  abortSearch(); // taking over the shared result region
+  const myRun = ++askRun;
+  const stale = (): boolean => myRun !== askRun;
+  setAskBusy(true);
+  const region = resultRegion();
+  region.innerHTML = ruleLabel("Answer");
+  const cancelRow = el(
+    '<div class="state-quiet">Starting synthesis… <button type="button" class="btn ghost">Cancel</button></div>',
+  );
+  region.appendChild(cancelRow);
+  let cancelled = false;
+  askCancel = () => {
+    cancelled = true;
+    askCancel = null;
+    setAskBusy(false);
+  };
+  cancelRow.querySelector<HTMLButtonElement>("button")!.addEventListener("click", () => {
+    askCancel?.();
+    region.innerHTML = ruleLabel("Answer") + '<div class="state-quiet">Synthesis cancelled.</div>';
+  });
+  const body = baseBody(c);
+  body.mode = c.mode;
+  body.output_format = c.format;
+  body.expand_citations = true;
+  body.include_citation_contexts = true;
+  // Prefer the async job resource; fall back to sync on 404.
+  let created: CreatedJob | null = null;
+  try {
+    created = await api<CreatedJob>("/synthesize/jobs", { method: "POST", body: { ...body } });
+  } catch (e) {
+    if (stale() || cancelled) return;
+    if (!(e instanceof ApiError && e.status === 404)) {
+      setAskBusy(false);
+      region.innerHTML = ruleLabel("Answer") + errorBlock("Synthesis failed to start.", errorMessage(e));
+      return;
+    }
+  }
+  if (stale()) return;
+  if (cancelled) {
+    if (created?.job_id) {
+      void api("/synthesize/jobs/" + encodeURIComponent(created.job_id) + "/cancel", { method: "POST" }).catch(
+        () => {},
+      );
+    }
+    return;
+  }
+  if (!created || !created.job_id) {
+    // Synchronous fallback.
+    try {
+      const data = await api<SynthesisResult>("/synthesize", { method: "POST", body: { ...body } });
+      if (stale()) return;
+      setAskBusy(false);
+      renderSynthesis(data, c);
+    } catch (e) {
+      if (stale()) return;
+      setAskBusy(false);
+      region.innerHTML = ruleLabel("Answer") + errorBlock("Synthesis failed.", errorMessage(e));
+    }
+    return;
+  }
+  askCancel = null;
+  const active = { jobId: created.job_id, controls: c, startedAt: Date.now() };
+  saveActiveAsk(active);
+  await monitorAsk(active, myRun);
 }
 function errorBlock(title: string, detail?: string): string {
   return '<div class="error-state"><strong>' + esc(title) + "</strong>" + esc(detail || "") + "</div>";
@@ -1208,6 +1276,7 @@ function pollJob(jobId: string, status: HTMLElement, label: string): void {
     } else {
       growTimers.delete(jobId);
       const bad = job.status === "failed" || job.status === "interrupted";
+      if (!bad && job.papers_processed) emit("library-changed", null);
       let msg = label + " — " + job.status + (counts ? " · " + counts : "");
       if (bad && job.error_log && job.error_log.length) msg += " · " + job.error_log[job.error_log.length - 1];
       statusLine(status, msg, bad ? "error" : "success");
@@ -1293,7 +1362,12 @@ export function init(): void {
         if (button.dataset.askMode === "chat") enterChat();
       });
     });
-  setAskMode(rememberedMode());
+  const activeAsk = loadActiveAsk();
+  if (activeAsk) {
+    restoreControls(activeAsk.controls);
+    setAskMode("report");
+    void monitorAsk(activeAsk, ++askRun);
+  } else setAskMode(rememberedMode());
   $("mode-seg")
     .querySelectorAll<HTMLButtonElement>("button")
     .forEach((b) => {
@@ -1306,6 +1380,7 @@ export function init(): void {
       });
     });
   wireDropzone($("ask-drop"), $<HTMLInputElement>("ask-file"), $("ask-upload-status"), (data: UploadResult) => {
+    emit("library-changed", data.paper_id);
     openPaperDrawer(data.paper_id);
   });
   $("arxiv-add").addEventListener("click", addFromArxiv);
