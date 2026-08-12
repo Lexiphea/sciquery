@@ -44,10 +44,6 @@ COPY --from=pi-runtime /opt/pi /opt/pi
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 
-COPY src ./src
-COPY --from=frontend-builder /build/src/sciquery/api/static/js ./src/sciquery/api/static/js
-COPY pi ./pi
-
 EXPOSE 8000
 CMD ["/app/.venv/bin/uvicorn", "sciquery.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
 
@@ -68,8 +64,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM runtime-base AS runtime-cuda
 
 COPY --from=cuda-python-builder /app/.venv ./.venv
+COPY src ./src
+COPY --from=frontend-builder /build/src/sciquery/api/static/js ./src/sciquery/api/static/js
+COPY pi ./pi
 
 
 FROM runtime-base AS runtime-cpu
 
 COPY --from=python-builder /app/.venv ./.venv
+COPY src ./src
+COPY --from=frontend-builder /build/src/sciquery/api/static/js ./src/sciquery/api/static/js
+COPY pi ./pi
