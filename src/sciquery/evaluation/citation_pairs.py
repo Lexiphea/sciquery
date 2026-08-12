@@ -109,6 +109,17 @@ def mask_leakage(query_text: str, cited: object) -> str:
         title = (getattr(cited, "title", None) or "").strip()
         if title and _title_is_maskable(title):
             text = re.sub(re.escape(title), " ", text, flags=re.IGNORECASE)
+        year = getattr(cited, "year", None)
+        if year:
+            text = re.sub(rf"\b{re.escape(str(year))}\b", " ", text)
+        venue = (getattr(cited, "venue", None) or "").strip()
+        if venue and _title_is_maskable(venue):
+            text = re.sub(re.escape(venue), " ", text, flags=re.IGNORECASE)
+        external_ids = getattr(cited, "external_ids", None) or {}
+        if isinstance(external_ids, dict):
+            for identifier in external_ids.values():
+                if identifier:
+                    text = re.sub(re.escape(str(identifier)), " ", text, flags=re.IGNORECASE)
         for surname in _author_surnames(getattr(cited, "authors", None)):
             text = re.sub(rf"\b{re.escape(surname)}\b", " ", text, flags=re.IGNORECASE)
 
@@ -119,8 +130,21 @@ def _is_leaky_or_short(masked: str, cited: object, min_tokens: int = _MIN_QUERY_
     if len(_WORD_RE.findall(masked.lower())) < min_tokens:
         return True
     if cited is not None:
+        normalized = masked.lower()
         title = (getattr(cited, "title", None) or "").strip().lower()
-        if title and _title_is_maskable(title) and title in masked.lower():
+        if title and _title_is_maskable(title) and title in normalized:
+            return True
+        identifiers = [
+            getattr(cited, "doi", None),
+            getattr(cited, "arxiv_id", None),
+            *((getattr(cited, "external_ids", None) or {}).values()),
+        ]
+        if any(str(identifier).lower() in normalized for identifier in identifiers if identifier):
+            return True
+        if any(
+            re.search(rf"\b{re.escape(surname.lower())}\b", normalized)
+            for surname in _author_surnames(getattr(cited, "authors", None))
+        ):
             return True
     return False
 
@@ -184,6 +208,17 @@ def generate_citation_pairs(
         for paper in session.scalars(select(Paper).where(Paper.paper_id.in_(paper_ids))).all()
     }
 
+    relationship_context_ids: dict[tuple[str, str], list[str]] = {}
+    duplicate_context_ids: dict[str, list[str]] = {}
+    for citation in citations:
+        if citation.cited_paper_id:
+            relationship_context_ids.setdefault(
+                (citation.citing_paper_id, citation.cited_paper_id), []
+            ).append(citation.citation_id)
+        normalized_context = re.sub(r"\s+", " ", (citation.context_sentence or "").lower()).strip()
+        if normalized_context:
+            duplicate_context_ids.setdefault(normalized_context, []).append(citation.citation_id)
+
     pairs: list[dict] = []
     rejected = 0
     for citation in citations:
@@ -206,7 +241,23 @@ def generate_citation_pairs(
             {
                 "query_id": citation.citation_id,
                 "query": query_text,
+                "citing_paper_id": citation.citing_paper_id,
                 "relevant_paper_ids": [citation.cited_paper_id],
+                "held_out_context_ids": list(
+                    dict.fromkeys(
+                        [
+                            *relationship_context_ids[
+                                (citation.citing_paper_id, citation.cited_paper_id)
+                            ],
+                            *duplicate_context_ids.get(
+                                re.sub(
+                                    r"\s+", " ", (citation.context_sentence or "").lower()
+                                ).strip(),
+                                [],
+                            ),
+                        ]
+                    )
+                ),
             }
         )
     if rejected:
@@ -265,7 +316,7 @@ class CitationPairsBenchmark(BaseBenchmark):
             start = self.clock()
             items = retriever.retrieve(str(pair["query"]), mode=mode, top_k=k)
             latency = max(0.0, self.clock() - start)
-            ranked_doc_ids = [item.paper_id for item in items]
+            ranked_doc_ids = list(dict.fromkeys(item.paper_id for item in items))
             qrels = {paper_id: 1 for paper_id in pair["relevant_paper_ids"]}
             scores = retrieval_metrics_at_k(ranked_doc_ids, qrels, k)
             latencies.append(latency)

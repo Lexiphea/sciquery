@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import json
 import shutil
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +24,8 @@ from sciquery.evaluation.beir_benchmark import (
     beir_id_mapper,
     resolve_beir_dataset,
 )
+from sciquery.evaluation.paired import compare_paired, holm_adjust
+from sciquery.evaluation.progress import ProgressLogger, status
 from sciquery.index import Bm25Index, TfidfKeywordIndex
 from sciquery.ingestion import load_corpus, upsert_paper
 from sciquery.models import Paper
@@ -46,10 +51,15 @@ _CACHE_FINGERPRINT_FILE = "beir_cache.sha256"
 _INDEX_CACHE_VERSION = 1
 _COMPARISON_MODES = [
     RetrievalMode.baseline_bm25,
-    RetrievalMode.semantic_only,
     RetrievalMode.ablation_no_reranker,
     RetrievalMode.hybrid,
 ]
+_BEIR_CSV_METRICS = ("ndcg_at_k", "mrr", "recall_at_k")
+_MODE_LABELS = {
+    str(RetrievalMode.baseline_bm25): "bm25",
+    str(RetrievalMode.ablation_no_reranker): "fusion",
+    str(RetrievalMode.hybrid): "full_hybrid",
+}
 _COMPARISON_METRICS = (
     "ndcg_at_k",
     "mrr",
@@ -62,7 +72,7 @@ _COMPARISON_METRICS = (
 
 
 def _status(message: str) -> None:
-    print(message, flush=True)
+    status(message)
 
 
 def _embed_with_progress(embedder: Any, texts: list[str], label: str) -> np.ndarray:
@@ -402,6 +412,7 @@ def run_beir_evals(
         dataset_dir, id_mapper=beir_id_mapper(state.session_factory), ci_seed=seed
     )
     retriever = state.retriever
+    retriever.embedder.embed_query = cache(retriever.embedder.embed_query)
     if RetrievalMode.hybrid in modes and getattr(retriever, "graph", None) is None:
         _status("[prepare] No citation graph is available; hybrid uses SPECTER + BM25 + reranking")
     _warm_up_retriever(benchmark, retriever, modes, k)
@@ -412,6 +423,10 @@ def run_beir_evals(
     results: dict[str, EvalResult] = {}
     for position, mode in enumerate(modes, start=1):
         _status(f"[eval {position}/{len(modes)}] Running {mode}...")
+        progress = ProgressLogger(f"[BEIR {name} {mode}]", len(benchmark.queries), "queries")
+        benchmark.progress_callback = lambda completed, _total, query_id, logger=progress: (
+            logger.update(completed, detail=f"query={query_id}")
+        )
         result = benchmark.run(retriever, mode=mode, k=k)
         results[str(mode)] = result
         with state.session_factory() as session:
@@ -478,6 +493,182 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+def _load_csv_results(paths: list[Path], reports_dir: Path) -> dict[str, EvalResult]:
+    results: dict[str, EvalResult] = {}
+    for path in paths:
+        raw_path = reports_dir / "raw" / f"{path.stem}.json"
+        if not raw_path.exists():
+            continue
+        result = EvalResult.model_validate_json(raw_path.read_text(encoding="utf-8"))
+        results[result.retrieval_mode] = result
+    return results
+
+
+def _as_float(value: object) -> float:
+    if isinstance(value, int | float | str):
+        return float(value)
+    raise TypeError(f"expected a number, got {type(value).__name__}")
+
+
+def _write_csv(path: Path, rows: list[dict[str, object]], fields: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_beir_csv(
+    results_by_dataset: dict[str, dict[str, EvalResult]],
+    output_dir: Path,
+    *,
+    k: int,
+    seed: int,
+    bootstrap_samples: int = 10_000,
+    permutations: int = 10_000,
+) -> tuple[Path, Path]:
+    """Write per-query results and hybrid-minus-BM25 paired statistics."""
+    query_rows: list[dict[str, object]] = []
+    summary_rows: list[dict[str, object]] = []
+    paired_rows: list[dict[str, object]] = []
+
+    for dataset, results in sorted(results_by_dataset.items()):
+        for mode, result in results.items():
+            configuration = _MODE_LABELS.get(mode, mode)
+            for query_id, row in sorted(result.per_query.items()):
+                query_rows.append(
+                    {
+                        "dataset": dataset,
+                        "query_id": query_id,
+                        "configuration": configuration,
+                        "k": k,
+                        "ndcg_at_k": row.get("ndcg_at_k", 0.0),
+                        "mrr": row.get("mrr", 0.0),
+                        "recall_at_k": row.get("recall_at_k", 0.0),
+                        "precision_at_k": row.get("precision_at_k", 0.0),
+                        "hit_at_k": row.get("hit_rate_at_k", 0.0),
+                        "ap_at_k": row.get("ap_at_k", 0.0),
+                        "latency_sec": row.get("latency_sec", 0.0),
+                        "ranked_document_ids": json.dumps(row.get("ranked_doc_ids", [])),
+                        "seed": seed,
+                    }
+                )
+            for metric in _BEIR_CSV_METRICS:
+                summary_rows.append(
+                    {
+                        "row_type": "configuration_mean",
+                        "dataset": dataset,
+                        "configuration": configuration,
+                        "metric": metric,
+                        "k": k,
+                        "mean": result.metrics.get(metric, 0.0),
+                        "seed": seed,
+                    }
+                )
+
+        hybrid = results.get(str(RetrievalMode.hybrid))
+        bm25 = results.get(str(RetrievalMode.baseline_bm25))
+        if hybrid is None or bm25 is None:
+            continue
+        for metric in _BEIR_CSV_METRICS:
+            comparison = compare_paired(
+                {
+                    query_id: float(row.get(metric, 0.0))
+                    for query_id, row in hybrid.per_query.items()
+                },
+                {query_id: float(row.get(metric, 0.0)) for query_id, row in bm25.per_query.items()},
+                seed=seed,
+                bootstrap_samples=bootstrap_samples,
+                permutations=permutations,
+            )
+            paired_rows.append(
+                {
+                    "row_type": "hybrid_minus_bm25",
+                    "dataset": dataset,
+                    "configuration": "full_hybrid",
+                    "baseline_configuration": "bm25",
+                    "metric": metric,
+                    "k": k,
+                    "mean": comparison.left_mean,
+                    "baseline_mean": comparison.right_mean,
+                    "paired_difference": comparison.mean_difference,
+                    "ci_95_lower": comparison.ci_lower,
+                    "ci_95_upper": comparison.ci_upper,
+                    "permutation_p_value": comparison.permutation_p_value,
+                    "queries": comparison.query_count,
+                    "improved": comparison.improved,
+                    "improved_percent": 100.0 * comparison.improved / comparison.query_count,
+                    "unchanged": comparison.unchanged,
+                    "unchanged_percent": 100.0 * comparison.unchanged / comparison.query_count,
+                    "worsened": comparison.worsened,
+                    "worsened_percent": 100.0 * comparison.worsened / comparison.query_count,
+                    "seed": seed,
+                    "bootstrap_samples": bootstrap_samples,
+                    "bootstrap_unit": "query",
+                    "permutations": permutations,
+                }
+            )
+
+    for metric in _BEIR_CSV_METRICS:
+        family = [row for row in paired_rows if row["metric"] == metric]
+        adjusted = holm_adjust([_as_float(row["permutation_p_value"]) for row in family])
+        for row, adjusted_p in zip(family, adjusted, strict=True):
+            row["holm_adjusted_p_value"] = adjusted_p
+            row["holm_family_size"] = len(family)
+    summary_rows.extend(paired_rows)
+
+    query_path = output_dir / "beir_per_query.csv"
+    summary_path = output_dir / "beir_summary.csv"
+    _write_csv(
+        query_path,
+        query_rows,
+        [
+            "dataset",
+            "query_id",
+            "configuration",
+            "k",
+            "ndcg_at_k",
+            "mrr",
+            "recall_at_k",
+            "precision_at_k",
+            "hit_at_k",
+            "ap_at_k",
+            "latency_sec",
+            "ranked_document_ids",
+            "seed",
+        ],
+    )
+    summary_fields = [
+        "row_type",
+        "dataset",
+        "configuration",
+        "baseline_configuration",
+        "metric",
+        "k",
+        "mean",
+        "baseline_mean",
+        "paired_difference",
+        "ci_95_lower",
+        "ci_95_upper",
+        "permutation_p_value",
+        "holm_adjusted_p_value",
+        "holm_family_size",
+        "queries",
+        "improved",
+        "improved_percent",
+        "unchanged",
+        "unchanged_percent",
+        "worsened",
+        "worsened_percent",
+        "seed",
+        "bootstrap_samples",
+        "bootstrap_unit",
+        "permutations",
+    ]
+    _write_csv(summary_path, summary_rows, summary_fields)
+    return query_path, summary_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate SciQuery hybrid retrieval on BEIR.")
     parser.add_argument(
@@ -487,6 +678,9 @@ def main() -> None:
         help="Dataset to evaluate. Omit to evaluate every downloaded BEIR dataset.",
     )
     parser.add_argument("--k", type=_positive_int, default=10)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--bootstrap-samples", type=_positive_int, default=10_000)
+    parser.add_argument("--permutations", type=_positive_int, default=10_000)
     parser.add_argument(
         "--reports-dir",
         default="evals",
@@ -510,6 +704,7 @@ def main() -> None:
     if not names:
         parser.error("No downloaded BEIR datasets found. Run scripts/download_beir.py first.")
 
+    csv_results: dict[str, dict[str, EvalResult]] = {}
     for position, name in enumerate(names, start=1):
         _status(f"[dataset {position}/{len(names)}] Starting {name}")
         workdir = args.workdir / name if args.workdir and len(names) > 1 else args.workdir
@@ -521,11 +716,30 @@ def main() -> None:
                 Path(args.reports_dir),
                 reuse=args.reuse,
                 workdir=workdir,
+                seed=args.seed,
             )
         except (FileNotFoundError, RuntimeError, ValueError) as exc:
             parser.error(str(exc))
         for path in paths:
             print(path)
+        csv_results[name] = _load_csv_results(paths, Path(args.reports_dir))
+        _status(f"[dataset {position}/{len(names)}] Completed {name}")
+
+    if csv_results and all(csv_results.values()):
+        _status(
+            f"[statistics] Running {args.bootstrap_samples:,} bootstrap samples and "
+            f"{args.permutations:,} permutations"
+        )
+        for path in write_beir_csv(
+            csv_results,
+            Path(args.reports_dir),
+            k=args.k,
+            seed=args.seed,
+            bootstrap_samples=args.bootstrap_samples,
+            permutations=args.permutations,
+        ):
+            print(path)
+        _status("[complete] BEIR evaluation finished")
 
 
 if __name__ == "__main__":

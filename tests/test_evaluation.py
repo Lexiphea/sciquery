@@ -180,6 +180,10 @@ def _write_beir_fixture(path: Path) -> None:
 def test_beir_benchmark_end_to_end(tmp_path: Path) -> None:
     _write_beir_fixture(tmp_path)
     benchmark = BeirBenchmark(tmp_path, clock=iter([0.0, 0.1, 0.1, 0.3]).__next__)
+    progress: list[tuple[int, int, str]] = []
+    benchmark.progress_callback = lambda completed, total, query_id: progress.append(
+        (completed, total, query_id)
+    )
     retriever = FakeRetriever({"first": ["d1", "d3"], "second": ["d3", "d2"]})
 
     result = benchmark.run(retriever, RetrievalMode.hybrid, k=2)
@@ -191,6 +195,7 @@ def test_beir_benchmark_end_to_end(tmp_path: Path) -> None:
     assert _ci_tuple(result.metrics["mrr_ci95"])
     assert result.metrics["mean_latency_sec"] == 0.15
     assert result.per_query["q2"]["ranked_doc_ids"] == ["d3", "d2"]
+    assert progress == [(1, 2, "q1"), (2, 2, "q2")]
     assert not hasattr(benchmark, "corpus")
 
 
@@ -298,7 +303,9 @@ def test_citation_pairs_generation_and_benchmark() -> None:
             {
                 "query_id": "c1",
                 "query": "This work uses the cited method.",
+                "citing_paper_id": "p1",
                 "relevant_paper_ids": ["p2"],
+                "held_out_context_ids": ["c1"],
             }
         ]
 
@@ -928,10 +935,14 @@ def test_mask_leakage_strips_identity_signals() -> None:
         authors=["Kaiming He", "Xiangyu Zhang"],
         doi="10.1109/cvpr.2016.90",
         arxiv_id="1512.03385",
+        year=2016,
+        venue="Computer Vision and Pattern Recognition",
+        external_ids={"semantic_scholar": "S2-12345"},
     )
     query = (
         "As shown in Deep Residual Learning For Image Recognition by Zhang et al. "
-        "[12] (arXiv:1512.03385, doi:10.1109/cvpr.2016.90), residual connections "
+        "[12] (arXiv:1512.03385, doi:10.1109/cvpr.2016.90, S2-12345), the 2016 "
+        "Computer Vision and Pattern Recognition paper says residual connections "
         "improve gradient flow in very deep networks."
     )
     masked = mask_leakage(query, cited)
@@ -941,6 +952,9 @@ def test_mask_leakage_strips_identity_signals() -> None:
     assert "1512.03385" not in lowered
     assert "10.1109/cvpr.2016.90" not in masked
     assert "[12]" not in masked
+    assert "s2-12345" not in lowered
+    assert "2016" not in lowered
+    assert "computer vision and pattern recognition" not in lowered
     assert "zhang" not in tokens  # author surname stripped
     assert "residual connections" in lowered
     assert "gradient flow" in lowered

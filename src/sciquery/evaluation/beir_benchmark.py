@@ -17,6 +17,7 @@ from sciquery.retrieval.base import BaseRetriever, RetrievalMode
 
 IdMapper = Callable[[str], str | None]
 Clock = Callable[[], float]
+ProgressCallback = Callable[[int, int, str], None]
 SessionFactory = Callable[[], Session]
 
 
@@ -87,6 +88,7 @@ class BeirBenchmark(BaseBenchmark):
         self.id_mapper = id_mapper or (lambda paper_id: paper_id)
         self.clock = clock
         self.ci_seed = ci_seed
+        self.progress_callback: ProgressCallback | None = None
         self.qrels = load_qrels(self.dataset_dir, split=split)
         if not self.qrels:
             raise ValueError(f"BEIR dataset {self.dataset_dir.name!r} has no {split!r} qrels")
@@ -108,15 +110,18 @@ class BeirBenchmark(BaseBenchmark):
         metric_rows: dict[str, dict[str, float]] = {}
         latencies: list[float] = []
 
-        for query_id, query in self.queries.items():
+        total_queries = len(self.queries)
+        for position, (query_id, query) in enumerate(self.queries.items(), start=1):
             start = self.clock()
             items = retriever.retrieve(query, mode=mode, top_k=k)
             latency = max(0.0, self.clock() - start)
-            ranked_doc_ids = [
-                mapped_id
-                for item in items
-                if (mapped_id := self.id_mapper(item.paper_id)) is not None
-            ]
+            ranked_doc_ids = list(
+                dict.fromkeys(
+                    mapped_id
+                    for item in items
+                    if (mapped_id := self.id_mapper(item.paper_id)) is not None
+                )
+            )
             scores = retrieval_metrics_at_k(ranked_doc_ids, self.qrels.get(query_id, {}), k)
             latencies.append(latency)
             metric_rows[query_id] = scores
@@ -126,6 +131,8 @@ class BeirBenchmark(BaseBenchmark):
                 "ranked_doc_ids": ranked_doc_ids,
                 "latency_sec": latency,
             }
+            if self.progress_callback is not None:
+                self.progress_callback(position, total_queries, query_id)
 
         metrics: dict[str, float | tuple[float, float]] = {**mean_aggregate(metric_rows)}
         metrics["ndcg_ci95"] = bootstrap_ci(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -146,6 +147,8 @@ def test_run_beir_eval_threads_seed_into_beir_benchmark_ci_seed(
     class RecordingBenchmark:
         def __init__(self, dataset_dir: Path, id_mapper: object = None, ci_seed: int = 13) -> None:
             del dataset_dir, id_mapper
+            self.queries: dict[str, str] = {}
+            self.progress_callback = None
             captured["ci_seed"] = ci_seed
 
         def run(self, retriever: object, mode: object, k: int = 10) -> EvalResult:
@@ -165,10 +168,11 @@ def test_run_beir_eval_threads_seed_into_beir_benchmark_ci_seed(
         def __exit__(self, *exc_info: object) -> bool:
             return False
 
+    fake_embedder = SimpleNamespace(model_name="fake", embed_query=lambda query: [query])
     fake_state = SimpleNamespace(
         session_factory=lambda: _FakeSessionCtx(),
-        retriever=object(),
-        embedder=SimpleNamespace(model_name="fake"),
+        retriever=SimpleNamespace(embedder=fake_embedder, graph=None),
+        embedder=fake_embedder,
     )
 
     dataset_dir = tmp_path / "scifact"
@@ -260,7 +264,8 @@ def test_run_beir_evals_reuses_prepared_indexes_for_multiple_modes(
 
     class RecordingBenchmark:
         def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
+            self.queries: dict[str, str] = {}
+            self.progress_callback = None
 
         def run(self, retriever: object, mode: RetrievalMode, k: int = 10) -> EvalResult:
             del retriever, k
@@ -280,10 +285,11 @@ def test_run_beir_evals_reuses_prepared_indexes_for_multiple_modes(
         def __exit__(self, *exc_info: object) -> bool:
             return False
 
+    fake_embedder = SimpleNamespace(model_name="fake", embed_query=lambda query: [query])
     fake_state = SimpleNamespace(
         session_factory=lambda: _FakeSessionCtx(),
-        retriever=object(),
-        embedder=SimpleNamespace(model_name="fake"),
+        retriever=SimpleNamespace(embedder=fake_embedder, graph=None),
+        embedder=fake_embedder,
     )
     dataset_dir = tmp_path / "trec-covid"
     dataset_dir.mkdir()
@@ -338,6 +344,65 @@ def test_run_beir_evals_reuses_prepared_indexes_for_multiple_modes(
     assert (tmp_path / "reports" / "raw" / "beir_trec-covid_semantic_only_run-1.json").is_file()
 
 
+def test_write_beir_csv_exports_paired_holm_results(tmp_path: Path) -> None:
+    def result(mode: RetrievalMode, offset: float) -> EvalResult:
+        rows = {
+            "q1": {
+                "ndcg_at_k": 0.2 + offset,
+                "mrr": 0.3 + offset,
+                "recall_at_k": 0.4 + offset,
+                "ranked_doc_ids": ["d1"],
+            },
+            "q2": {
+                "ndcg_at_k": 0.4 + offset,
+                "mrr": 0.5 + offset,
+                "recall_at_k": 0.6 + offset,
+                "ranked_doc_ids": ["d2"],
+            },
+        }
+        return EvalResult(
+            benchmark_name="fixture",
+            retrieval_mode=str(mode),
+            metrics={
+                metric: sum(float(row[metric]) for row in rows.values()) / len(rows)
+                for metric in ("ndcg_at_k", "mrr", "recall_at_k")
+            },
+            per_query=rows,
+        )
+
+    by_dataset = {
+        dataset: {
+            str(RetrievalMode.baseline_bm25): result(RetrievalMode.baseline_bm25, 0.0),
+            str(RetrievalMode.ablation_no_reranker): result(
+                RetrievalMode.ablation_no_reranker, 0.05
+            ),
+            str(RetrievalMode.hybrid): result(RetrievalMode.hybrid, 0.1),
+        }
+        for dataset in ("scidocs", "scifact", "trec-covid")
+    }
+
+    query_path, summary_path = run_beir_eval_module.write_beir_csv(
+        by_dataset,
+        tmp_path,
+        k=10,
+        seed=17,
+        bootstrap_samples=100,
+        permutations=100,
+    )
+
+    with query_path.open(newline="", encoding="utf-8") as handle:
+        query_rows = list(csv.DictReader(handle))
+    with summary_path.open(newline="", encoding="utf-8") as handle:
+        summary_rows = list(csv.DictReader(handle))
+    paired = [row for row in summary_rows if row["row_type"] == "hybrid_minus_bm25"]
+
+    assert len(query_rows) == 18
+    assert len(paired) == 9
+    assert {row["holm_family_size"] for row in paired} == {"3"}
+    assert {row["seed"] for row in paired} == {"17"}
+    assert all(float(row["paired_difference"]) == pytest.approx(0.1) for row in paired)
+
+
 def test_main_converts_runtime_error_into_argparse_exit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -362,9 +427,15 @@ def test_main_parses_args_and_prints_report_path(
 ) -> None:
     captured: dict[str, object] = {}
 
-    def _fake_run_beir_evals(name, modes, k, reports_dir, *, reuse, workdir):
+    def _fake_run_beir_evals(name, modes, k, reports_dir, *, reuse, workdir, seed):
         captured.update(
-            name=name, modes=modes, k=k, reports_dir=reports_dir, reuse=reuse, workdir=workdir
+            name=name,
+            modes=modes,
+            k=k,
+            reports_dir=reports_dir,
+            reuse=reuse,
+            workdir=workdir,
+            seed=seed,
         )
         return [reports_dir / "out.md"]
 
@@ -381,7 +452,6 @@ def test_main_parses_args_and_prints_report_path(
         "name": "scidocs",
         "modes": [
             RetrievalMode.baseline_bm25,
-            RetrievalMode.semantic_only,
             RetrievalMode.ablation_no_reranker,
             RetrievalMode.hybrid,
         ],
@@ -389,6 +459,7 @@ def test_main_parses_args_and_prints_report_path(
         "reports_dir": Path("evals"),
         "reuse": True,
         "workdir": None,
+        "seed": 42,
     }
     assert "out.md" in capsys.readouterr().out
 
@@ -410,8 +481,8 @@ def test_main_runs_all_downloaded_datasets(tmp_path: Path, monkeypatch: pytest.M
     )
     calls: list[tuple[str, Path | None]] = []
 
-    def _fake_run_beir_evals(name, modes, k, reports_dir, *, reuse, workdir):
-        del modes, k, reuse
+    def _fake_run_beir_evals(name, modes, k, reports_dir, *, reuse, workdir, seed):
+        del modes, k, reuse, seed
         calls.append((name, workdir))
         return [reports_dir / f"beir_{name}_hybrid.md"]
 
