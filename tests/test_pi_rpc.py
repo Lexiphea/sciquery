@@ -24,6 +24,14 @@ def _settings(tmp_path: Path) -> Settings:
     return Settings.model_validate({"pi_session_dir": str(tmp_path / "pi-sessions")})
 
 
+def test_pi_rpc_uses_the_research_system_prompt(tmp_path: Path) -> None:
+    command = PiRpcChat(_settings(tmp_path))._build_command()  # noqa: SLF001
+
+    prompt = command[command.index("--system-prompt") + 1]
+    assert "stop gathering evidence and answer" in prompt
+    assert "parallel or synonymous variants" in prompt
+
+
 async def test_pi_rpc_normalizes_events_and_aggregates_text(tmp_path: Path) -> None:
     chat = PiRpcChat(_settings(tmp_path), command=[sys.executable, str(FAKE_PI)])
     try:
@@ -240,7 +248,9 @@ async def test_pi_rpc_finds_session_file_after_restart(
     assert commands[0]["sessionPath"] == str(session_file.resolve())
 
 
-async def test_pi_rpc_pool_runs_concurrently_and_reaps_idle_workers(tmp_path: Path) -> None:
+async def test_pi_rpc_pool_runs_concurrently_and_keeps_initial_workers_warm(
+    tmp_path: Path,
+) -> None:
     pool = PiRpcChatPool(
         _settings(tmp_path),
         command=[sys.executable, str(FAKE_PI)],
@@ -258,11 +268,8 @@ async def test_pi_rpc_pool_runs_concurrently_and_reaps_idle_workers(tmp_path: Pa
         )
         assert pool.worker_count == 2
 
-        for _ in range(20):
-            if pool.worker_count == 0:
-                break
-            await asyncio.sleep(0.02)
-        assert pool.worker_count == 0
+        await asyncio.sleep(0.15)
+        assert pool.worker_count == 1
 
         events = await _collect(pool, "after idle")
         assert events[-1] == {"type": "done", "text": "Grounded answer [S1]."}

@@ -109,6 +109,7 @@ export interface ChatPanelConfig {
   // Older backends (and non-pi providers) can still answer the stateless
   // {paper_id, messages[]} form. Corpus-wide chat has no such form.
   statelessFallback: boolean;
+  turnContextFor?: (key: string) => Record<string, JsonValue>;
   // What a non-search_corpus tool call is doing, in this scope's words.
   localToolLabel: string;
   // Does this citation point inside the surface the reader is already looking at?
@@ -359,6 +360,7 @@ const STATIC_TOOL_LABELS: Record<string, string> = {
   get_search_content: WEB_READ_TOOL_LABEL,
   source_check: WEB_READ_TOOL_LABEL,
   read_section: "reading a section of this paper",
+  read_page: "reading this page",
   view_page: "looking at a page of this paper",
 };
 
@@ -880,11 +882,13 @@ export class ChatPanel {
   }
 
   private turnBody(key: string, turn: ChatTurn, convId: string | null): JsonValue {
-    if (convId) return { conversation_id: convId, message: turn.__msg || "" };
+    const context = this.config.turnContextFor?.(key) ?? {};
+    if (convId) return { conversation_id: convId, message: turn.__msg || "", ...context };
     return {
       paper_id: this.config.paperIdFor(key),
       messages: this.state(key).messages.map((message) => ({ role: message.role, content: message.content })),
       top_k: 8,
+      ...context,
     };
   }
 

@@ -67,6 +67,7 @@ function assertPdfJs(value: unknown): asserts value is PdfJsModule {
 }
 
 import { api, forgetHead, headOk } from "./api.js";
+import { on } from "./bus.js";
 import type { ChatPanel, Citation } from "./chatpanel.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
 import { flashQuote, focusHighlights, forgetHighlights, initHighlights, paintPageHighlights } from "./highlights.js";
@@ -112,6 +113,7 @@ function loadPaperChat(): Promise<ChatPanel> {
           'A conversation scoped to this paper.<span class="hint">Ask about methods, results, limitations…</span>',
         paperIdFor: (key) => key,
         statelessFallback: true,
+        turnContextFor: () => ({ current_page: currentPage() }),
         localToolLabel: "searching this paper for ",
         isLocal: inFocusedPaper,
         openCitation: (cit) => {
@@ -1458,6 +1460,10 @@ function initPaneResizers(): void {
 
 export function init() {
   initPaneResizers();
+  on("library-changed", () => {
+    forgetPreloadedLibrary();
+    if (libraryLoaded) void loadLibrary(libraryQuery());
+  });
   $<HTMLInputElement>("lib-search").addEventListener(
     "input",
     debounce(() => loadLibrary(libraryQuery()), 220),

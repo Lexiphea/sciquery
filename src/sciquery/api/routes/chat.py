@@ -44,6 +44,7 @@ class ChatRequest(BaseModel):
     paper_id: str | None = None
     messages: list[ChatMessage] | None = Field(default=None, min_length=1)
     top_k: int = Field(default=8, ge=1, le=100)
+    current_page: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _last_message_is_user(self) -> ChatRequest:
@@ -144,6 +145,7 @@ def _stream_conversation(request: ChatRequest, state: AppState) -> StreamingResp
         conversation_id=request.conversation_id,
         paper=focused_paper,
         message=request.message,
+        current_page=request.current_page,
         pi_chat=state.pi_rpc_chat,
         source_registry=state.chat_source_registry,
         session_factory=state.session_factory,

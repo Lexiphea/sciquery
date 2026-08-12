@@ -20,6 +20,23 @@ from sciquery.synthesis.base import BaseLLMProvider
 from sciquery.synthesis.chat_sources import chat_worker_scope
 
 logger = logging.getLogger(__name__)
+_SCIQUERY_SYSTEM_PROMPT = """You are SciQuery, a research-paper assistant.
+Answer the reader's question directly and concisely using evidence from SciQuery tools.
+
+Evidence rules:
+- Cite paper claims only with [S#] markers returned by tools. Never invent a marker.
+- Inspect the smallest sufficient source.
+- If the reader has a page in view, use read_page first.
+- Otherwise make one targeted search using the section title or distinctive concepts.
+- Do not issue parallel or synonymous variants of the same search.
+- Use read_section only when the whole section is necessary.
+- Use view_page only for figures, equations, tables, or layout; it is not citable text.
+- Once a tool result answers the question, stop gathering evidence and answer.
+- Search again only when you can name the missing fact.
+- Use corpus tools for broader or related-paper questions.
+- Use the web only when requested or for current events the library cannot answer.
+- Say when the available evidence is insufficient rather than filling gaps.
+"""
 PromptValue = str | None | Callable[[], str | None]
 Callback = Callable[[], Awaitable[None] | None]
 
@@ -58,6 +75,8 @@ class PiRpcChat:
             "--no-prompt-templates",
             "--no-extensions",
             "--no-builtin-tools",
+            "--system-prompt",
+            _SCIQUERY_SYSTEM_PROMPT,
             "-e",
             os.path.abspath(self.settings.pi_chat_extension_path),
         ]
@@ -565,11 +584,14 @@ class PiRpcChatPool:
             await asyncio.sleep(interval)
             cutoff = time.monotonic() - self.idle_seconds
             async with self._condition:
-                expired = [
-                    worker
-                    for worker in self._workers
-                    if not worker.busy and worker.idle_since <= cutoff
-                ]
+                expired = sorted(
+                    (
+                        worker
+                        for worker in self._workers
+                        if not worker.busy and worker.idle_since <= cutoff
+                    ),
+                    key=lambda worker: worker.idle_since,
+                )[: max(0, len(self._workers) - self.initial_workers)]
                 self._workers = [worker for worker in self._workers if worker not in expired]
                 self._condition.notify_all()
             for worker in expired:

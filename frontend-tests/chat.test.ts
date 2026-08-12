@@ -61,6 +61,11 @@ function streamCalls(): number {
   return vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/chat/stream").length;
 }
 
+function lastStreamBody(): Record<string, unknown> {
+  const calls = vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/chat/stream");
+  return JSON.parse(String(calls.at(-1)?.[1]?.body || "{}"));
+}
+
 function mockApi(fixture: ChatFixture): void {
   vi.stubGlobal(
     "fetch",
@@ -134,6 +139,22 @@ function ask(question: string): void {
   input.value = question;
   document.querySelector<HTMLFormElement>("#chat-form")?.dispatchEvent(new Event("submit", { cancelable: true }));
 }
+
+it("sends the PDF page in view with a paper-scoped turn", async () => {
+  mockApi({
+    stream: (_send, close) => close(),
+  });
+  await openChat();
+
+  ask("What is this section saying?");
+
+  await vi.waitFor(() => expect(streamCalls()).toBe(1));
+  expect(lastStreamBody()).toEqual({
+    conversation_id: "conv-1",
+    message: "What is this section saying?",
+    current_page: 1,
+  });
+});
 
 it("settles a stream that ends with no answer text into a retryable error", async () => {
   mockApi({

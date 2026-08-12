@@ -57,6 +57,7 @@ from sciquery.models import (
     ConversationMessage,
     EvidencePackageRecord,
     GraphEdge,
+    Highlight,
     IdempotencyRecord,
     Paper,
     ParserRun,
@@ -1295,7 +1296,7 @@ def test_internal_chat_tools_register_sources(
 
     paper_response = api_world.client.post(
         "/internal/chat-tools/search-paper",
-        json={"paper_id": "p1", "query": "neural retrieval"},
+        json={"paper_id": "p1", "query": "neural retrieval", "top_k": 5},
         headers=headers,
     )
     corpus_response = api_world.client.post(
@@ -1311,10 +1312,21 @@ def test_internal_chat_tools_register_sources(
 
     assert paper_response.status_code == 200
     assert retrieve.call_args_list[0].kwargs["mode"] == RetrievalMode.ablation_no_graph
+    assert retrieve.call_args_list[0].kwargs["top_k"] == 5
     passage = paper_response.json()["passages"][0]
+    assert set(passage) == {
+        "source_id",
+        "paper_id",
+        "chunk_id",
+        "text",
+        "score",
+        "page_start",
+        "page_end",
+    }
     assert passage["source_id"] == "S1"
     assert passage["paper_id"] == "p1"
     assert passage["text"]
+    assert api_world.state.chat_source_registry.entries[token][0]["authors"] == ["Ada"]
     assert corpus_response.status_code == 200
     assert len(corpus_response.json()["papers"]) <= 5
     assert all("source_id" in paper for paper in corpus_response.json()["papers"])
@@ -1324,6 +1336,87 @@ def test_internal_chat_tools_register_sources(
     assert {paper["relation"] for paper in related} >= {"cites", "semantic"}
     assert len(api_world.state.chat_source_registry.entries[token]) <= 64
     assert metadata_batch_lookup.call_count == 2
+
+
+def test_internal_chat_tools_describe_the_library_paper_and_connections(
+    api_world: ApiWorld,
+) -> None:
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    overview = api_world.client.post(
+        "/internal/chat-tools/library-overview", json={}, headers=headers
+    ).json()
+    details = api_world.client.post(
+        "/internal/chat-tools/paper-details", json={"paper_id": "p1"}, headers=headers
+    ).json()
+    connections = api_world.client.post(
+        "/internal/chat-tools/paper-connections", json={"paper_id": "p1"}, headers=headers
+    ).json()
+
+    assert overview == {
+        "total_papers": 4,
+        "by_reading_status": {"unread": 4},
+        "by_source": {"arxiv": 2, "crossref": 1, "openalex": 1},
+        "by_year": {"2021": 1, "2022": 1, "2024": 1, "2025": 1},
+    }
+    assert details["title"] == "Neural Retrieval"
+    assert details["section_count"] == 2
+    assert "[1] methods" in details["section_outline"]
+    assert details["reference_count"] == details["cited_by_count"] == 1
+    assert details["has_pdf"] is False
+    assert details["page_count"] is None
+    assert [item["paper_id"] for item in connections["references"]] == ["p2"]
+    assert [item["paper_id"] for item in connections["cited_by"]] == ["p3"]
+    assert {item["paper_id"] for item in connections["semantic_neighbors"]} == {"p3"}
+
+
+def test_internal_chat_tools_find_papers_trace_paths_and_read_highlights(
+    api_world: ApiWorld,
+) -> None:
+    with api_world.session_factory() as session:
+        session.add(
+            Highlight(
+                id="h1",
+                paper_id="p1",
+                page=2,
+                quote="Dense neural retrieval ranks papers.",
+                tag="important",
+            )
+        )
+        session.commit()
+    headers = {"X-Internal-Token": api_world.state.internal_token}
+
+    found = api_world.client.post(
+        "/internal/chat-tools/find-papers",
+        json={"author": "ada", "year": 2024},
+        headers=headers,
+    ).json()
+    path = api_world.client.post(
+        "/internal/chat-tools/trace-citation-path",
+        json={"from_paper_id": "p1", "to_paper_id": "p2"},
+        headers=headers,
+    ).json()
+    highlights = api_world.client.post(
+        "/internal/chat-tools/highlights",
+        json={"paper_id": "p1"},
+        headers=headers,
+    ).json()
+
+    assert [paper["paper_id"] for paper in found["papers"]] == ["p1"]
+    assert path["reachable"] is True
+    assert path["path"] == ["p1", "p2"]
+    assert path["hops"][0]["context_sentence"] == "Neural retrieval cites graph work."
+    assert highlights == {
+        "highlights": [
+            {
+                "highlight_id": "h1",
+                "paper_id": "p1",
+                "page": 2,
+                "quote": "Dense neural retrieval ranks papers.",
+                "tag": "important",
+            }
+        ]
+    }
 
 
 def test_comparison_scope_is_enforced_at_the_tool_and_not_only_in_the_prompt(
@@ -1461,6 +1554,21 @@ def test_read_section_and_view_page_honour_the_comparison_roster(api_world: ApiW
     api_world.state.chat_source_registry.activate(conversation_id)
     headers = {"X-Internal-Token": api_world.state.internal_token}
 
+    details = api_world.client.post(
+        "/internal/chat-tools/paper-details",
+        json={"paper_id": "p3"},
+        headers=headers,
+    )
+    highlights = api_world.client.post(
+        "/internal/chat-tools/highlights",
+        json={"paper_id": "p3"},
+        headers=headers,
+    )
+    path = api_world.client.post(
+        "/internal/chat-tools/trace-citation-path",
+        json={"from_paper_id": "p1", "to_paper_id": "p3"},
+        headers=headers,
+    )
     section = api_world.client.post(
         "/internal/chat-tools/read-section",
         json={"paper_id": "p3", "section_index": 0},
@@ -1471,11 +1579,25 @@ def test_read_section_and_view_page_honour_the_comparison_roster(api_world: ApiW
         json={"paper_id": "p3", "page": 1},
         headers=headers,
     )
+    page_text = api_world.client.post(
+        "/internal/chat-tools/read-page",
+        json={"paper_id": "p3", "page": 1},
+        headers=headers,
+    )
 
+    assert details.status_code == 200
+    assert highlights.status_code == 200
+    assert path.status_code == 200
     assert section.status_code == 200
     assert page.status_code == 200
+    assert page_text.status_code == 200
+    assert "outside this comparison's scope" in details.json()["note"]
+    assert highlights.json()["highlights"] == []
+    assert path.json()["reachable"] is False
+    assert "abstract" not in details.json()
     assert "outside this comparison's scope" in section.json()["note"]
     assert "outside this comparison's scope" in page.json()["note"]
+    assert "outside this comparison's scope" in page_text.json()["note"]
 
 
 def test_view_page_renders_a_page_image_and_explains_what_it_cannot_render(
@@ -1519,6 +1641,7 @@ def test_view_page_renders_a_page_image_and_explains_what_it_cannot_render(
     assert body["page"] == 1
     assert body["page_count"] == 1
     assert body["mime_type"] == "image/png"
+    assert "source_id" not in body
     image = base64.b64decode(body["image_base64"])
     assert image.startswith(b"\x89PNG")
     assert len(body["image_base64"]) <= 4_500_000
@@ -1536,6 +1659,34 @@ def test_view_page_renders_a_page_image_and_explains_what_it_cannot_render(
     assert no_pdf.json()["note"] == "No PDF is stored for this paper."
     assert unknown_paper.json()["note"] == "No paper in the library has that paper_id."
     assert invalid_page.json()["note"] == "Pages are numbered from 1."
+
+
+def test_read_page_returns_citable_text_that_can_anchor_a_highlight(api_world: ApiWorld) -> None:
+    pdf_path = api_world.tmp_path / "readable-page.pdf"
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((72, 72), "Latent means projecting into a smaller representation.")
+    document.save(pdf_path)
+    document.close()
+    pdf_hash = api_world.state.blob_store.put_file(pdf_path)
+    with api_world.session_factory() as session:
+        _required(session.get(Paper, "p1")).pdf_hash = pdf_hash
+        session.commit()
+    token = "read-page-session"
+    api_world.state.chat_source_registry.create(token)
+    api_world.state.chat_source_registry.activate(token)
+
+    response = api_world.client.post(
+        "/internal/chat-tools/read-page",
+        json={"paper_id": "p1", "page": 1},
+        headers={"X-Internal-Token": api_world.state.internal_token},
+    )
+
+    passage = response.json()["passages"][0]
+    assert passage["source_id"] == "S1"
+    assert passage["page_start"] == 1
+    assert passage["text"] == "Latent means projecting into a smaller representation."
+    assert api_world.state.chat_source_registry.entries[token][0]["text"] == passage["text"]
 
 
 def test_view_page_answers_an_unreadable_pdf_with_a_note_instead_of_a_500(
@@ -1909,7 +2060,11 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
 
     first = api_world.client.post(
         "/chat/stream",
-        json={"conversation_id": conversation_id, "message": "Explain the method"},
+        json={
+            "conversation_id": conversation_id,
+            "message": "Explain the method",
+            "current_page": 12,
+        },
     )
     second = api_world.client.post(
         "/chat/stream",
@@ -1925,6 +2080,8 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
     ]
     first_prompt = str(pi_chat.calls[0]["prompt"])
     assert "Section outline" in first_prompt
+    assert "PDF page 12 is currently in view" in first_prompt
+    assert "Read it with read_page before searching" in first_prompt
     assert "Full text of the paper:" not in first_prompt
     assert "Preloaded excerpts" not in first_prompt
     assert "Dense neural retrieval ranks papers." not in first_prompt
@@ -2089,6 +2246,7 @@ async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld)
                 conversation_id=conversation_id,
                 paper=None,
                 message=question,
+                current_page=None,
                 pi_chat=locked_pi,
                 source_registry=api_world.state.chat_source_registry,
                 session_factory=api_world.state.session_factory,
@@ -2152,7 +2310,7 @@ def test_empty_conversation_with_session_still_gets_first_turn_context(
     )
 
     assert response.status_code == 200
-    assert "System instructions:" in pi_chat.prompt
+    assert "focused paper's metadata and section outline" in pi_chat.prompt
     assert "Section outline" in pi_chat.prompt
     assert "Full text of the paper:" not in pi_chat.prompt
     assert "Dense neural retrieval ranks papers." not in pi_chat.prompt

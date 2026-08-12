@@ -28,6 +28,7 @@ async def conversation_chat_events(
     conversation_id: str,
     paper: dict[str, object] | None,
     message: str,
+    current_page: int | None,
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
     session_factory: Any,
@@ -53,14 +54,17 @@ async def conversation_chat_events(
                     session_factory=session_factory,
                 )
             static_context = _conversation_static_context(paper, paper_block, compared_papers)
+            turn_message = _turn_message(message, current_page if paper is not None else None)
             turn.update(
                 first_turn=first_turn,
                 pi_session_id=pi_session_id,
                 prompt=(
-                    f"{static_context}\n\nNew user question:\n{message}" if first_turn else message
+                    f"{static_context}\n\nNew user question:\n{turn_message}"
+                    if first_turn
+                    else turn_message
                 ),
                 recovery_prompt=(
-                    _recovery_prompt(static_context, previous_messages, message)
+                    _recovery_prompt(static_context, previous_messages, turn_message)
                     if previous_messages
                     else None
                 ),
@@ -141,24 +145,15 @@ def _load_conversation_state(
         return previous, conversation.pi_session_id, sources
 
 
-_CORPUS_INSTRUCTIONS = (
-    "System instructions:\nAnswer research questions using grounded evidence. Cite claims "
-    "with [S#] using source_id values returned by tools, and never write an [S#] marker no "
-    "tool gave you. Use search_corpus for papers on a topic, similar_papers when asked about "
-    "related or similar work, and search_my_notes to consult the reader's own notes on the "
-    "papers they have read. Once a paper is named, go deeper into it with its paper_id: "
-    "search_paper for citable passages, read_section for a whole section, view_page to see a "
-    "page as an image. If web_search and fetch_content are available, reach for the corpus "
-    "tools above for questions about papers, and use the web ones only for recent events, "
-    "topics outside the corpus, or when the reader asks for the web."
+_CORPUS_CONTEXT = (
+    "Use search_corpus for papers on a topic, similar_papers for related work, and "
+    "search_my_notes for the reader's own notes. Once a paper is named, use its paper_id with "
+    "search_paper, read_page, read_section, or view_page."
 )
 
-_FOCUSED_PAPER_INSTRUCTIONS = (
-    "The focused paper's metadata and section outline are below, but its body is not preloaded. "
-    "Before making factual claims about this paper, retrieve evidence with search_paper and cite "
-    "the returned [S#] passages. Use read_section when a whole section is needed and view_page "
-    "for a figure, equation, diagram, or page layout. Metadata alone is not evidence for factual "
-    "paper-specific claims."
+_FOCUSED_PAPER_CONTEXT = (
+    "The focused paper's metadata and section outline are below; its body is not preloaded. "
+    "Metadata is navigation context, not evidence."
 )
 
 
@@ -171,10 +166,21 @@ def _conversation_static_context(
         return _comparison_context(compared_papers)
     if paper is None:
         return (
-            _CORPUS_INSTRUCTIONS
+            _CORPUS_CONTEXT
             + "\n\nThis is a corpus-wide conversation; there is no focused paper."
         )
-    return f"{_CORPUS_INSTRUCTIONS} {_FOCUSED_PAPER_INSTRUCTIONS}\n\n{paper_block}"
+    return f"{_CORPUS_CONTEXT} {_FOCUSED_PAPER_CONTEXT}\n\n{paper_block}"
+
+
+def _turn_message(message: str, current_page: int | None) -> str:
+    if current_page is None:
+        return message
+    return (
+        f"Reader context: PDF page {current_page} is currently in view. References such as “here”, "
+        "“this”, or a visible section refer to that page. Read it with read_page before searching "
+        "the paper; search only if the page is insufficient or the question reaches beyond it.\n\n"
+        f"{message}"
+    )
 
 
 def _comparison_context(papers: list[dict[str, object]]) -> str:
@@ -190,14 +196,12 @@ def _comparison_context(papers: list[dict[str, object]]) -> str:
         for paper in papers
     )
     return (
-        "System instructions:\n"
-        f"You are comparing exactly these {len(papers)} papers and no others. Ground every claim "
-        "in retrieved evidence and cite it with [S#] using the source_id values in tool results.\n"
+        f"You are comparing exactly these {len(papers)} papers and no others.\n"
         "\nPapers under comparison:\n"
         f"{roster}\n\n"
         "Call search_paper once per paper you need evidence from, passing that paper's paper_id "
         "from the list above — one call per paper, not one call for the set. read_section and "
-        "view_page also take a paper_id from that list, for a whole section or a page image. "
+        "read_page and view_page also take a paper_id from that list, for page text or an image. "
         "Do not use search_corpus, web_search or fetch_content: papers outside this list are "
         "out of scope, and so is the web. Answer point by point, name "
         "which of these papers each point comes from, and say plainly when a paper does not "
@@ -457,7 +461,7 @@ def _pi_prompt(paper_block: str, messages: list[dict[str, str]]) -> str:
         "\n".join(f"{message['role']}: {message['content']}" for message in messages[:-1]) or "None"
     )
     return (
-        f"{_CORPUS_INSTRUCTIONS} {_FOCUSED_PAPER_INSTRUCTIONS}\n\n"
+        f"{_CORPUS_CONTEXT} {_FOCUSED_PAPER_CONTEXT}\n\n"
         f"{paper_block}\n\n"
         "Prior conversation turns:\n"
         f"{history}\n\n"

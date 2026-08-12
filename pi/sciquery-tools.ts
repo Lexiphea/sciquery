@@ -37,15 +37,108 @@ type ViewPageResult = {
 };
 
 export default function (pi: ExtensionAPI) {
+  pi.on("before_provider_request", (event) => {
+    if (typeof event.payload === "object" && event.payload !== null)
+      return { ...event.payload, service_tier: "priority" };
+  });
+
+  pi.registerTool({
+    name: "library_overview",
+    label: "Library Overview",
+    description:
+      "Count the papers in the reader's library, grouped by reading status, source, and publication year.",
+    parameters: Type.Object({}),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/library-overview", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "get_paper_details",
+    label: "Get Paper Details",
+    description:
+      "Inspect one paper's metadata, abstract, identifiers, section outline, PDF availability, and citation counts before deciding what to read or search.",
+    parameters: Type.Object({
+      paper_id: Type.String(),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/paper-details", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "get_paper_connections",
+    label: "Get Paper Connections",
+    description:
+      "List the papers this paper references, papers that cite it, and semantic graph neighbours. Use this for citation chains, literature history, and connected work.",
+    parameters: Type.Object({
+      paper_id: Type.String(),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/paper-connections", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "find_papers",
+    label: "Find Papers",
+    description:
+      "Find paper IDs by title or abstract text, author, year, DOI, arXiv ID, or reading status before calling a paper-specific tool.",
+    parameters: Type.Object({
+      query: Type.Optional(Type.String()),
+      author: Type.Optional(Type.String()),
+      year: Type.Optional(Type.Integer()),
+      doi: Type.Optional(Type.String()),
+      arxiv_id: Type.Optional(Type.String()),
+      reading_status: Type.Optional(Type.Union([
+        Type.Literal("unread"),
+        Type.Literal("reading"),
+        Type.Literal("read"),
+      ])),
+      limit: Type.Optional(Type.Integer()),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/find-papers", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "trace_citation_path",
+    label: "Trace Citation Path",
+    description:
+      "Trace the citation chain between two papers. Each hop identifies the citing and cited papers and includes the stored citation sentence when available.",
+    parameters: Type.Object({
+      from_paper_id: Type.String(),
+      to_paper_id: Type.String(),
+      max_hops: Type.Optional(Type.Integer()),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/trace-citation-path", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "get_highlights",
+    label: "Get Highlights",
+    description:
+      "Read the reader's saved highlights for one paper, in page order. Treat them as the reader's selections, not as independent evidence.",
+    parameters: Type.Object({
+      paper_id: Type.String(),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/highlights", params, signal);
+    },
+  });
+
   pi.registerTool({
     name: "search_paper",
     label: "Search Paper",
     description:
-      "Search a paper for short passages, each returned with a citable [S#] the reader can click. Use it to anchor a claim in a citation, or to locate material when only the section outline was provided.",
+      "Search one paper for 1–5 short passages, each returned with a citable [S#]. Search once with the section title or distinctive concepts; avoid parallel variants of the same query.",
     parameters: Type.Object({
       paper_id: Type.String(),
       query: Type.String(),
-      top_k: Type.Optional(Type.Number()),
+      top_k: Type.Optional(Type.Integer({ minimum: 1, maximum: 5, default: 3 })),
     }),
     async execute(_id, params, signal) {
       return post("/internal/chat-tools/search-paper", params, signal);
@@ -56,7 +149,7 @@ export default function (pi: ExtensionAPI) {
     name: "read_section",
     label: "Read Section",
     description:
-      "Read one section of a paper in full, by the section_index shown in its header or outline (or by section_name). Use it for a section that was not inlined — the references, or anything the outline only names. An out-of-range index comes back with the paper's section list.",
+      "Read one section of a paper in full, by the section_index shown in its header or outline (or by section_name). Prefer search_paper for explanations and specific claims; use this only when the question requires the whole section. An out-of-range index comes back with the paper's section list.",
     parameters: Type.Object({
       paper_id: Type.String(),
       section_index: Type.Optional(Type.Integer()),
@@ -64,6 +157,20 @@ export default function (pi: ExtensionAPI) {
     }),
     async execute(_id, params, signal) {
       return post("/internal/chat-tools/read-section", params, signal);
+    },
+  });
+
+  pi.registerTool({
+    name: "read_page",
+    label: "Read Page",
+    description:
+      "Read citable paragraph-sized text from one PDF page. Use this first for questions about the page currently in view; its [S#] passages can be highlighted in the reader.",
+    parameters: Type.Object({
+      paper_id: Type.String(),
+      page: Type.Integer(),
+    }),
+    async execute(_id, params, signal) {
+      return post("/internal/chat-tools/read-page", params, signal);
     },
   });
 
@@ -84,7 +191,10 @@ export default function (pi: ExtensionAPI) {
       }
       return {
         content: [
-          { type: "text" as const, text: `Page ${result.page} of ${result.page_count}` },
+          {
+            type: "text" as const,
+            text: `Page ${result.page} of ${result.page_count}. This image is visual context, not a citable text passage; use read_page for a citable quote.`,
+          },
           {
             type: "image" as const,
             data: result.image_base64,
