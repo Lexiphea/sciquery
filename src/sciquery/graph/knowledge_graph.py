@@ -20,6 +20,7 @@ SEMANTICALLY_SIMILAR_TO = "SEMANTICALLY_SIMILAR_TO"
 class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
     def __init__(self) -> None:
         self.graph: nx.MultiDiGraph = nx.MultiDiGraph()
+        self._undirected: nx.Graph | None = None
 
     def add_paper_node(self, paper_id: str, **attrs: object) -> None:
         self.graph.add_node(paper_id, **attrs)
@@ -161,6 +162,7 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         kwargs = _node_link_edges_kwargs(json_graph.node_link_graph, edge_field)
         graph = json_graph.node_link_graph(data, directed=True, multigraph=True, **kwargs)
         self.graph = nx.MultiDiGraph(graph)
+        self._undirected = None
 
     def citation_edge_attrs(self, citing_id: str, cited_id: str) -> list[dict[str, object]]:
         data = self.graph.get_edge_data(citing_id, cited_id, default={})
@@ -183,12 +185,16 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         return graph
 
     def undirected_projection(self, edge_types: Sequence[str] | None = None) -> nx.Graph:
+        if edge_types is None and self._undirected is not None:
+            return self._undirected
         allowed = set(edge_types) if edge_types is not None else None
         graph = nx.Graph()
         graph.add_nodes_from(self.graph.nodes)
         for source, target, key, attrs in self.graph.edges(keys=True, data=True):
             if allowed is None or key in allowed:
                 graph.add_edge(source, target, **attrs)
+        if edge_types is None:
+            self._undirected = graph
         return graph
 
     def _merge_edge_attrs(
@@ -198,6 +204,7 @@ class NetworkXKnowledgeGraph(BaseKnowledgeGraph):
         if existing is not None:
             attrs = {**existing, **_merge_context_sentences(existing, attrs), **attrs}
         self.graph.add_edge(source, target, key=edge_type, **attrs)
+        self._undirected = None
 
     def _adjacent_nodes(self, node: str, edge_types: set[str] | None) -> set[str]:
         neighbors: set[str] = set()

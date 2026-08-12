@@ -111,12 +111,29 @@ def default_policy(max_hops: int) -> ModePolicy:
     )
 
 
+@dataclass(frozen=True)
+class GraphPathTrace:
+    """Graph walk that made an expanded candidate reachable from a dense seed."""
+
+    candidate_paper_id: str
+    seed_paper_id: str
+    paper_ids: tuple[str, ...]
+    edge_types: tuple[str, ...]
+    directions: tuple[str, ...]
+
+    @property
+    def hop_count(self) -> int:
+        return max(0, len(self.paper_ids) - 1)
+
+
 @dataclass
 class RetrievalReport:
     """Per-stage provenance for a single retrieval call."""
 
     stage_timings_ms: dict[str, float] = field(default_factory=dict)
     candidate_counts: dict[str, int] = field(default_factory=dict)
+    candidate_ids: dict[str, list[str]] = field(default_factory=dict)
+    graph_paths: list[GraphPathTrace] = field(default_factory=list)
     degradations: list[str] = field(default_factory=list)
 
     @contextmanager

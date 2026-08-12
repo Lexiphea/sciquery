@@ -818,12 +818,17 @@ def test_get_provider_wires_pi() -> None:
         pi_timeout_seconds=77.0,
         pi_path="/opt/homebrew/bin/pi",
     )
+    from sciquery.synthesis.pi_rpc import PiRpcCompletionProvider
+
     provider = get_provider(settings)
-    assert isinstance(provider, PiSynthesisProvider)
-    assert provider.model == "gpt-5.6-sol"
-    assert provider.thinking_level == "high"
-    assert provider.timeout_seconds == 77.0
-    assert provider.pi_path == "/opt/homebrew/bin/pi"
+    assert isinstance(provider, PiRpcCompletionProvider)
+    try:
+        assert provider.settings.pi_model == "gpt-5.6-sol"
+        assert provider.settings.pi_thinking_level == "high"
+        assert provider.settings.pi_timeout_seconds == 77.0
+        assert provider.settings.pi_path == "/opt/homebrew/bin/pi"
+    finally:
+        provider.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1183,6 +1188,7 @@ def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.Mon
     monkeypatch.setattr("sentence_transformers.CrossEncoder", FakeCrossEncoder)
 
     scorer = NliScorer(model_name="fake-model", device="cpu")
+    scorer.warmup()
     first = scorer.score("premise", "hypothesis")
     second = scorer.score("premise", "hypothesis")
 
@@ -1191,6 +1197,26 @@ def test_nli_scorer_loads_and_caches_cross_encoder_model(monkeypatch: pytest.Mon
     assert calls["init"] == 1  # model loaded once and cached across calls
     assert calls["predict"] == 2
     assert devices == ["cpu"]
+
+
+def test_nli_scorer_caches_model_load_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+
+    class FailingCrossEncoder:
+        def __init__(self, _model_name: str, *, device: str | None = None) -> None:
+            nonlocal attempts
+            del device
+            attempts += 1
+            raise RuntimeError("unavailable")
+
+    monkeypatch.setattr("sentence_transformers.CrossEncoder", FailingCrossEncoder)
+    scorer = NliScorer(model_name="fake-model")
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        scorer.warmup()
+    with pytest.raises(RuntimeError, match="unavailable"):
+        scorer.score("premise", "hypothesis")
+    assert attempts == 1
 
 
 def test_nli_scorer_batches_pairs_into_one_model_call(

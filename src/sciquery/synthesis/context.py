@@ -24,29 +24,39 @@ class ContextAssembler:
         token_budget: int = 8000,
         metadata_batch_lookup: Callable[[Sequence[str]], Mapping[str, dict[str, Any]]]
         | None = None,
+        max_evidence_tokens: int | None = None,
     ) -> None:
         self.metadata_lookup = metadata_lookup
         self.metadata_batch_lookup = metadata_batch_lookup
-        self.token_budget = token_budget
+        self.token_budget = max_evidence_tokens or token_budget
 
-    def prepare(self, items: list[RetrievedItem]) -> list[_SourceGroup]:
+    def prepare(
+        self,
+        items: list[RetrievedItem],
+    ) -> list[_SourceGroup]:
         """Group and budget-fit items into ordered ``S1..Sn`` source groups."""
 
         return self._fit_budget(self._group_items(items))
+
+    def source_data(
+        self,
+        groups: list[_SourceGroup],
+    ) -> tuple[list[SourceRef], dict[str, str], dict[str, str]]:
+        return (
+            [group.source for group in groups],
+            {group.citation_id: group.source.paper_id for group in groups},
+            {
+                group.citation_id: "\n".join(chunk.text for chunk in group.chunks)
+                for group in groups
+            },
+        )
 
     def to_context(
         self,
         groups: list[_SourceGroup],
     ) -> tuple[str, list[SourceRef], dict[str, str], dict[str, str]]:
-        source_texts = {
-            group.citation_id: "\n".join(chunk.text for chunk in group.chunks) for group in groups
-        }
-        return (
-            self._render(groups),
-            [group.source for group in groups],
-            {group.citation_id: group.source.paper_id for group in groups},
-            source_texts,
-        )
+        sources, id_map, source_texts = self.source_data(groups)
+        return self._render(groups), sources, id_map, source_texts
 
     def assemble(
         self,

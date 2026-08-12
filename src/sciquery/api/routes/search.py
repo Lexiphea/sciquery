@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from sciquery.api.container import AppState
 from sciquery.api.routes.deps import get_state
+from sciquery.api.sse import SSE_HEADERS, sse_event
 from sciquery.errors import ComponentUnavailable, SciQueryError
-from sciquery.models import EvidencePackageRecord, SearchRun, SynthesisJob
+from sciquery.models import SearchRun, SynthesisJob
 from sciquery.retrieval.base import (
     ModePolicy,
     OperatingMode,
@@ -54,6 +57,7 @@ class _DiagnosticsRetriever(Protocol):
         filters: dict | None = None,
         max_hops: int = 2,
         policy: ModePolicy | None = None,
+        include_citation_contexts: bool = True,
     ) -> tuple[list[RetrievedItem], RetrievalReport]: ...
 
 
@@ -217,7 +221,6 @@ def synthesize(
     result = _synthesize_with_provenance(state, request, items, search_run_id)
     synthesis_ms = (time.perf_counter() - synthesis_start) * 1000
 
-    _link_evidence_to_search_run(state, result.evidence_package_id, search_run_id)
     payload = _augment_debug(
         result,
         items,
@@ -290,6 +293,25 @@ def create_synthesis_job(
     return {"job_id": job_id}
 
 
+@router.post("/synthesize/jobs/{job_id}/stream")
+def stream_synthesis_job(job_id: str, state: StateDep) -> StreamingResponse:
+    initial = get_synthesis_job(job_id, state)
+
+    async def events():
+        job = initial
+        previous_status: str | None = None
+        while True:
+            if job.status != previous_status:
+                yield sse_event("job", job.model_dump(mode="json"))
+                previous_status = job.status
+            if job.status not in {"pending", "running"}:
+                return
+            await asyncio.sleep(0.25)
+            job = await asyncio.to_thread(get_synthesis_job, job_id, state)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
 @router.get("/synthesize/jobs/{job_id}", response_model=SynthesisJobOut)
 def get_synthesis_job(job_id: str, state: StateDep) -> SynthesisJobOut:
     with state.session_factory() as session:
@@ -354,7 +376,6 @@ def _run_synthesis_job(state: AppState, job_id: str) -> None:
         synthesis_start = time.perf_counter()
         result = _synthesize_with_provenance(state, request, items, search_run_id)
         synthesis_ms = (time.perf_counter() - synthesis_start) * 1000
-        _link_evidence_to_search_run(state, result.evidence_package_id, search_run_id)
         payload = _augment_debug(
             result,
             items,
@@ -463,6 +484,7 @@ def _retrieve_items(
             categories=getattr(request, "categories", None),
         ),
         max_hops=request.max_hops,
+        include_citation_contexts=request.include_citation_contexts,
         **_policy_kwargs(request.mode),
     )
 
@@ -487,6 +509,7 @@ def _retrieve_items_with_diagnostics(
             categories=request.categories,
         ),
         max_hops=request.max_hops,
+        include_citation_contexts=request.include_citation_contexts,
         **_policy_kwargs(request.mode),
     )
 
@@ -527,24 +550,6 @@ def _synthesize_with_provenance(
             search_run_id=search_run_id,
         )
     return synthesizer.synthesize(request.query, items, request.output_format)
-
-
-def _link_evidence_to_search_run(
-    state: AppState,
-    evidence_package_id: str | None,
-    search_run_id: str | None,
-) -> None:
-    if evidence_package_id is None or search_run_id is None:
-        return
-    try:
-        with state.session_factory() as session:
-            record = session.get(EvidencePackageRecord, evidence_package_id)
-            if record is None:
-                return
-            record.search_run_id = search_run_id
-            session.commit()
-    except Exception:  # noqa: BLE001 - never fail synthesis on provenance linkage
-        return
 
 
 def _policy_kwargs(mode: OperatingMode | None) -> dict[str, ModePolicy]:

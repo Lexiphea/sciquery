@@ -225,15 +225,9 @@ def get_provider(
     if provider_name == "mock":
         return MockLLMProvider(mock_responses)
     if provider_name == "pi":
-        from sciquery.synthesis.pi import PiSynthesisProvider
+        from sciquery.synthesis.pi_rpc import PiRpcCompletionProvider
 
-        return PiSynthesisProvider(
-            model=str(getattr(settings_any, "pi_model", "gpt-5.6-luna")),
-            provider=str(getattr(settings_any, "pi_provider", "openai-codex")),
-            thinking_level=str(getattr(settings_any, "pi_thinking_level", "high")),
-            timeout_seconds=float(getattr(settings_any, "pi_timeout_seconds", 120.0)),
-            pi_path=str(getattr(settings_any, "pi_path", "pi")),
-        )
+        return PiRpcCompletionProvider(settings_any)
     if provider_name == "anthropic":
         model = anthropic_model or str(settings_any.anthropic_model)
         api_key = (

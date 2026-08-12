@@ -94,7 +94,7 @@ class SearchResponse(BaseModel):
 class SynthesizeRequest(BaseModel):
     query: str
     retrieval_mode: RetrievalMode = RetrievalMode.hybrid
-    mode: OperatingMode | None = None
+    mode: OperatingMode | None = OperatingMode.balanced
     top_k: int = 10
     expand_citations: bool = True
     max_hops: int = 2

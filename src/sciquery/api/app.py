@@ -217,11 +217,12 @@ def _digest_runner(app_state: AppState) -> Callable[[], None] | None:
 async def _warm_startup(app_state: AppState) -> None:
     started_at = time.perf_counter()
     tasks: list[Awaitable[object]] = [asyncio.to_thread(app_state.warm_retrieval)]
-    if (
-        normalize_provider_name(app_state.settings.llm_provider) == "pi"
-        and app_state.settings.enable_pi_rpc_chat
-    ):
-        tasks.append(app_state.start_pi_rpc_chat())
+    if app_state.settings.synthesis_nli_enabled:
+        tasks.append(asyncio.to_thread(app_state.warm_nli))
+    if normalize_provider_name(app_state.settings.llm_provider) == "pi":
+        tasks.append(asyncio.to_thread(app_state.warm_llm_provider))
+        if app_state.settings.enable_pi_rpc_chat:
+            tasks.append(app_state.start_pi_rpc_chat())
     await asyncio.gather(*tasks)
     logger.info(
         "startup_warmup_finished",

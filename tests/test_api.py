@@ -253,10 +253,12 @@ def test_app_lifespan_warms_retrieval_and_pi_before_ready(
     )
     state = AppState(settings=settings, pi_rpc_chat=FakePiPool())
     monkeypatch.setattr(state, "warm_retrieval", lambda: events.add("retrieval_warmed"))
+    monkeypatch.setattr(state, "warm_nli", lambda: events.add("nli_warmed"))
+    monkeypatch.setattr(state, "warm_llm_provider", lambda: events.add("llm_warmed"))
 
     with TestClient(create_app(state)) as client:
         assert client.get("/health/ready").status_code == 200
-        assert events >= {"pi_started", "retrieval_warmed"}
+        assert events >= {"pi_started", "retrieval_warmed", "nli_warmed", "llm_warmed"}
 
     assert "pi_closed" in events
 
@@ -3019,13 +3021,13 @@ def test_search_retrieve_synthesize_and_metrics(
     assert synthesis_run.query_hash == hashlib.sha256(b"neural retrieval").hexdigest()
     assert evidence is not None
     assert evidence.search_run_id == synthesized["search_run_id"]
-    assert synthesis_run.operating_mode == "legacy"
+    assert synthesis_run.operating_mode == "balanced"
     assert retrieve.call_args.kwargs["policy"] is BALANCED_POLICY
     assert all(
         call.kwargs["policy"] is BALANCED_POLICY
         for call in retrieve_with_diagnostics.call_args_list[:2]
     )
-    assert "policy" not in retrieve_with_diagnostics.call_args_list[2].kwargs
+    assert retrieve_with_diagnostics.call_args_list[2].kwargs["policy"] is BALANCED_POLICY
 
     metrics = api_world.client.get("/metrics").json()["routes"]
     assert metrics["POST /search"]["requests"] == 1
@@ -4457,6 +4459,24 @@ def test_synthesis_job_create_poll_completed(api_world: ApiWorld) -> None:
         assert row.query_text is None
         assert row.query_hash == hashlib.sha256(b"neural retrieval").hexdigest()
         assert row.finished_at is not None
+
+
+def test_synthesis_job_stream_returns_terminal_result(api_world: ApiWorld) -> None:
+    created = api_world.client.post(
+        "/synthesize/jobs",
+        json={"query": "neural retrieval", "retrieval_mode": "hybrid", "top_k": 3},
+    )
+    response = api_world.client.post(f"/synthesize/jobs/{created.json()['job_id']}/stream")
+
+    events = _read_sse(response.iter_lines())
+    assert events[-1][0] == "job"
+    assert events[-1][1]["status"] == "completed"
+    assert events[-1][1]["result"]["answer"].endswith("[S1].")
+
+
+def test_synthesis_job_stream_unknown_job_is_404(api_world: ApiWorld) -> None:
+    response = api_world.client.post("/synthesize/jobs/does-not-exist/stream")
+    assert response.status_code == 404
 
 
 def test_synthesis_job_cancel_while_pending(api_world: ApiWorld) -> None:

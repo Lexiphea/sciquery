@@ -7,13 +7,16 @@ import os
 import secrets
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event, Thread
 from typing import Any
 
 from sciquery.config import Settings
+from sciquery.errors import ComponentUnavailable
+from sciquery.synthesis.base import BaseLLMProvider
 from sciquery.synthesis.chat_sources import chat_worker_scope
 
 logger = logging.getLogger(__name__)
@@ -425,15 +428,23 @@ class PiRpcChatPool:
         self.settings = settings
         self._internal_token = internal_token or secrets.token_urlsafe(32)
         self._command = list(command) if command is not None else None
-        requested_max = settings.pi_rpc_max_workers if max_workers is None else max_workers
+        requested_max = (
+            int(getattr(settings, "pi_rpc_max_workers", 2))
+            if max_workers is None
+            else max_workers
+        )
         self.max_workers = max(1, requested_max)
         requested_initial = (
-            settings.pi_rpc_initial_workers if initial_workers is None else initial_workers
+            int(getattr(settings, "pi_rpc_initial_workers", 2))
+            if initial_workers is None
+            else initial_workers
         )
         self.initial_workers = min(self.max_workers, max(0, requested_initial))
         self.idle_seconds = max(
             0.01,
-            settings.pi_rpc_idle_seconds if idle_seconds is None else idle_seconds,
+            float(getattr(settings, "pi_rpc_idle_seconds", 900.0))
+            if idle_seconds is None
+            else idle_seconds,
         )
         self._workers: list[_PoolWorker] = []
         self._creating = 0
@@ -582,6 +593,104 @@ class PiRpcChatPool:
                 workers, self._workers = self._workers, []
                 self._condition.notify_all()
             await asyncio.gather(*(worker.chat.close() for worker in workers))
+
+
+class PiRpcCompletionProvider(BaseLLMProvider):
+    """Synchronous completion adapter backed by a persistent Pi RPC pool."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        pool: PiRpcChatPool | None = None,
+        command: Sequence[str] | None = None,
+    ) -> None:
+        self.settings = settings if isinstance(settings, Settings) else Settings(
+            **{
+                key: value
+                for key, value in vars(settings).items()
+                if key in Settings.model_fields
+            }
+        )
+        isolated_command = command or [
+            self.settings.pi_path,
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--no-context-files",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-extensions",
+            "--no-tools",
+            "--provider",
+            self.settings.pi_provider,
+            "--model",
+            self.settings.pi_model,
+            "--thinking",
+            self.settings.pi_thinking_level,
+        ]
+        self.pool = pool or PiRpcChatPool(
+            self.settings,
+            command=isolated_command,
+            initial_workers=1,
+        )
+        self._loop = asyncio.new_event_loop()
+        self._ready = Event()
+        self._closed = False
+        self._thread = Thread(target=self._run_loop, name="pi-rpc-completion", daemon=True)
+        self._thread.start()
+        self._ready.wait()
+
+    def _run_loop(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        self._ready.set()
+        self._loop.run_forever()
+
+    def _submit(self, coroutine: Coroutine[Any, Any, Any]) -> Any:
+        if self._closed:
+            raise ComponentUnavailable("Pi RPC completion provider is closed")
+        future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+        try:
+            return future.result(timeout=max(180.0, self.settings.pi_timeout_seconds) + 30.0)
+        except BaseException:
+            future.cancel()
+            raise
+
+    async def _complete(self, system: str, prompt: str, max_tokens: int) -> str:
+        rpc_prompt = (
+            "Follow the system instruction exactly. Do not use tools. "
+            f"Keep the response below {max_tokens} tokens and ensure the JSON object closes.\n\n"
+            f"<SYSTEM_INSTRUCTION>\n{system}\n</SYSTEM_INSTRUCTION>\n\n"
+            f"<USER_TASK>\n{prompt}\n</USER_TASK>"
+        )
+        final_text = ""
+        async for event in self.pool.stream(rpc_prompt):
+            if event.get("type") == "error":
+                raise ComponentUnavailable(event.get("message") or "Pi RPC completion failed")
+            if event.get("type") == "done":
+                final_text = event.get("text", "")
+        if not final_text.strip():
+            raise ComponentUnavailable("Pi RPC returned no assistant text")
+        return final_text
+
+    def warmup(self) -> None:
+        self._submit(self.pool.start())
+
+    def complete(self, system: str, prompt: str, max_tokens: int, temperature: float) -> str:
+        del temperature
+        return str(self._submit(self._complete(system, prompt, max_tokens)))
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._submit(self.pool.close())
+        self._closed = True
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join(timeout=5.0)
+        self._loop.close()
+
+    async def aclose(self) -> None:
+        await asyncio.to_thread(self.close)
 
 
 def _compact_json(value: object) -> str:

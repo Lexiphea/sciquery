@@ -268,6 +268,19 @@ def test_paper_id_filter_scopes_every_retrieval_channel(
     assert {item.paper_id for item in results} == {"p2"}
 
 
+def test_paper_scope_can_return_more_than_global_diversity_cap(world: RetrievalWorld) -> None:
+    results = world.retriever.retrieve(
+        "modern neural retrieval",
+        RetrievalMode.ablation_no_graph,
+        top_k=4,
+        filters={"paper_id": "p1"},
+        policy=FAST_POLICY,
+    )
+
+    assert len(results) == 4
+    assert {item.paper_id for item in results} == {"p1"}
+
+
 def test_baseline_tfidf(world: RetrievalWorld) -> None:
     results = world.retriever.retrieve(
         "bayesian statistics",
@@ -389,6 +402,26 @@ def test_graph_ranking_uses_citation_context_scores(world: RetrievalWorld) -> No
 
     assert scores["p2"] > 0.9
     assert "p5" not in scores
+
+
+def test_graph_ranking_skips_citation_contexts_when_disabled(
+    world: RetrievalWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        world.retriever,
+        "_citation_context_scores",
+        lambda *args, **kwargs: pytest.fail("citation contexts should be skipped"),
+    )
+
+    results = world.retriever.retrieve(
+        "modern neural retrieval",
+        RetrievalMode.ablation_no_reranker,
+        top_k=3,
+        max_hops=1,
+        include_citation_contexts=False,
+    )
+
+    assert results
 
 
 def test_graph_expanded_walks_citation_chains_to_max_hops() -> None:
@@ -672,6 +705,32 @@ def test_ann_filter_predicates_use_precomputed_allowed_ids(world: RetrievalWorld
     assert not chunk_predicate("c2")
     assert len(paper_calls) == 1
     assert len(chunk_calls) == 1
+
+
+def test_filtered_request_computes_allowed_ids_once(world: RetrievalWorld) -> None:
+    paper_calls = 0
+    chunk_calls = 0
+
+    def papers(_filters: dict[str, object]) -> set[str]:
+        nonlocal paper_calls
+        paper_calls += 1
+        return {"p1", "p5"}
+
+    def chunks(_filters: dict[str, object]) -> set[str]:
+        nonlocal chunk_calls
+        chunk_calls += 1
+        return {"c1", "c2", "c6", "c8", "c9"}
+
+    world.retriever.allowed_paper_ids_lookup = papers
+    world.retriever.allowed_chunk_ids_lookup = chunks
+    world.retriever.retrieve(
+        "modern neural retrieval",
+        RetrievalMode.ablation_no_reranker,
+        top_k=4,
+        filters={"year_min": 2024},
+    )
+
+    assert (paper_calls, chunk_calls) == (1, 1)
 
 
 def test_paper_only_filter_skips_metadata_lookup(world: RetrievalWorld) -> None:

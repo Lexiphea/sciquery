@@ -11,7 +11,7 @@
 // Report and Search are independent flows with their own busy state; they share
 // one result region, so whichever starts last stops the other. Chat has its own
 // surface and never touches that region.
-import { ApiError, api } from "./api.js";
+import { ApiError, api, sseStream } from "./api.js";
 import { emit } from "./bus.js";
 import { ChatPanel } from "./chatpanel.js";
 import {
@@ -503,19 +503,17 @@ async function runAsk(ev?: Event): Promise<void> {
   };
   advanceStage();
   const body = baseBody(c);
+  body.mode = c.mode;
   body.output_format = c.format;
   body.expand_citations = true;
   body.include_citation_contexts = true;
   let jobId: string | null = null;
-  let jobTimer: ReturnType<typeof setTimeout> | null = null;
+  const streamAbort = new AbortController();
   const finish = (fn: "done" | "error"): void => {
     // Generation only: cancel() marks itself cancelled and still has to tear
     // its own run down.
     if (myRun !== askRun) return;
-    if (jobTimer) {
-      clearTimeout(jobTimer);
-      jobTimer = null;
-    }
+    streamAbort.abort();
     wl[fn === "error" ? "fail" : "done"]();
     cancelRow.remove();
     askCancel = null;
@@ -566,40 +564,37 @@ async function runAsk(ev?: Event): Promise<void> {
     return;
   }
   jobId = created.job_id;
-  const poll = async () => {
-    if (stale()) return;
-    let job: SynthesisJob;
-    try {
-      job = await api<SynthesisJob>("/synthesize/jobs/" + encodeURIComponent(jobId));
-    } catch (e) {
-      if (stale()) return;
-      finish("error");
-      region.innerHTML = ruleLabel("Answer") + errorBlock("Lost track of the synthesis job.", errorMessage(e));
-      return;
-    }
-    if (stale()) return;
-    if (job.status === "pending" || job.status === "running") {
-      advanceStage(job.result && job.result.sources ? job.result.sources.length : 0);
-      jobTimer = setTimeout(poll, 1500);
-      return;
-    }
-    if (job.status === "completed" && job.result) {
-      finish("done");
-      renderSynthesis(job.result, c);
-    } else if (job.status === "cancelled") {
-      finish("done");
-      region.innerHTML = ruleLabel("Answer") + '<div class="state-quiet">Synthesis cancelled.</div>';
-    } else {
-      finish("error");
-      region.innerHTML =
-        ruleLabel("Answer") +
-        errorBlock(
-          "Synthesis failed.",
-          job.error || (job.failure_code ? "(" + job.failure_code + ")" : "No detail given."),
-        );
-    }
-  };
-  poll();
+  try {
+    await sseStream<SynthesisJob>(
+      "/synthesize/jobs/" + encodeURIComponent(jobId) + "/stream",
+      {},
+      (event, job) => {
+        if (event !== "job" || stale()) return;
+        if (job.status === "pending" || job.status === "running") {
+          advanceStage(job.result && job.result.sources ? job.result.sources.length : 0);
+        } else if (job.status === "completed" && job.result) {
+          finish("done");
+          renderSynthesis(job.result, c);
+        } else if (job.status === "cancelled") {
+          finish("done");
+          region.innerHTML = ruleLabel("Answer") + '<div class="state-quiet">Synthesis cancelled.</div>';
+        } else {
+          finish("error");
+          region.innerHTML =
+            ruleLabel("Answer") +
+            errorBlock(
+              "Synthesis failed.",
+              job.error || (job.failure_code ? "(" + job.failure_code + ")" : "No detail given."),
+            );
+        }
+      },
+      streamAbort.signal,
+    );
+  } catch (e) {
+    if (stale() || (e instanceof DOMException && e.name === "AbortError")) return;
+    finish("error");
+    region.innerHTML = ruleLabel("Answer") + errorBlock("Lost track of the synthesis job.", errorMessage(e));
+  }
 }
 function errorBlock(title: string, detail?: string): string {
   return '<div class="error-state"><strong>' + esc(title) + "</strong>" + esc(detail || "") + "</div>";

@@ -64,6 +64,7 @@ class Synthesizer(BaseSynthesizer):
             metadata_lookup,
             token_budget=token_budget,
             metadata_batch_lookup=metadata_batch_lookup,
+            max_evidence_tokens=max_evidence_tokens,
         )
         self.enforcer = CitationEnforcer()
         self.hallucination_threshold = hallucination_threshold
@@ -89,7 +90,10 @@ class Synthesizer(BaseSynthesizer):
             return _empty_refusal(input_items=0)
 
         groups = self.assembler.prepare(items)
-        context_str, sources, id_map, source_texts = self.assembler.to_context(groups)
+        if type(self.assembler).to_context is ContextAssembler.to_context:
+            sources, id_map, source_texts = self.assembler.source_data(groups)
+        else:
+            _context, sources, id_map, source_texts = self.assembler.to_context(groups)
         if not sources:
             return _empty_refusal(input_items=len(items))
 

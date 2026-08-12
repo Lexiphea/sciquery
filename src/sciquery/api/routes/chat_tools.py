@@ -15,7 +15,7 @@ from sciquery.api.notes import NoteHit, search_notes
 from sciquery.api.routes.deps import get_state
 from sciquery.api.similar import find_similar_papers
 from sciquery.models import Conversation, Paper
-from sciquery.retrieval.base import RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import RetrievalMode, RetrievedItem, policy_for
 from sciquery.synthesis.chat import deduplicate_corpus_results
 from sciquery.synthesis.paper_text import find_section_run, load_section_runs, render_outline
 
@@ -97,6 +97,8 @@ def search_paper(
         mode=RetrievalMode.ablation_no_graph,
         top_k=request.top_k,
         filters={"paper_id": request.paper_id},
+        policy=policy_for("fast"),
+        include_citation_contexts=False,
     )
     passages = [
         _passage_source(result, metadata) for result in results if result.chunk_id is not None
@@ -118,7 +120,8 @@ def search_corpus(
     results = state.retriever.retrieve(
         request.query,
         mode=RetrievalMode.hybrid,
-        top_k=max(request.top_k, 10),
+        top_k=min(request.top_k, 5),
+        policy=policy_for("fast"),
     )
     corpus_results = deduplicate_corpus_results(results)
     metadata = state.metadata_batch_lookup([result.paper_id for result in corpus_results])

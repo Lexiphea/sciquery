@@ -179,7 +179,7 @@ SCHEMA_JSON = json.dumps(
             },
         },
     },
-    indent=2,
+    separators=(",", ":"),
 )
 
 

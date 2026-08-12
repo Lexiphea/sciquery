@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import threading
 import uuid
@@ -46,6 +47,7 @@ SessionFactory = Callable[[], Session]
 ParserFn = Callable[[Path], ParsedPaper]
 AdapterFactory = Callable[[], BaseSourceAdapter]
 _UNSET = object()
+logger = logging.getLogger(__name__)
 _PAPER_EQUALITY_FILTERS = (
     ("paper_id", Paper.paper_id),
     ("venue", Paper.venue),
@@ -278,6 +280,22 @@ class AppState:
             retriever.general_embedder.warmup()
         if retriever.reranker is not None:
             retriever.reranker.warmup()
+
+    def warm_nli(self) -> None:
+        if not self.settings.synthesis_nli_enabled:
+            return
+        synthesizer = self.synthesizer
+        if synthesizer.nli_scorer is None:
+            return
+        try:
+            synthesizer.nli_scorer.warmup()
+        except Exception:  # noqa: BLE001 - synthesis falls back to lexical verification
+            logger.warning("NLI warmup failed; lexical verification will be used", exc_info=True)
+
+    def warm_llm_provider(self) -> None:
+        warmup = getattr(self.llm_provider, "warmup", None)
+        if callable(warmup):
+            warmup()
 
     @property
     def llm_provider(self) -> BaseLLMProvider:

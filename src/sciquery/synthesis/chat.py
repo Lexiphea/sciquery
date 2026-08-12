@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import select, update
 
 from sciquery.models import Conversation, ConversationMessage
-from sciquery.retrieval.base import RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import RetrievalMode, RetrievedItem, policy_for
 from sciquery.synthesis.base import BaseLLMProvider
 from sciquery.synthesis.chat_sources import ChatSourceRegistry
 from sciquery.synthesis.paper_text import (
@@ -888,7 +888,8 @@ async def _search_corpus(
         retriever,
         query,
         mode=RetrievalMode.hybrid,
-        top_k=max(top_k, 10),
+        top_k=min(top_k, 5),
+        policy=policy_for("fast"),
     )
     items: list[dict[str, object]] = []
     for result in deduplicate_corpus_results(results):

@@ -37,6 +37,7 @@ class NliScorer:
         self._scorer = scorer
         self.device = device
         self._model: object | None = None
+        self._load_failed = False
         self._model_lock = threading.Lock()
 
     def score(self, premise: str, hypothesis: str) -> float:
@@ -53,17 +54,26 @@ class NliScorer:
         logits = model.predict(list(pairs))  # type: ignore[attr-defined]
         return [_entailment_probability(values) for values in logits]
 
+    def warmup(self) -> None:
+        self._load_model()
+
     def _load_model(self) -> object:
         if self._model is not None:
             return self._model
+        if self._load_failed:
+            raise RuntimeError("NLI model is unavailable")
         with self._model_lock:
             if self._model is None:
-                from sentence_transformers import CrossEncoder
+                try:
+                    from sentence_transformers import CrossEncoder
 
-                self._model = CrossEncoder(
-                    self.model_name,
-                    device=resolve_device(self.device),
-                )
+                    self._model = CrossEncoder(
+                        self.model_name,
+                        device=resolve_device(self.device),
+                    )
+                except Exception:
+                    self._load_failed = True
+                    raise
         return self._model
 
 

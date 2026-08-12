@@ -355,7 +355,7 @@ it("sends the venue and graph-hop controls with both search and synthesis", asyn
 
   $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() => expect(bodies.length).toBeGreaterThan(1));
-  expect(JSON.parse(bodies[1])).toMatchObject({ venue: "NeurIPS", max_hops: 0 });
+  expect(JSON.parse(bodies[1])).toMatchObject({ venue: "NeurIPS", max_hops: 0, mode: "balanced" });
 });
 
 it("keeps Ask usable while a search runs, and cancels the search on demand", async () => {
@@ -381,26 +381,26 @@ it("keeps Ask usable while a search runs, and cancels the search on demand", asy
   releaseSearch(Response.json(SEARCH_BODY));
 });
 
-it("drops a synthesis poll that lands after a newer Ask has taken over", async () => {
-  let releaseStalePoll: (response: Response) => void = () => {
-    throw new Error("The first synthesis poll did not start");
+it("drops a synthesis stream that lands after a newer Ask has taken over", async () => {
+  let releaseStaleStream: (response: Response) => void = () => {
+    throw new Error("The first synthesis stream did not start");
   };
   let jobs = 0;
   routes({
     "/synthesize/jobs": () => Response.json({ job_id: `job-${++jobs}` }),
-    "/synthesize/jobs/job-1": () =>
+    "/synthesize/jobs/job-1/stream": () =>
       new Promise<Response>((resolve) => {
-        releaseStalePoll = resolve;
+        releaseStaleStream = resolve;
       }),
     "/synthesize/jobs/job-1/cancel": () => Response.json({ status: "cancelled" }),
-    "/synthesize/jobs/job-2": () => Response.json({ status: "running" }),
+    "/synthesize/jobs/job-2/stream": () => new Promise<Response>(() => {}),
     "/search": () => new Promise<Response>(() => {}),
   });
   await startAsk();
 
   const asked = (path: string) => vi.mocked(fetch).mock.calls.some(([called]) => called === path);
   $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-1")).toBe(true));
+  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-1/stream")).toBe(true));
 
   // A Search takeover cancels the Ask — and frees the Ask button — while that
   // first poll is still in flight.
@@ -409,11 +409,13 @@ it("drops a synthesis poll that lands after a newer Ask has taken over", async (
 
   // The user asks again before the old poll resolves.
   $("#ask-form").dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-2")).toBe(true));
+  await vi.waitFor(() => expect(asked("/synthesize/jobs/job-2/stream")).toBe(true));
   expect($<HTMLButtonElement>("#ask-btn").disabled).toBe(true);
 
-  releaseStalePoll(
-    Response.json({ status: "completed", result: { answer: "Stale answer.", sources: [], claims: [] } }),
+  releaseStaleStream(
+    new Response(
+      'event: job\ndata: {"status":"completed","result":{"answer":"Stale answer.","sources":[],"claims":[]}}\n\n',
+    ),
   );
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -427,7 +429,7 @@ it("drops a synthesis poll that lands after a newer Ask has taken over", async (
 it("keeps Search usable while a synthesis runs", async () => {
   routes({
     "/synthesize/jobs": () => Response.json({ job_id: "job-1" }),
-    "/synthesize/jobs/job-1": () => Response.json({ status: "running" }),
+    "/synthesize/jobs/job-1/stream": () => new Promise<Response>(() => {}),
   });
   await startAsk();
 

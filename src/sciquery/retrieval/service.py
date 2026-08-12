@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from threading import Event
 from typing import Any
 
+import networkx as nx
 import numpy as np
 
 from sciquery.embedding.base import BaseEmbedder
@@ -19,6 +20,7 @@ from sciquery.index.base import BaseKeywordIndex
 from sciquery.index.manager import IndexManager
 from sciquery.retrieval.base import (
     BaseRetriever,
+    GraphPathTrace,
     ModePolicy,
     RetrievalMode,
     RetrievalReport,
@@ -103,6 +105,7 @@ class Retriever(BaseRetriever):
         max_hops: int = 2,
         policy: ModePolicy | None = None,
         cancel_event: Event | None = None,
+        include_citation_contexts: bool = True,
     ) -> list[RetrievedItem]:
         items, _report = self.retrieve_with_diagnostics(
             query,
@@ -112,6 +115,7 @@ class Retriever(BaseRetriever):
             max_hops=max_hops,
             policy=policy,
             cancel_event=cancel_event,
+            include_citation_contexts=include_citation_contexts,
         )
         return items
 
@@ -125,6 +129,7 @@ class Retriever(BaseRetriever):
         policy: ModePolicy | None = None,
         *,
         cancel_event: Event,
+        include_citation_contexts: bool = True,
     ) -> list[RetrievedItem]:
         return self.retrieve(
             query,
@@ -134,6 +139,7 @@ class Retriever(BaseRetriever):
             max_hops=max_hops,
             policy=policy,
             cancel_event=cancel_event,
+            include_citation_contexts=include_citation_contexts,
         )
 
     def retrieve_with_diagnostics(
@@ -145,8 +151,12 @@ class Retriever(BaseRetriever):
         max_hops: int = 2,
         policy: ModePolicy | None = None,
         cancel_event: Event | None = None,
+        include_citation_contexts: bool = True,
+        *,
+        trace_graph_paths: bool = False,
     ) -> tuple[list[RetrievedItem], RetrievalReport]:
         report = RetrievalReport()
+        filters = self._prepare_filters(filters)
         _raise_if_cancelled(cancel_event)
         if top_k <= 0:
             return [], report
@@ -170,7 +180,13 @@ class Retriever(BaseRetriever):
                 items = self._general_dense_items(query, fetch_k, filters)
         elif mode == RetrievalMode.citation_only:
             items = self._citation_only_items(
-                query, fetch_k, resolved, report, filters, max_hops=hops
+                query,
+                fetch_k,
+                resolved,
+                report,
+                filters,
+                max_hops=hops,
+                include_citation_contexts=include_citation_contexts,
             )
         elif mode == RetrievalMode.graph_expanded:
             items = self._graph_expanded_items(
@@ -181,6 +197,7 @@ class Retriever(BaseRetriever):
                 filters,
                 max_hops=hops,
                 cancel_event=cancel_event,
+                include_citation_contexts=include_citation_contexts,
             )
             _raise_if_cancelled(cancel_event)
             items = self._rerank_if_enabled(query, items, resolved, report)
@@ -195,6 +212,8 @@ class Retriever(BaseRetriever):
                 rerank=True,
                 max_hops=hops,
                 cancel_event=cancel_event,
+                trace_graph_paths=trace_graph_paths,
+                include_citation_contexts=include_citation_contexts,
             )
         elif mode == RetrievalMode.ablation_no_reranker:
             items = self._hybrid_items(
@@ -207,6 +226,8 @@ class Retriever(BaseRetriever):
                 rerank=False,
                 max_hops=hops,
                 cancel_event=cancel_event,
+                trace_graph_paths=trace_graph_paths,
+                include_citation_contexts=include_citation_contexts,
             )
         else:
             items = self._hybrid_items(
@@ -219,6 +240,8 @@ class Retriever(BaseRetriever):
                 rerank=True,
                 max_hops=hops,
                 cancel_event=cancel_event,
+                trace_graph_paths=trace_graph_paths,
+                include_citation_contexts=include_citation_contexts,
             )
 
         _raise_if_cancelled(cancel_event)
@@ -273,11 +296,23 @@ class Retriever(BaseRetriever):
     def _bm25_items(self, query: str, k: int, filters: dict | None = None) -> list[RetrievedItem]:
         if self.bm25 is None:
             return []
-        # BM25 scores the whole corpus, so it has no ANN candidate-exploration
-        # step to lose filtered matches in; overfetching then post-filtering in
-        # ``_finish`` (paper-level) recovers full top-k under selective filters.
-        fetch = k * self.overfetch_factor if filters else k
-        results = self.bm25.search(query, fetch)
+        # A paper-scoped tool search must not rerank unrelated chunks. BM25 is
+        # cheap enough to rank its in-memory corpus once, then retain only the
+        # precomputed scope before any DB hydration or cross-encoder work.
+        if filters and filters.get("paper_id") is not None:
+            fetch = len(getattr(self.bm25, "doc_ids", ())) or k
+            allowed_chunks = filters.get("_allowed_chunk_ids")
+            allowed_papers = filters.get("_allowed_paper_ids")
+            results = [
+                result
+                for result in self.bm25.search(query, fetch)
+                if not isinstance(allowed_chunks, set)
+                or result[0] in allowed_chunks
+                or (isinstance(allowed_papers, set) and result[0] in allowed_papers)
+            ][:k]
+        else:
+            fetch = k * self.overfetch_factor if filters else k
+            results = self.bm25.search(query, fetch)
         chunks = self._lookup_chunks([doc_id for doc_id, _score in results])
         paper_ids = [doc_id for doc_id, _score in results if doc_id not in chunks]
         metadata = self._lookup_metadata(paper_ids)
@@ -332,6 +367,7 @@ class Retriever(BaseRetriever):
         filters: dict | None = None,
         *,
         max_hops: int,
+        include_citation_contexts: bool,
     ) -> list[RetrievedItem]:
         if self.graph is None:
             report.degrade("graph_unavailable")
@@ -342,7 +378,13 @@ class Retriever(BaseRetriever):
         with report.stage("graph"):
             candidates = self._citation_candidates(seed_ids, policy, report, max_hops=max_hops)
             candidates = self._filter_candidates(candidates, filters)
-            graph_scores = self._graph_scores(query, candidates, seed_ids, {})
+            graph_scores = self._graph_scores(
+                query,
+                candidates,
+                seed_ids,
+                {},
+                include_citation_contexts=include_citation_contexts,
+            )
         report.candidate_counts["graph"] = len(candidates)
         _reachable, direct_citations = self._citation_provenance(seed_ids, max_hops)
         explanations = self._graph_explanations(candidates, seed_ids, frozenset(), direct_citations)
@@ -372,6 +414,7 @@ class Retriever(BaseRetriever):
         *,
         max_hops: int,
         cancel_event: Event | None,
+        include_citation_contexts: bool,
     ) -> list[RetrievedItem]:
         with report.stage("semantic"):
             seeds = self._semantic_items(query, k, filters)
@@ -395,6 +438,7 @@ class Retriever(BaseRetriever):
                 seed_ids,
                 semantic_scores,
                 citation_reachable=citation_reachable,
+                include_citation_contexts=include_citation_contexts,
             )
         _raise_if_cancelled(cancel_event)
         report.candidate_counts["graph"] = len(expanded)
@@ -432,6 +476,8 @@ class Retriever(BaseRetriever):
         rerank: bool,
         max_hops: int,
         cancel_event: Event | None,
+        trace_graph_paths: bool = False,
+        include_citation_contexts: bool = True,
     ) -> list[RetrievedItem]:
         # Dense and sparse are independent channels; run them concurrently
         # (FR-003). hnswlib/numpy release the GIL, so a thread pool overlaps
@@ -454,9 +500,11 @@ class Retriever(BaseRetriever):
         )
         _raise_if_cancelled(cancel_event)
         semantic = channel_results["semantic"]
-        bm25 = channel_results["sparse"]
-        report.candidate_counts["semantic"] = len(semantic)
-        report.candidate_counts["sparse"] = len(bm25)
+        bm25 = self._filter_items(channel_results["sparse"], filters)
+        report.candidate_ids["semantic"] = self._seed_paper_ids(semantic)
+        report.candidate_ids["sparse"] = self._seed_paper_ids(bm25)
+        report.candidate_counts["semantic"] = len(report.candidate_ids["semantic"])
+        report.candidate_counts["sparse"] = len(report.candidate_ids["sparse"])
         if include_graph and self.bm25 is None:
             report.degrade("sparse_unavailable")
 
@@ -466,7 +514,11 @@ class Retriever(BaseRetriever):
             semantic_scores = self._paper_semantic_scores(semantic)
             with report.stage("graph"):
                 candidates, bridges = self._graph_expansion_details(
-                    seed_ids, policy, report, max_hops=max_hops
+                    seed_ids,
+                    policy,
+                    report,
+                    max_hops=max_hops,
+                    trace_graph_paths=trace_graph_paths,
                 )
                 citation_reachable, direct_citations = self._citation_provenance(seed_ids, max_hops)
                 candidates = self._filter_candidates(candidates, filters)
@@ -484,9 +536,11 @@ class Retriever(BaseRetriever):
                     semantic_scores,
                     citation_reachable=citation_reachable,
                     query_vector=query_vector,
+                    include_citation_contexts=include_citation_contexts,
                 )
             _raise_if_cancelled(cancel_event)
             report.candidate_counts["graph"] = len(candidates)
+            report.candidate_ids["graph"] = list(candidates)
             explanations = self._graph_explanations(candidates, seed_ids, bridges, direct_citations)
             metadata = self._lookup_metadata(candidates)
             graph_items = [
@@ -560,20 +614,33 @@ class Retriever(BaseRetriever):
             _record_stage(report, name, elapsed)
         return results
 
+    def _prepare_filters(self, filters: dict | None) -> dict | None:
+        if not filters or self.allowed_paper_ids_lookup is None:
+            return filters
+        prepared = dict(filters)
+        prepared["_allowed_paper_ids"] = self.allowed_paper_ids_lookup(filters)
+        if self.allowed_chunk_ids_lookup is not None:
+            prepared["_allowed_chunk_ids"] = self.allowed_chunk_ids_lookup(filters)
+        return prepared
+
     def _paper_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
         if not filters:
             return None
-        if self.allowed_paper_ids_lookup is not None:
-            allowed = self.allowed_paper_ids_lookup(filters)
+        allowed = filters.get("_allowed_paper_ids")
+        if isinstance(allowed, set):
             return allowed.__contains__
+        if self.allowed_paper_ids_lookup is not None:
+            return self.allowed_paper_ids_lookup(filters).__contains__
         return lambda paper_id: self._matches_filters(paper_id, filters)
 
     def _chunk_predicate(self, filters: dict | None) -> Callable[[str], bool] | None:
         if not filters:
             return None
-        if self.allowed_chunk_ids_lookup is not None:
-            allowed = self.allowed_chunk_ids_lookup(filters)
+        allowed = filters.get("_allowed_chunk_ids")
+        if isinstance(allowed, set):
             return allowed.__contains__
+        if self.allowed_chunk_ids_lookup is not None:
+            return self.allowed_chunk_ids_lookup(filters).__contains__
 
         def predicate(chunk_id: str) -> bool:
             chunk = self._lookup_chunk(chunk_id)
@@ -585,6 +652,9 @@ class Retriever(BaseRetriever):
     def _filter_candidates(self, candidates: list[str], filters: dict | None) -> list[str]:
         if not filters:
             return candidates
+        allowed = filters.get("_allowed_paper_ids")
+        if isinstance(allowed, set):
+            return [paper_id for paper_id in candidates if paper_id in allowed]
         return [paper_id for paper_id in candidates if self._matches_filters(paper_id, filters)]
 
     def _rerank_if_enabled(
@@ -720,9 +790,21 @@ class Retriever(BaseRetriever):
         top_k: int,
         filters: dict | None,
     ) -> list[RetrievedItem]:
-        filtered = [item for item in items if self._matches_filters(item.paper_id, filters)]
+        filtered = self._filter_items(items, filters)
         deduped = self._dedupe(filtered)
+        if filters and filters.get("paper_id") is not None:
+            return deduped[:top_k]
         return diversify(deduped, self.max_per_paper)[:top_k]
+
+    def _filter_items(
+        self, items: list[RetrievedItem], filters: dict | None
+    ) -> list[RetrievedItem]:
+        if not filters:
+            return items
+        allowed = filters.get("_allowed_paper_ids")
+        if isinstance(allowed, set):
+            return [item for item in items if item.paper_id in allowed]
+        return [item for item in items if self._matches_filters(item.paper_id, filters)]
 
     def _dedupe(self, items: list[RetrievedItem]) -> list[RetrievedItem]:
         positions: dict[tuple[str, str | None], int] = {}
@@ -872,6 +954,9 @@ class Retriever(BaseRetriever):
     def _matches_filters(self, paper_id: str, filters: dict | None) -> bool:
         if not filters:
             return True
+        allowed = filters.get("_allowed_paper_ids")
+        if isinstance(allowed, set):
+            return paper_id in allowed
         if filters.get("paper_id") is not None and paper_id != filters["paper_id"]:
             return False
         if not any(
@@ -916,6 +1001,7 @@ class Retriever(BaseRetriever):
         max_hops: int,
         deadline: float | None = None,
         edge_types: tuple[str, ...] = (CITES,),
+        trace_graph_paths: bool = False,
     ) -> list[str]:
         if self.graph is None or max_hops <= 0:
             return []
@@ -926,6 +1012,7 @@ class Retriever(BaseRetriever):
         remaining_nodes = policy.graph_node_budget
         budget_report: dict[str, bool] = {}
         candidates: list[str] = []
+        trace_projection = self._graph_projection(edge_types) if trace_graph_paths else None
         for seed_id in seed_ids:
             if remaining_nodes is not None and remaining_nodes <= 0:
                 budget_report["node_budget_reached"] = True
@@ -947,6 +1034,21 @@ class Retriever(BaseRetriever):
                 budget_report=budget_report,
             )
             candidates.extend(found)
+            if trace_graph_paths:
+                traced = {trace.candidate_paper_id for trace in report.graph_paths}
+                for paper_id in found:
+                    if paper_id in traced:
+                        continue
+                    trace = self._trace_graph_path(
+                        seed_id,
+                        paper_id,
+                        edge_types=edge_types,
+                        max_hops=max_hops,
+                        projection=trace_projection,
+                    )
+                    if trace is not None:
+                        report.graph_paths.append(trace)
+                        traced.add(paper_id)
             if remaining_nodes is not None:
                 remaining_nodes -= len(found)
         for reason in budget_report:
@@ -973,6 +1075,7 @@ class Retriever(BaseRetriever):
         report: RetrievalReport,
         *,
         max_hops: int,
+        trace_graph_paths: bool = False,
     ) -> tuple[list[str], frozenset[str]]:
         if self.graph is None or not seed_ids:
             return [], frozenset()
@@ -988,6 +1091,7 @@ class Retriever(BaseRetriever):
             max_hops=max_hops,
             deadline=deadline,
             edge_types=(CITES, SEMANTICALLY_SIMILAR_TO),
+            trace_graph_paths=trace_graph_paths,
         )
         bridges: list[str] = []
         if max_hops >= 2:
@@ -996,8 +1100,90 @@ class Retriever(BaseRetriever):
             else:
                 bridges = find_bridges(self.graph, seed_ids)  # type: ignore[arg-type]
                 candidates.extend(bridges)
+                if trace_graph_paths:
+                    traced = {trace.candidate_paper_id for trace in report.graph_paths}
+                    for bridge_id in bridges:
+                        if bridge_id in traced:
+                            continue
+                        for seed_id in seed_ids:
+                            trace = self._trace_graph_path(
+                                seed_id,
+                                bridge_id,
+                                edge_types=(CITES, SEMANTICALLY_SIMILAR_TO),
+                                max_hops=max_hops,
+                            )
+                            if trace is not None:
+                                report.graph_paths.append(trace)
+                                break
         expanded = [paper_id for paper_id in dict.fromkeys(candidates) if paper_id not in seed_ids]
         return expanded, frozenset(bridges)
+
+    def _graph_projection(self, edge_types: tuple[str, ...]) -> nx.Graph | None:
+        raw_graph = getattr(self.graph, "graph", None)
+        if raw_graph is None:
+            return None
+        allowed = set(edge_types)
+        projection = nx.Graph()
+        for source, target, key, data in raw_graph.edges(keys=True, data=True):
+            if str(data.get("edge_type") or key) in allowed:
+                projection.add_edge(source, target)
+        return projection
+
+    def _trace_graph_path(
+        self,
+        seed_id: str,
+        candidate_id: str,
+        *,
+        edge_types: tuple[str, ...],
+        max_hops: int,
+        projection: nx.Graph | None = None,
+    ) -> GraphPathTrace | None:
+        """Trace a shortest allowed walk from the seed used for expansion."""
+        raw_graph = getattr(self.graph, "graph", None)
+        if raw_graph is None or seed_id not in raw_graph or candidate_id not in raw_graph:
+            return None
+
+        projection = projection or self._graph_projection(edge_types)
+        if projection is None:
+            return None
+        try:
+            paper_ids = nx.shortest_path(projection, seed_id, candidate_id)
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return None
+        if len(paper_ids) - 1 > max_hops:
+            return None
+
+        path_edge_types: list[str] = []
+        directions: list[str] = []
+        for source, target in zip(paper_ids, paper_ids[1:], strict=False):
+            edge_type, direction = self._trace_edge(raw_graph, source, target, edge_types)
+            path_edge_types.append(edge_type)
+            directions.append(direction)
+        return GraphPathTrace(
+            candidate_paper_id=candidate_id,
+            seed_paper_id=seed_id,
+            paper_ids=tuple(paper_ids),
+            edge_types=tuple(path_edge_types),
+            directions=tuple(directions),
+        )
+
+    @staticmethod
+    def _trace_edge(
+        graph: Any, source: str, target: str, edge_types: tuple[str, ...]
+    ) -> tuple[str, str]:
+        for edge_type in edge_types:
+            for left, right, direction in (
+                (source, target, "out"),
+                (target, source, "in"),
+            ):
+                edges = graph.get_edge_data(left, right, default={})
+                for key, data in edges.items():
+                    actual = str(data.get("edge_type") or key)
+                    if actual == edge_type:
+                        if actual == SEMANTICALLY_SIMILAR_TO:
+                            direction = "undirected"
+                        return actual, direction
+        return "unknown", "unknown"
 
     def _citation_provenance(
         self, seed_ids: Sequence[str], max_hops: int
@@ -1030,10 +1216,15 @@ class Retriever(BaseRetriever):
         *,
         citation_reachable: frozenset[str] | None = None,
         query_vector: np.ndarray | None = None,
+        include_citation_contexts: bool = True,
     ) -> dict[str, float]:
         if self.graph is None or not candidates:
             return {}
-        context_scores = self._citation_context_scores(query, candidates, query_vector=query_vector)
+        context_scores = (
+            self._citation_context_scores(query, candidates, query_vector=query_vector)
+            if include_citation_contexts
+            else {}
+        )
         signals = GraphRankingSignals(
             candidate_paper_ids=candidates,
             seed_paper_ids=seed_ids,
@@ -1088,8 +1279,6 @@ class Retriever(BaseRetriever):
     ) -> dict[str, str]:
         if not paper_ids:
             return {}
-        if not bridges and self.graph is not None and len(seed_ids) >= 2:
-            bridges = frozenset(find_bridges(self.graph, seed_ids))  # type: ignore[arg-type]
         first_seed_by_paper: dict[str, str] = {}
         wanted = set(paper_ids)
         for seed_id in seed_ids:

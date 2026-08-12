@@ -7,7 +7,11 @@ from pathlib import Path
 
 from sciquery.config import Settings
 from sciquery.synthesis.chat_sources import ChatSourceRegistry, chat_worker_scope
-from sciquery.synthesis.pi_rpc import PiRpcChat, PiRpcChatPool
+from sciquery.synthesis.pi_rpc import (
+    PiRpcChat,
+    PiRpcChatPool,
+    PiRpcCompletionProvider,
+)
 
 FAKE_PI = Path(__file__).parent / "fixtures" / "fake_pi_rpc.py"
 
@@ -264,6 +268,22 @@ async def test_pi_rpc_pool_runs_concurrently_and_reaps_idle_workers(tmp_path: Pa
         assert events[-1] == {"type": "done", "text": "Grounded answer [S1]."}
     finally:
         await pool.close()
+
+
+def test_pi_rpc_completion_provider_reuses_persistent_worker(tmp_path: Path) -> None:
+    provider = PiRpcCompletionProvider(
+        _settings(tmp_path),
+        command=[sys.executable, str(FAKE_PI)],
+    )
+    try:
+        first = provider.complete("system", "first", max_tokens=10, temperature=0.0)
+        second = provider.complete("system", "second", max_tokens=10, temperature=0.0)
+
+        assert first == "Grounded answer [S1]."
+        assert second == "Grounded answer [S1]."
+        assert provider.pool.worker_count == 1
+    finally:
+        provider.close()
 
 
 def test_chat_source_registry_routes_concurrent_pi_workers() -> None:
