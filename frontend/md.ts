@@ -12,8 +12,21 @@ const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
 const QUOTE = /^ {0,3}>\s?(.*)$/;
 
+function mathHtml(value: string): string {
+  return value
+    .replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>")
+    .replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>")
+    .replace(/_([A-Za-z0-9])/g, "<sub>$1</sub>")
+    .replace(/\^([A-Za-z0-9])/g, "<sup>$1</sup>");
+}
+
 function inline(text: string, validMarker?: MarkerValidator): string {
-  let out = esc(text);
+  const math: string[] = [];
+  let out = esc(text).replace(/\\\((.+?)\\\)|\$([^$\n]+)\$/g, (_match, paren: string, dollar: string) => {
+    const token = `@@SCIQUERY_MATH_${math.length}@@`;
+    math.push('<span class="math">' + mathHtml(paren || dollar) + "</span>");
+    return token;
+  });
   out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
@@ -23,7 +36,7 @@ function inline(text: string, validMarker?: MarkerValidator): string {
     if (!valid) return '<span class="cite invalid" title="Unresolved citation">[' + marker + "]</span>";
     return '<button type="button" class="cite" data-marker="' + marker + '">[' + marker + "]</button>";
   });
-  return out;
+  return out.replace(/@@SCIQUERY_MATH_(\d+)@@/g, (_match, index: string) => math[Number(index)] || "");
 }
 
 // A line that opens any block of its own, and so ends the paragraph above it.

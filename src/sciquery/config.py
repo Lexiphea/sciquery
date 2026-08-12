@@ -65,11 +65,6 @@ class Settings(BaseSettings):
     # Disabled for library/test construction; Docker enables it so container
     # readiness includes retrieval models and the initial Pi RPC workers.
     startup_warmup_enabled: bool = False
-    # A focused chat inlines the paper's whole text on the first turn when it fits
-    # in this budget (References excluded, they are fetched with read_section).
-    # Longer papers fall back to a section outline plus retrieved excerpts.
-    chat_inline_text_max_chars: int = 80_000
-
     # Synthesis evidence budget (SYNTHESIS-ARCHITECTURE.md defaults).
     synthesis_max_sources: int = 10
     synthesis_max_spans_per_source: int = 3

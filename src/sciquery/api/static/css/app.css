@@ -725,6 +725,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   font-family: var(--serif); font-size: 14.5px; line-height: 1.62;
 }
 .turn-a p { margin: 0 0 9px; }
+.math { font-family: "STIX Two Math", "Cambria Math", serif; white-space: nowrap; }
 .turn-a p:last-child { margin-bottom: 0; }
 .turn-a ul, .turn-a ol { margin: 0 0 9px; padding-left: 20px; }
 .turn-a li { margin-bottom: 3px; }

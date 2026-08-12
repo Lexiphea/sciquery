@@ -266,6 +266,27 @@ function markFor(index: TextIndex, layer: Element, highlight: Highlight, at: num
   return mark;
 }
 
+export function flashQuote(pageEl: HTMLElement, quote: string): boolean {
+  pageEl.querySelector(".citationLayer")?.remove();
+  const layer = pageEl.querySelector(".textLayer");
+  if (!layer) return false;
+  const index = buildTextIndex(layer);
+  const at = locateQuote(index.text, quote);
+  if (at < 0) return false;
+  const marks = document.createElement("div");
+  marks.className = "highlightLayer citationLayer";
+  const mark = markFor(
+    index,
+    layer,
+    { id: "citation", page: Number(pageEl.dataset.page), quote, prefix: null, suffix: null, tag: "result" },
+    at,
+  );
+  marks.appendChild(mark);
+  pageEl.appendChild(marks);
+  window.setTimeout(() => marks.remove(), 4000);
+  return true;
+}
+
 // Repaint one page from scratch. Rebuilt rather than moved: the text layer is
 // thrown away and re-rendered on every zoom, so a surviving mark would sit at
 // the old scale.

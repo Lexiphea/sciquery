@@ -10,7 +10,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Ite
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Event
 from types import SimpleNamespace
 from typing import Protocol, TypeVar, cast
 from unittest.mock import Mock
@@ -67,7 +66,12 @@ from sciquery.models import (
 )
 from sciquery.parsing.base import CitationContext, ParsedPaper, RawReference, Section
 from sciquery.retrieval import Retriever
-from sciquery.retrieval.base import BALANCED_POLICY, ModePolicy, RetrievalMode, RetrievedItem
+from sciquery.retrieval.base import (
+    BALANCED_POLICY,
+    RetrievalMode,
+    RetrievedItem,
+    policy_for,
+)
 from sciquery.schemas import PaperMetadata
 from sciquery.synthesis import MockLLMProvider, OpenAICompatibleProvider
 from sciquery.synthesis.base import SynthesisResult
@@ -1133,6 +1137,8 @@ def test_chat_stream_searches_paper_then_answers_with_page_citations(
 
     names = [name for name, _payload in events]
     assert retrieve.call_args.kwargs["mode"] == RetrievalMode.ablation_no_graph
+    assert retrieve.call_args.kwargs["policy"] == policy_for("fast")
+    assert retrieve.call_args.kwargs["include_citation_contexts"] is False
     assert names.index("tool_start") < names.index("tool_result") < names.index("answer")
     assert names[0] == "status"
     assert names[-1] == "done"
@@ -1159,6 +1165,33 @@ def test_chat_stream_searches_paper_then_answers_with_page_citations(
             "quote": "Neural retrieval improves",
         }
     ]
+
+
+def test_chat_stream_requires_paper_retrieval_before_answering(api_world: ApiWorld) -> None:
+    api_world.state._llm_provider = MockLLMProvider(  # noqa: SLF001
+        [
+            '{"action":"answer","text":"An unsupported factual claim.","citations":[]}',
+            '{"action":"search_paper","query":"unsupported factual claim"}',
+            '{"action":"answer","text":"Grounded [S1].","citations":'
+            '[{"marker":"S1","chunk_id":"c1","quote":"Neural retrieval"}]}',
+        ]
+    )
+
+    response = api_world.client.post(
+        "/chat/stream",
+        json={
+            "paper_id": "p1",
+            "messages": [{"role": "user", "content": "What does this paper claim?"}],
+        },
+    )
+
+    events = _read_sse(response.iter_lines())
+    assert any(
+        name == "tool_start" and payload["tool"] == "search_paper"
+        for name, payload in events
+    )
+    answer = next(payload for name, payload in events if name == "answer")
+    assert answer["text"] == "Grounded [S1]."
 
 
 def test_chat_stream_drops_citations_to_unretrieved_chunks(api_world: ApiWorld) -> None:
@@ -1220,9 +1253,15 @@ def test_chat_stream_provider_error_is_an_event(api_world: ApiWorld) -> None:
     assert "no scripted responses" in message
 
 
-def test_chat_stream_unparseable_output_falls_back_to_raw_text(api_world: ApiWorld) -> None:
+def test_chat_stream_unparseable_output_after_retrieval_falls_back_to_raw_text(
+    api_world: ApiWorld,
+) -> None:
     api_world.state._llm_provider = MockLLMProvider(  # noqa: SLF001
-        ["not valid JSON", "A plain-text fallback answer."]
+        [
+            '{"action":"search_paper","query":"method"}',
+            "not valid JSON",
+            "A plain-text fallback answer.",
+        ]
     )
 
     with api_world.client.stream(
@@ -1593,7 +1632,8 @@ def test_pi_chat_streams_deltas_tools_and_cited_sources(
         ) -> AsyncGenerator[dict[str, str], None]:
             del session_id, recovery_prompt
             resolved_prompt = _resolve_prompt(prompt)
-            assert "## Section 1: methods\nDense neural retrieval ranks papers." in resolved_prompt
+            assert "[1] methods" in resolved_prompt
+            assert "Dense neural retrieval ranks papers." not in resolved_prompt
             assert "session_token=" not in resolved_prompt
             await _run_pi_callback(on_acquired)
             try:
@@ -1883,7 +1923,11 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
         "answer",
         "done",
     ]
-    assert "Full text of the paper:" in str(pi_chat.calls[0]["prompt"])
+    first_prompt = str(pi_chat.calls[0]["prompt"])
+    assert "Section outline" in first_prompt
+    assert "Full text of the paper:" not in first_prompt
+    assert "Preloaded excerpts" not in first_prompt
+    assert "Dense neural retrieval ranks papers." not in first_prompt
     assert pi_chat.calls[1]["prompt"] == "What follows from that?"
     assert pi_chat.calls[1]["session_id"] == "pi-session-1"
     # The recovery prompt is thrown away unless a session switch fails, so it does
@@ -1894,7 +1938,7 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
     assert "Full text of the paper:" not in recovery
     assert "Preloaded excerpts" not in recovery
     assert "No relevant excerpts were found" not in recovery
-    assert "Call read_section with this paper_id" in recovery
+    assert "call read_section with a section_index" in recovery
 
     messages = api_world.client.get(f"/conversations/{conversation_id}/messages").json()
     assert [(item["role"], item["text"]) for item in messages] == [
@@ -1924,28 +1968,6 @@ def test_persistent_conversation_streams_and_rehydrates_messages(api_world: ApiW
 
 
 def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWorld) -> None:
-    class FourPassages:
-        def retrieve(
-            self,
-            query: str,
-            mode: RetrievalMode,
-            top_k: int = 10,
-            filters: dict[str, object] | None = None,
-            max_hops: int = 2,
-            policy: ModePolicy | None = None,
-            cancel_event: Event | None = None,
-        ) -> list[RetrievedItem]:
-            del query, mode, top_k, filters, max_hops, policy, cancel_event
-            return [
-                RetrievedItem(
-                    paper_id="p1",
-                    chunk_id=f"prefetch-{index}",
-                    text=f"Excerpt {index}",
-                    score=1.0 - index / 10,
-                )
-                for index in range(1, 5)
-            ]
-
     class ContinuityPiChat:
         def __init__(self) -> None:
             self.turn = 0
@@ -1967,15 +1989,20 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
                 self.turn += 1
                 if session_id is None:
                     assert "Recovered conversation transcript" not in prompt
+                    assert "Preloaded excerpts" not in prompt
                     yield {"type": "session", "session_id": "continuity-session"}
-                    answer = "Only the second excerpt [S2]."
+                    registered = api_world.state.chat_source_registry.register_active(
+                        [{"paper_id": "p1", "chunk_id": "first-tool", "text": "First evidence"}]
+                    )
+                    assert registered[0]["source_id"] == "S1"
+                    answer = "First evidence [S1]."
                 else:
                     assert prompt == "Follow up"
                     registered = api_world.state.chat_source_registry.register_active(
-                        [{"paper_id": "p2", "chunk_id": "new-tool", "text": "New evidence"}]
+                        [{"paper_id": "p1", "chunk_id": "new-tool", "text": "New evidence"}]
                     )
-                    assert registered[0]["source_id"] == "S5"
-                    answer = "Prior cited [S2], prior uncited [S3], new [S5]."
+                    assert registered[0]["source_id"] == "S2"
+                    answer = "Prior cited [S1], new [S2]."
                 yield {"type": "text_delta", "text": answer}
                 yield {"type": "done", "text": answer}
 
@@ -1983,10 +2010,6 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
             return None
 
     api_world.state.settings.llm_provider = "pi"
-    # Too long to inline, so the first turn falls back to the outline plus the
-    # preloaded excerpts this test numbers.
-    api_world.state.settings.chat_inline_text_max_chars = 0
-    api_world.state._retriever = FourPassages()  # noqa: SLF001
     api_world.state._pi_rpc_chat = ContinuityPiChat()  # noqa: SLF001
     conversation_id = api_world.client.post("/conversations", json={"paper_id": "p1"}).json()["id"]
 
@@ -2006,9 +2029,8 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
     assert isinstance(answer_sources, list)
     assert all(isinstance(source, dict) for source in answer_sources)
     assert [(source["source_id"], source["chunk_id"]) for source in answer_sources] == [
-        ("S2", "prefetch-2"),
-        ("S3", "prefetch-3"),
-        ("S5", "new-tool"),
+        ("S1", "first-tool"),
+        ("S2", "new-tool"),
     ]
     with api_world.session_factory() as session:
         assistants = session.scalars(
@@ -2022,22 +2044,13 @@ def test_conversation_citations_continue_numbering_across_turns(api_world: ApiWo
 
     assert assistants[0].sources is not None
     first_sources = {source["source_id"]: source for source in assistants[0].sources}
-    assert set(first_sources) == {"S1", "S2", "S3", "S4"}
-    assert {marker: source["cited"] for marker, source in first_sources.items()} == {
-        "S1": False,
-        "S2": True,
-        "S3": False,
-        "S4": False,
-    }
+    assert set(first_sources) == {"S1"}
+    assert first_sources["S1"]["cited"] is True
     assert assistants[1].sources is not None
     second_sources = {source["source_id"]: source for source in assistants[1].sources}
-    assert set(second_sources) == {"S1", "S2", "S3", "S4", "S5"}
+    assert set(second_sources) == {"S1", "S2"}
+    assert second_sources["S1"]["cited"] is True
     assert second_sources["S2"]["cited"] is True
-    assert second_sources["S3"]["cited"] is True
-    assert second_sources["S3"]["chunk_id"] == "prefetch-3"
-    assert second_sources["S1"]["cited"] is False
-    assert second_sources["S4"]["cited"] is False
-    assert second_sources["S5"]["cited"] is True
 
 
 async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld) -> None:
@@ -2076,11 +2089,9 @@ async def test_conversation_registry_lifetime_is_serialized(api_world: ApiWorld)
                 conversation_id=conversation_id,
                 paper=None,
                 message=question,
-                retriever=api_world.state.retriever,
                 pi_chat=locked_pi,
                 source_registry=api_world.state.chat_source_registry,
                 session_factory=api_world.state.session_factory,
-                inline_text_max_chars=80_000,
             )
         ]
 
@@ -2142,7 +2153,9 @@ def test_empty_conversation_with_session_still_gets_first_turn_context(
 
     assert response.status_code == 200
     assert "System instructions:" in pi_chat.prompt
-    assert "Full text of the paper:" in pi_chat.prompt
+    assert "Section outline" in pi_chat.prompt
+    assert "Full text of the paper:" not in pi_chat.prompt
+    assert "Dense neural retrieval ranks papers." not in pi_chat.prompt
     assert "Recovered conversation transcript" not in pi_chat.prompt
 
 
@@ -4471,7 +4484,8 @@ def test_synthesis_job_stream_returns_terminal_result(api_world: ApiWorld) -> No
     events = _read_sse(response.iter_lines())
     assert events[-1][0] == "job"
     assert events[-1][1]["status"] == "completed"
-    assert events[-1][1]["result"]["answer"].endswith("[S1].")
+    result = cast(dict[str, object], events[-1][1]["result"])
+    assert str(result["answer"]).endswith("[S1].")
 
 
 def test_synthesis_job_stream_unknown_job_is_404(api_world: ApiWorld) -> None:

@@ -69,7 +69,7 @@ function assertPdfJs(value: unknown): asserts value is PdfJsModule {
 import { api, forgetHead, headOk } from "./api.js";
 import type { ChatPanel, Citation } from "./chatpanel.js";
 import { $, authorsLine, busyLine, debounce, el, esc, num, scrim, skeleton, statusLine, toast } from "./dom.js";
-import { focusHighlights, forgetHighlights, initHighlights, paintPageHighlights } from "./highlights.js";
+import { flashQuote, focusHighlights, forgetHighlights, initHighlights, paintPageHighlights } from "./highlights.js";
 import { errorMessage, parsePaper, parsePapers, record } from "./parse.js";
 import { buildLinkLayer, type LinkTarget } from "./pdflinks.js";
 import { wireDropzone } from "./upload.js";
@@ -115,7 +115,7 @@ function loadPaperChat(): Promise<ChatPanel> {
         isLocal: inFocusedPaper,
         openCitation: (cit) => {
           if (inFocusedPaper(cit)) {
-            if (cit.page_start) jumpToPage(cit.page_start);
+            if (cit.page_start) revealCitation(cit.page_start, cit.quote);
           } else if (cit.paper_id) openPaperDrawer(cit.paper_id);
         },
         openPassage: (cit) => {
@@ -1234,6 +1234,19 @@ function currentPage(): number {
   }
   return cur;
 }
+function revealCitation(page: number, quote?: string): void {
+  jumpToPage(page);
+  if (!quote) return;
+  const wrapper = pageWrappers[Math.min(Math.max(1, page), pageWrappers.length) - 1];
+  let attempts = 0;
+  const paint = (): void => {
+    if (pdfPaperId !== focusedId) return;
+    if (wrapper?.querySelector(".textLayer")) flashQuote(wrapper, quote);
+    else if (++attempts < 40) window.setTimeout(paint, 50);
+  };
+  paint();
+}
+
 export function jumpToPage(n: number, offsetY = 0): void {
   if (!pageWrappers.length) return;
   const w = pageWrappers[Math.min(Math.max(1, n), pageWrappers.length) - 1];

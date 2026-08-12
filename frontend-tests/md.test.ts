@@ -37,6 +37,12 @@ describe("renderMarkdown", () => {
     );
   });
 
+  it("renders inline LaTeX without exposing raw delimiters", () => {
+    expect(renderMarkdown("Project \\(x\\) to \\(z\\), then use $y_i$.")).toBe(
+      '<p>Project <span class="math">x</span> to <span class="math">z</span>, then use <span class="math">y<sub>i</sub></span>.</p>',
+    );
+  });
+
   it("renders inline emphasis, code and citation chips", () => {
     expect(renderMarkdown("a **b** and *c* and `d`")).toBe(
       "<p>a <strong>b</strong> and <em>c</em> and <code>d</code></p>",

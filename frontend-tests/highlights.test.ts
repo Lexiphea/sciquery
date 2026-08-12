@@ -172,6 +172,18 @@ describe("locating a stored quote", () => {
     expect(highlights.locateQuote(TEXT, "convolution is all you need")).toBe(-1);
     expect(highlights.locateQuote(TEXT, "   ")).toBe(-1);
   });
+
+  it("paints a temporary citation mark over the quoted PDF text", () => {
+    const page = renderPage(4, "We show that attention", "is all you need in this work.");
+    const rects = [{ left: 10, top: 20, width: 80, height: 12 } as DOMRect];
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => rects,
+    });
+
+    expect(highlights.flashQuote(page, "attention is all you need")).toBe(true);
+    expect(page.querySelector(".citationLayer .hl-rect")).not.toBeNull();
+  });
 });
 
 describe("anchoring a selection", () => {

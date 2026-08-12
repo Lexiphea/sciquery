@@ -185,9 +185,9 @@ def read_section(
 ) -> dict[str, object]:
     """One section of a paper, verbatim and overlap-stripped.
 
-    Deliberately registers no source: this is the same text the first turn
-    inlines, and a section is far too long to stand behind an [S#] the reader
-    would click. ``search_paper`` remains the way to earn a citable passage.
+    Deliberately registers no source: a whole section is too broad to stand
+    behind a clickable [S#]. ``search_paper`` remains the way to earn a citable
+    passage for factual claims.
     """
     _require_internal_token(state, internal_token)
     roster = _comparison_roster(state, chat_worker_id)

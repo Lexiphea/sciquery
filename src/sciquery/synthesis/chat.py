@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
-import time
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
@@ -18,17 +16,11 @@ from sciquery.models import Conversation, ConversationMessage
 from sciquery.retrieval.base import RetrievalMode, RetrievedItem, policy_for
 from sciquery.synthesis.base import BaseLLMProvider
 from sciquery.synthesis.chat_sources import ChatSourceRegistry
-from sciquery.synthesis.paper_text import (
-    SectionRun,
-    load_section_runs,
-    render_outline,
-    render_runs,
-)
+from sciquery.synthesis.paper_text import load_section_runs, render_outline
 from sciquery.synthesis.schema import extract_json_object
 
 ChatEvent = tuple[str, dict[str, object]]
 MetadataLookup = Callable[[str], dict[str, Any] | None]
-logger = logging.getLogger(__name__)
 
 
 async def conversation_chat_events(
@@ -36,11 +28,9 @@ async def conversation_chat_events(
     conversation_id: str,
     paper: dict[str, object] | None,
     message: str,
-    retriever: Any,
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
     session_factory: Any,
-    inline_text_max_chars: int,
     compared_papers: list[dict[str, object]] | None = None,
 ) -> AsyncGenerator[ChatEvent, None]:
     steps: list[dict[str, object]] = []
@@ -60,13 +50,7 @@ async def conversation_chat_events(
             if paper is not None and not compared_papers:
                 paper_block = await _focused_paper_block(
                     paper=paper,
-                    message=message,
-                    retriever=retriever,
-                    source_registry=source_registry,
-                    token=conversation_id,
                     session_factory=session_factory,
-                    inline_text_max_chars=inline_text_max_chars,
-                    first_turn=first_turn,
                 )
             static_context = _conversation_static_context(paper, paper_block, compared_papers)
             turn.update(
@@ -170,23 +154,11 @@ _CORPUS_INSTRUCTIONS = (
 )
 
 _FOCUSED_PAPER_INSTRUCTIONS = (
-    "The focused paper is laid out below: its full text when it fits, otherwise a section "
-    "outline with a few excerpts. Answer directly from what is there rather than searching "
-    "for what you can already read. Every section carries a section_index — pass it to "
-    "read_section to pull in a section that was left out, such as the references. Use "
-    "view_page when the question turns on a figure, diagram, equation or the layout of the "
-    "page, and search_paper when a claim deserves a citable [S#] passage the reader can "
-    "click, or to find material the outline only names."
-)
-
-# Turns after the first only feed the recovery prompt, which pi discards unless
-# a session switch fails. Rebuilding the paper under the pi lock for a prompt
-# that is almost always thrown away is not worth the latency, so the reseeded
-# turn is pointed at the tools instead of handed the text.
-_RECOVERED_PAPER_NOTE = (
-    "The paper's text is not repeated here. Call read_section with this paper_id for the "
-    "section list and any section's text, search_paper for citable passages, and view_page "
-    "to see a page."
+    "The focused paper's metadata and section outline are below, but its body is not preloaded. "
+    "Before making factual claims about this paper, retrieve evidence with search_paper and cite "
+    "the returned [S#] passages. Use read_section when a whole section is needed and view_page "
+    "for a figure, equation, diagram, or page layout. Metadata alone is not evidence for factual "
+    "paper-specific claims."
 )
 
 
@@ -248,35 +220,16 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-async def _focused_paper_block(
-    *,
-    paper: dict[str, object],
-    message: str,
-    retriever: Any,
-    source_registry: ChatSourceRegistry,
-    token: str,
-    session_factory: Any,
-    inline_text_max_chars: int,
-    first_turn: bool = True,
-) -> str:
-    """The focused paper as the model first sees it: whole text, or an outline.
-
-    Inlining the paper replaces the keyhole a top-k prefetch offered, so the
-    retrieval round trip is skipped entirely when the text fits -- excerpts are
-    only preloaded for a paper too long to inline, where the outline alone would
-    leave the first turn blind.
-    """
-    if not first_turn:
-        return f"{_paper_header(paper)}\n\n{_RECOVERED_PAPER_NOTE}"
+async def _focused_paper_block(*, paper: dict[str, object], session_factory: Any) -> str:
+    """Return metadata and navigation hints without preloading paper body text."""
     runs = await asyncio.to_thread(load_section_runs, session_factory, str(paper["paper_id"]))
-    body = [run for run in runs if not run.is_references]
-    if body and sum(run.char_count for run in body) <= inline_text_max_chars:
-        return (
-            f"{_paper_header(paper)}\n\nFull text of the paper:\n"
-            f"{render_runs(runs, omit_references=True)}"
-        )
-    prefetched = await _prefetch_paper_sources(source_registry, token, retriever, message, paper)
-    return _paper_context_block(paper, runs, prefetched)
+    outline = (
+        "Section outline — call read_section with a section_index to read one:\n"
+        f"{render_outline(runs)}"
+        if runs
+        else "No parsed section outline is available; use search_paper or view_page."
+    )
+    return f"{_paper_header(paper)}\n\n{outline}"
 
 
 def _paper_header(paper: dict[str, object]) -> str:
@@ -287,27 +240,6 @@ def _paper_header(paper: dict[str, object]) -> str:
         f"Year: {paper.get('year') or 'unknown'}\n"
         f"Abstract: {paper.get('abstract') or 'Not available'}"
     )
-
-
-def _paper_context_block(
-    paper: dict[str, object],
-    runs: list[SectionRun],
-    prefetched: list[dict[str, object]],
-) -> str:
-    """A paper too long to inline: its shape, plus a first look at the question."""
-    outline = (
-        f"Section outline — call read_section with a section_index to read any of these:\n"
-        f"{render_outline(runs)}"
-        if runs
-        else "The full text of this paper is unavailable; only its abstract is on hand."
-    )
-    excerpts = "\n\n".join(
-        f"[{source['source_id']}] {source.get('text') or ''}" for source in prefetched
-    )
-    block = f"{_paper_header(paper)}\n\n{outline}"
-    if not excerpts:
-        return block
-    return f"{block}\n\nPreloaded excerpts from the current paper:\n{excerpts}"
 
 
 def _recovery_prompt(
@@ -415,11 +347,9 @@ async def pi_chat_events(
     *,
     paper: dict[str, object],
     messages: list[dict[str, str]],
-    retriever: Any,
     pi_chat: Any,
     source_registry: ChatSourceRegistry,
     session_factory: Any,
-    inline_text_max_chars: int,
 ) -> AsyncGenerator[ChatEvent, None]:
     token = uuid.uuid4().hex
     source_registry.create(token)
@@ -427,12 +357,7 @@ async def pi_chat_events(
         yield "status", {"stage": "searching_paper", "message": "Reading this paper…"}
         paper_block = await _focused_paper_block(
             paper=paper,
-            message=messages[-1]["content"],
-            retriever=retriever,
-            source_registry=source_registry,
-            token=token,
             session_factory=session_factory,
-            inline_text_max_chars=inline_text_max_chars,
         )
         prompt = _pi_prompt(paper_block, messages)
         stream = pi_chat.stream(
@@ -454,57 +379,6 @@ async def pi_chat_events(
         yield "done", {}
     finally:
         source_registry.delete(token)
-
-
-async def _prefetch_paper_sources(
-    source_registry: ChatSourceRegistry,
-    token: str,
-    retriever: Any,
-    query: str,
-    paper: dict[str, object],
-) -> list[dict[str, object]]:
-    started_at = time.perf_counter()
-    results: list[RetrievedItem] = []
-    succeeded = False
-    abandoned = False
-    try:
-        results = await _retrieve_async(
-            retriever,
-            query,
-            mode=RetrievalMode.ablation_no_graph,
-            top_k=4,
-            filters={"paper_id": str(paper["paper_id"])},
-        )
-        succeeded = True
-    except asyncio.CancelledError:
-        abandoned = True
-        raise
-    finally:
-        logger.info(
-            "paper_chat_prefetch_abandoned" if abandoned else "paper_chat_prefetch_finished",
-            extra={
-                "duration_ms": round((time.perf_counter() - started_at) * 1000, 3),
-                "result_count": len(results),
-                "succeeded": succeeded,
-                "abandoned": abandoned,
-            },
-        )
-    return source_registry.register(
-        token,
-        [
-            {
-                "paper_id": item.paper_id,
-                "title": paper.get("title"),
-                "chunk_id": item.chunk_id,
-                "text": item.text[:1200],
-                "score": round(float(item.score), 6),
-                "page_start": item.page_start,
-                "page_end": item.page_end,
-            }
-            for item in results
-            if item.chunk_id is not None
-        ],
-    )
 
 
 async def _dispatch_events(
@@ -635,13 +509,29 @@ async def chat_events(
                 _system_prompt(paper),
                 _build_prompt(messages, tool_history, force_answer=force_answer),
             )
+            paper_retrieved = any(item.get("tool") == "search_paper" for item in tool_history)
             if action is None:
+                if not paper_retrieved:
+                    raise ValueError("The model did not retrieve evidence from the focused paper")
                 yield "status", {"stage": "drafting", "message": "Drafting an answer…"}
                 yield "answer", {"text": raw, "citations": []}
                 break
 
             action_name = action.get("action")
             if action_name == "answer":
+                if not paper_retrieved:
+                    tool_rounds += 1
+                    if tool_rounds >= 4:
+                        raise ValueError(
+                            "The model did not retrieve evidence from the focused paper"
+                        )
+                    tool_history.append(
+                        {
+                            "tool": "required_retrieval",
+                            "note": "Retrieve focused-paper evidence before answering.",
+                        }
+                    )
+                    continue
                 yield "status", {"stage": "drafting", "message": "Drafting an answer…"}
                 yield (
                     "answer",
@@ -824,6 +714,8 @@ async def _search_paper(
         mode=RetrievalMode.ablation_no_graph,
         top_k=top_k,
         filters={"paper_id": paper_id},
+        policy=policy_for("fast"),
+        include_citation_contexts=False,
     )
     chunks = [item for item in results if item.chunk_id is not None]
     event_items: list[dict[str, object]] = []
