@@ -162,6 +162,26 @@ async function openReader(): Promise<void> {
   await vi.waitFor(() => expect(document.querySelector<HTMLElement>("#zoom-tools")?.hidden).toBe(false));
 }
 
+it("resizes both reader sidebars with accessible separator keys", async () => {
+  const read = await import("../frontend/read.js");
+  read.init();
+  const view = document.querySelector<HTMLElement>("#view-read");
+  const left = document.querySelector<HTMLElement>('[data-resize="library"]');
+  const right = document.querySelector<HTMLElement>('[data-resize="chat"]');
+  if (!view || !left || !right) throw new Error("Sidebar resize fixture is incomplete");
+  vi.spyOn(window, "getComputedStyle").mockImplementation(((element: Element) => ({
+    getPropertyValue: (property: string) => (element === view && property === "--library-width" ? "280px" : "400px"),
+  })) as typeof window.getComputedStyle);
+
+  left.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  right.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+
+  expect(view.style.getPropertyValue("--library-width")).toBe("290px");
+  expect(view.style.getPropertyValue("--chat-width")).toBe("410px");
+  expect(left.getAttribute("role")).toBe("separator");
+  expect(right.tabIndex).toBe(0);
+});
+
 it("coalesces the startup library preload", async () => {
   const read = await import("../frontend/read.js");
 

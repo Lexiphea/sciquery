@@ -91,6 +91,7 @@ const inFocusedPaper = (cit: Citation): boolean => !cit.paper_id || cit.paper_id
 // instance for the call sites that mean "if there is a panel" (a deleted paper
 // has nothing to forget, an unbuilt panel has no stream to abort); everything
 // that actually needs the panel goes through withPaperChat.
+const narrowMq = window.matchMedia("(max-width: 1099px)");
 let paperChat: ChatPanel | null = null;
 let paperChatLoad: Promise<ChatPanel> | null = null;
 function loadPaperChat(): Promise<ChatPanel> {
@@ -1415,7 +1416,48 @@ export { closeOverlays };
 export function openPaper(paperId: string): void {
   requestFocus(paperId);
 }
+
+function initPaneResizers(): void {
+  const view = $<HTMLElement>("view-read");
+  const limits = { library: [220, 520], chat: [300, 720] } as const;
+  for (const handle of view.querySelectorAll<HTMLElement>(".pane-resizer")) {
+    const side = handle.dataset.resize as keyof typeof limits;
+    const property = `--${side}-width`;
+    const resize = (width: number): void => {
+      const [min, max] = limits[side];
+      view.style.setProperty(property, `${Math.min(max, Math.max(min, width))}px`);
+      if (pdfDoc && fitMode) rescale(fitScale(), true);
+    };
+    handle.addEventListener("pointerdown", (event) => {
+      if (narrowMq.matches) return;
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add("dragging");
+      const move = (next: PointerEvent): void =>
+        resize(
+          side === "library"
+            ? next.clientX - view.getBoundingClientRect().left
+            : view.getBoundingClientRect().right - next.clientX,
+        );
+      const stop = (): void => {
+        handle.classList.remove("dragging");
+        handle.removeEventListener("pointermove", move);
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", stop, { once: true });
+      handle.addEventListener("pointercancel", stop, { once: true });
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const current = Number.parseFloat(getComputedStyle(view).getPropertyValue(property));
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      resize(current + direction * (side === "library" ? 10 : -10));
+    });
+  }
+}
+
 export function init() {
+  initPaneResizers();
   $<HTMLInputElement>("lib-search").addEventListener(
     "input",
     debounce(() => loadLibrary(libraryQuery()), 220),
@@ -1490,7 +1532,6 @@ export function init() {
     viewerPaper: () => pdfPaperId,
   });
   // Library toggle: overlay at narrow widths, collapse-in-place at wide.
-  const narrowMq = window.matchMedia("(max-width: 1099px)");
   $("lib-toggle").addEventListener("click", () => {
     if (narrowMq.matches) {
       toggleOverlay("library", "lib-toggle");
