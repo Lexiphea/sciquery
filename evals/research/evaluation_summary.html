@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SciQuery Evaluation Summary</title>
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--ink:#172033;--muted:#657087;--line:#dfe5ef;--blue:#2563eb;--cyan:#0891b2;--green:#15803d;--amber:#b45309;--red:#b91c1c;--purple:#7c3aed;--shadow:0 8px 28px rgba(20,31,55,.08)}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif} a{color:var(--blue)}
+header{background:linear-gradient(130deg,#111827 0%,#172554 52%,#164e63 100%);color:#fff;padding:56px 24px 48px} .wrap{max-width:1180px;margin:auto} h1{font-size:38px;line-height:1.1;margin:0 0 12px;letter-spacing:-.035em} .subtitle{font-size:18px;color:#cbd5e1;max-width:820px}.meta{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}.pill{display:inline-flex;align-items:center;border-radius:999px;padding:6px 11px;font-size:12px;font-weight:750;letter-spacing:.02em;background:#e8eefc;color:#243a71}.pill.dark{background:rgba(255,255,255,.12);color:#e2e8f0;border:1px solid rgba(255,255,255,.14)}.pill.good{background:#dcfce7;color:#166534}.pill.warn{background:#fef3c7;color:#92400e}.pill.bad{background:#fee2e2;color:#991b1b}.pill.info{background:#dbeafe;color:#1e40af}
+main{padding:28px 24px 64px}.toc{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}.toc a{text-decoration:none;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;font-weight:650;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:18px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:22px}.span12{grid-column:span 12}.span8{grid-column:span 8}.span7{grid-column:span 7}.span6{grid-column:span 6}.span5{grid-column:span 5}.span4{grid-column:span 4}.span3{grid-column:span 3}
+section{scroll-margin-top:16px;margin-top:34px}h2{font-size:27px;margin:0 0 14px;letter-spacing:-.025em}h3{font-size:18px;margin:0 0 12px}h4{margin:18px 0 8px}p{margin:8px 0 12px}.lead{font-size:17px}.muted{color:var(--muted)}.small{font-size:12px}.callout{border-left:4px solid var(--blue);background:#eff6ff;padding:13px 15px;border-radius:0 9px 9px 0}.callout.warn{border-color:var(--amber);background:#fffbeb}.callout.bad{border-color:var(--red);background:#fef2f2}.callout.good{border-color:var(--green);background:#f0fdf4}
+.kpi{font-size:30px;font-weight:800;line-height:1.05;letter-spacing:-.03em}.kpi-label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.065em;font-weight:750;margin-top:7px}.delta-up{color:var(--green);font-weight:750}.delta-down{color:var(--red);font-weight:750}.neutral{color:var(--amber);font-weight:750}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:11px;text-transform:uppercase;letter-spacing:.055em;color:#59657b;background:#f8fafc;position:sticky;top:0}th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:0}.table-scroll{overflow:auto;border:1px solid var(--line);border-radius:10px} .best{font-weight:800;color:var(--green)}
+.verdict{display:flex;gap:12px;align-items:flex-start}.dot{width:12px;height:12px;border-radius:99px;margin-top:6px;flex:0 0 auto}.dot.green{background:#22c55e}.dot.amber{background:#f59e0b}.dot.red{background:#ef4444}.dot.blue{background:#3b82f6}.verdict strong{display:block;font-size:16px}
+.bar-row{display:grid;grid-template-columns:145px 1fr 60px;gap:10px;align-items:center;margin:9px 0;font-size:13px}.track{height:10px;background:#e8edf5;border-radius:99px;overflow:hidden}.fill{height:100%;border-radius:99px;background:var(--blue)}.fill.green{background:var(--green)}.fill.cyan{background:var(--cyan)}.fill.amber{background:var(--amber)}.fill.red{background:var(--red)}.fill.purple{background:var(--purple)}
+ul.tight{padding-left:20px;margin:8px 0}ul.tight li{margin:5px 0}.rank{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;background:#e0e7ff;color:#3730a3;font-weight:800;margin-right:8px}.statusline{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:11px 0}.statusline:last-child{border:0}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}.foot{margin-top:36px;color:var(--muted);font-size:12px}.nowrap{white-space:nowrap}
+@media(max-width:850px){.span8,.span7,.span6,.span5,.span4,.span3{grid-column:span 12}h1{font-size:31px}.bar-row{grid-template-columns:110px 1fr 50px}.card{padding:17px}header{padding-top:40px}}
+@media print{body{background:#fff}.card{box-shadow:none;break-inside:avoid}header{padding:30px 20px}.toc{display:none}main{padding:18px 0}.wrap{max-width:none}.table-scroll{overflow:visible}section{break-before:auto}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>SciQuery Evaluation Summary</h1>
+  <div class="subtitle">Consolidated findings from BEIR retrieval, leakage-masked graph ablation, citation extraction, and the completed synthesis-fidelity evaluation.</div>
+  <div class="meta"><span class="pill dark">Seed 42</span><span class="pill dark">k = 10</span><span class="pill dark">10,000 bootstrap samples</span><span class="pill dark">10,000 permutations</span><span class="pill dark">Generated 2026-08-03</span></div>
+</div></header>
+<main><div class="wrap">
+<nav class="toc"><a href="#executive">Executive summary</a><a href="#retrieval">BEIR retrieval</a><a href="#graph">Graph ablation</a><a href="#citation">Citation extraction</a><a href="#synthesis">Synthesis fidelity</a><a href="#recommendations">Recommendations</a><a href="#limitations">Limitations</a></nav>
+
+<section id="executive">
+<h2>Executive summary</h2>
+<div class="grid">
+  <div class="card span3"><div class="kpi">2 / 3</div><div class="kpi-label">BEIR datasets with significant hybrid gains</div><p class="small muted">SciDocs and TREC-COVID; SciFact was positive but inconclusive.</p></div>
+  <div class="card span3"><div class="kpi">+2.0 pp</div><div class="kpi-label">Graph Hit@10 delta</div><p class="small muted">59/200 → 63/200; not statistically significant.</p></div>
+  <div class="card span3"><div class="kpi">79.29%</div><div class="kpi-label">Citation detection F1</div><p class="small muted">1,466 matches from 1,797 gold references.</p></div>
+  <div class="card span3"><div class="kpi">96.3%</div><div class="kpi-label">Verified-condition refusal rate</div><p class="small muted">77 of 80 verified answers refused; most were judged incorrect refusals.</p></div>
+
+  <div class="card span6">
+    <h3>What the evidence supports</h3>
+    <div class="verdict"><span class="dot green"></span><div><strong>Hybrid retrieval adds real value on some datasets.</strong><span class="muted">Query-paired evidence is strong on SciDocs and strongest on TREC-COVID. The effect is not universal.</span></div></div>
+    <div class="verdict"><span class="dot amber"></span><div><strong>The graph channel is promising but not established.</strong><span class="muted">It recovered five baseline misses, but gains were small, non-significant, and concentrated in two target papers.</span></div></div>
+    <div class="verdict"><span class="dot green"></span><div><strong>Reference detection is usable.</strong><span class="muted">Precision and recall are both around 80%, with strong author/year extraction once references are matched.</span></div></div>
+  </div>
+  <div class="card span6">
+    <h3>What needs work</h3>
+    <div class="verdict"><span class="dot red"></span><div><strong>Metadata and identifiers are the citation bottleneck.</strong><span class="muted">Stage F1 falls to 39.59% for metadata and 32.29% for identifiers; venue normalization is especially weak.</span></div></div>
+    <div class="verdict"><span class="dot amber"></span><div><strong>Graph retrieval spends many candidates for few measured wins.</strong><span class="muted">40% of targets entered the graph candidate pool, but only 6.25% of those surfaced in the final list.</span></div></div>
+    <div class="verdict"><span class="dot red"></span><div><strong>Verification is drastically over-conservative.</strong><span class="muted">It usually refused insufficient-evidence questions correctly, but 48 refusals were judged incorrect and fully grounded outcomes fell.</span></div></div>
+    <div class="verdict"><span class="dot red"></span><div><strong>Recorded latency is not production evidence.</strong><span class="muted">BEIR ran concurrently with other jobs using CPU-only Torch. CUDA was enabled only afterward.</span></div></div>
+  </div>
+</div>
+</section>
+
+<section id="retrieval">
+<h2>1. BEIR paired retrieval evaluation</h2>
+<p class="lead">Full hybrid beats BM25 reliably on SciDocs and TREC-COVID. SciFact trends positive but its confidence intervals cross zero. Fusion without reranking is highly dataset-dependent.</p>
+<div class="grid">
+<div class="card span12">
+<h3>Aggregate metrics at k=10</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>Dataset</th><th>Configuration</th><th>nDCG@10</th><th>MRR</th><th>Recall@10</th><th>Hit@10</th><th>Mean latency*</th></tr></thead>
+<tbody>
+<tr><td rowspan="3"><strong>SciDocs</strong><br><span class="muted">1,000 queries</span></td><td>BM25</td><td>0.1504</td><td>0.2686</td><td>0.1558</td><td>0.475</td><td>0.0019 s</td></tr>
+<tr><td>Fusion</td><td class="best">0.1766</td><td class="best">0.3152</td><td class="best">0.1818</td><td class="best">0.538</td><td>0.0290 s</td></tr>
+<tr><td>Full hybrid</td><td>0.1680</td><td>0.2960</td><td>0.1756</td><td>0.523</td><td>2.0675 s</td></tr>
+<tr><td rowspan="3"><strong>SciFact</strong><br><span class="muted">300 queries</span></td><td>BM25</td><td>0.6644</td><td>0.6337</td><td>0.7816</td><td>0.800</td><td>0.0041 s</td></tr>
+<tr><td>Fusion</td><td>0.5979</td><td>0.5535</td><td>0.7468</td><td>0.763</td><td>0.0566 s</td></tr>
+<tr><td>Full hybrid</td><td class="best">0.6891</td><td class="best">0.6578</td><td class="best">0.8116</td><td class="best">0.827</td><td>2.9235 s</td></tr>
+<tr><td rowspan="3"><strong>TREC-COVID</strong><br><span class="muted">50 queries</span></td><td>BM25</td><td>0.5669</td><td>0.7939</td><td>0.0161</td><td class="best">1.000</td><td>0.0074 s</td></tr>
+<tr><td>Fusion</td><td>0.3357</td><td>0.6265</td><td>0.0085</td><td>0.800</td><td>0.0457 s</td></tr>
+<tr><td>Full hybrid</td><td class="best">0.6795</td><td class="best">0.8890</td><td class="best">0.0187</td><td class="best">1.000</td><td>2.1512 s</td></tr>
+</tbody></table></div>
+<p class="small muted">*Latency is descriptive only. These runs used CPU-only Torch while other evaluations were running. It must be re-measured alone under CUDA.</p>
+</div>
+
+<div class="card span7">
+<h3>Full hybrid minus BM25</h3>
+<div class="table-scroll"><table><thead><tr><th>Dataset</th><th>Metric</th><th>Delta</th><th>95% paired CI</th><th>Holm p</th><th>W / T / L</th></tr></thead><tbody>
+<tr><td rowspan="3">SciDocs</td><td>nDCG</td><td class="delta-up">+0.0176</td><td>[0.0108, 0.0244]</td><td class="best">0.00030</td><td>309 / 503 / 188</td></tr>
+<tr><td>MRR</td><td class="delta-up">+0.0274</td><td>[0.0107, 0.0446]</td><td class="best">0.00360</td><td>240 / 594 / 166</td></tr>
+<tr><td>Recall</td><td class="delta-up">+0.0198</td><td>[0.0123, 0.0272]</td><td class="best">0.00030</td><td>182 / 725 / 93</td></tr>
+<tr><td rowspan="3">SciFact</td><td>nDCG</td><td>+0.0247</td><td>[−0.0070, 0.0569]</td><td>0.1401</td><td>62 / 189 / 49</td></tr>
+<tr><td>MRR</td><td>+0.0241</td><td>[−0.0109, 0.0593]</td><td>0.1883</td><td>58 / 193 / 49</td></tr>
+<tr><td>Recall</td><td>+0.0299</td><td>[−0.0088, 0.0685]</td><td>0.1282</td><td>27 / 258 / 15</td></tr>
+<tr><td rowspan="3">TREC-COVID</td><td>nDCG</td><td class="delta-up">+0.1127</td><td>[0.0648, 0.1597]</td><td class="best">0.00030</td><td>35 / 2 / 13</td></tr>
+<tr><td>MRR</td><td class="delta-up">+0.0951</td><td>[0.0147, 0.1767]</td><td class="best">0.04920</td><td>13 / 34 / 3</td></tr>
+<tr><td>Recall</td><td class="delta-up">+0.0026</td><td>[0.0010, 0.0043]</td><td class="best">0.00540</td><td>31 / 9 / 10</td></tr>
+</tbody></table></div>
+</div>
+<div class="card span5">
+<h3>Interpretation</h3>
+<h4>SciDocs</h4><p>Reliable but small effects. Fusion is numerically best, and the reranker does not demonstrate added value here.</p>
+<h4>SciFact</h4><p>Full hybrid recovers fusion's losses and is numerically best, but the direct improvement over BM25 remains inconclusive.</p>
+<h4>TREC-COVID</h4><p>The strongest result: nDCG improves 19.9% relative to BM25 with a moderate paired effect. The reranker is essential.</p>
+<div class="callout warn"><strong>Do not select one universal pipeline yet.</strong> The best configuration changes by dataset. A routing policy or broader benchmark is better justified than making full hybrid unconditional.</div>
+</div>
+</div>
+</section>
+
+<section id="graph">
+<h2>2. Leakage-masked graph-channel ablation</h2>
+<p class="lead">The clean comparison—graph plus reranking versus no graph with reranking—shows a small gain, but no metric reaches statistical significance.</p>
+<div class="grid">
+<div class="card span4"><div class="kpi">80 / 200</div><div class="kpi-label">Targets introduced by graph</div><p>40% reached the candidate pool, but only five graph-only targets reached the returned list.</p></div>
+<div class="card span4"><div class="kpi">5 gained / 1 lost</div><div class="kpi-label">Hit@10 transitions</div><p>Net +4 hits. Four gains recovered the same target paper.</p></div>
+<div class="card span4"><div class="kpi">3 / 200</div><div class="kpi-label">Operational topic drift</div><p>1.5% met the configured graph-distractor drift definition.</p></div>
+
+<div class="card span7">
+<h3>Controlled comparison: graph + reranker vs baseline</h3>
+<div class="table-scroll"><table><thead><tr><th>Metric</th><th>Graph</th><th>Baseline</th><th>Difference</th><th>95% cluster CI</th><th>p</th></tr></thead><tbody>
+<tr><td>nDCG@10</td><td>0.1665</td><td>0.1594</td><td>+0.0071</td><td>[−0.0004, 0.0162]</td><td>0.1500</td></tr>
+<tr><td>MRR</td><td>0.1188</td><td>0.1155</td><td>+0.0033</td><td>[−0.0004, 0.0078]</td><td>0.1500</td></tr>
+<tr><td>Recall / Hit@10</td><td>0.3150</td><td>0.2950</td><td>+0.0200</td><td>[0.0000, 0.0452]</td><td>0.2204</td></tr>
+</tbody></table></div>
+<p class="small muted">200 relationships clustered into 106 citing papers; 10,000 clustered bootstrap samples and permutations. Every interval includes or touches zero.</p>
+</div>
+<div class="card span5">
+<h3>Path depth</h3>
+<div class="bar-row"><span>One-hop targets</span><div class="track"><div class="fill green" style="width:43.3%"></div></div><strong>43.3%</strong></div>
+<div class="bar-row"><span>One-hop baseline</span><div class="track"><div class="fill" style="width:33.3%"></div></div><strong>33.3%</strong></div>
+<div class="bar-row"><span>Two-hop targets</span><div class="track"><div class="fill green" style="width:9.1%"></div></div><strong>9.1%</strong></div>
+<div class="bar-row"><span>Two-hop baseline</span><div class="track"><div class="fill" style="width:6.5%"></div></div><strong>6.5%</strong></div>
+<p class="small muted">Hit rates by descriptive subgroup. One-hop introduced targets surfaced at 15.8%; two-hop introduced targets at 3.3%.</p>
+</div>
+<div class="card span6">
+<h3>Important diagnostic findings</h3>
+<ul class="tight">
+<li><strong>Gain concentration:</strong> five gains represent only two distinct target papers; four recover the same paper.</li>
+<li><strong>Candidate efficiency:</strong> graph arms generated about 189 graph candidates/query, versus ~20 semantic and ~18 BM25 candidates.</li>
+<li><strong>Output churn:</strong> returned sets changed for 95/200 queries, but target rank changed for only 9/200.</li>
+<li><strong>Source-paper leakage into results:</strong> the citing paper itself appeared in 96.5% of graph+reranker lists and ranked first in 85%.</li>
+<li><strong>Short lists:</strong> most returned lists had fewer than 10 papers despite evaluation at k=10.</li>
+</ul>
+</div>
+<div class="card span6">
+<h3>Design interpretation</h3>
+<p>The <span class="mono">dense_bm25_graph</span> arm is confounded: it adds graph retrieval while removing reranking. The clean graph effect is <span class="mono">dense_bm25_graph_rerank</span> versus <span class="mono">dense_bm25</span>, because both retain cross-encoder reranking.</p>
+<div class="callout warn"><strong>Verdict: promising, not proven.</strong> Keep the graph channel experimental. First remove the citing paper from candidates, cap graph expansion, prioritize one-hop paths, and repeat across seeds and larger graphs.</div>
+</div>
+</div>
+</section>
+
+<section id="citation">
+<h2>3. Citation-extraction evaluation</h2>
+<p class="lead">Reference detection is solid, but end-to-end quality drops sharply at metadata and identifier extraction. Final resolution looks excellent only on a very small labeled subset.</p>
+<div class="grid">
+<div class="card span3"><div class="kpi">1,797</div><div class="kpi-label">Gold references</div><p class="small muted">Across 50 papers.</p></div>
+<div class="card span3"><div class="kpi">1,901</div><div class="kpi-label">Predicted references</div><p class="small muted">435 false positives.</p></div>
+<div class="card span3"><div class="kpi">1,466</div><div class="kpi-label">Matched references</div><p class="small muted">331 false negatives.</p></div>
+<div class="card span3"><div class="kpi">79.29%</div><div class="kpi-label">Detection F1</div><p class="small muted">P 77.12%, R 81.58%.</p></div>
+
+<div class="card span7">
+<h3>Pipeline stage quality</h3>
+<div class="bar-row"><span>Reference detection</span><div class="track"><div class="fill green" style="width:79.29%"></div></div><strong>79.29%</strong></div>
+<div class="bar-row"><span>Metadata parsing</span><div class="track"><div class="fill amber" style="width:39.59%"></div></div><strong>39.59%</strong></div>
+<div class="bar-row"><span>Identifier extraction</span><div class="track"><div class="fill red" style="width:32.29%"></div></div><strong>32.29%</strong></div>
+<div class="bar-row"><span>Resolution*</span><div class="track"><div class="fill purple" style="width:94.74%"></div></div><strong>94.74%</strong></div>
+<div class="bar-row"><span>Citation edge*</span><div class="track"><div class="fill purple" style="width:94.74%"></div></div><strong>94.74%</strong></div>
+<p class="small muted">*Resolution and edge metrics cover only 78 of 1,797 references (4.34%), so they are not representative end-to-end scores.</p>
+</div>
+<div class="card span5">
+<h3>Per-paper distribution</h3>
+<div class="statusline"><span>Mean F1</span><strong>77.37%</strong></div>
+<div class="statusline"><span>Median F1</span><strong>82.93%</strong></div>
+<div class="statusline"><span>Perfect-F1 papers</span><strong>5 / 50</strong></div>
+<div class="statusline"><span>Below 0.50 F1</span><strong class="delta-down">6 / 50</strong></div>
+<div class="statusline"><span>At least 0.90 F1</span><strong class="delta-up">21 / 50</strong></div>
+<p class="small muted">The ten worst papers range from 11.4% to 61.4% F1. The top five problem papers account for 31.85% of all detection errors.</p>
+</div>
+
+<div class="card span6">
+<h3>Conditional field accuracy</h3>
+<div class="table-scroll"><table><thead><tr><th>Field</th><th>Correct / evaluated</th><th>Accuracy</th></tr></thead><tbody>
+<tr><td>Author</td><td>1,433 / 1,466</td><td class="best">97.75%</td></tr>
+<tr><td>Year</td><td>1,417 / 1,464</td><td class="best">96.79%</td></tr>
+<tr><td>DOI</td><td>126 / 143</td><td>88.11%</td></tr>
+<tr><td>Title</td><td>1,133 / 1,466</td><td>77.29%</td></tr>
+<tr><td>Venue, relaxed</td><td>880 / 1,406</td><td class="neutral">62.59%</td></tr>
+<tr><td>Venue, exact</td><td>282 / 1,406</td><td class="delta-down">20.06%</td></tr>
+</tbody></table></div>
+<p class="small muted">Conditional fields exclude the 331 missed references and therefore look better than end-to-end metadata F1.</p>
+</div>
+<div class="card span6">
+<h3>Largest error classes</h3>
+<div class="bar-row"><span>Absent from corpus</span><div class="track"><div class="fill purple" style="width:100%"></div></div><strong>1,719</strong></div>
+<div class="bar-row"><span>Metadata error</span><div class="track"><div class="fill amber" style="width:42.7%"></div></div><strong>734</strong></div>
+<div class="bar-row"><span>Spurious prediction</span><div class="track"><div class="fill red" style="width:25.3%"></div></div><strong>435</strong></div>
+<div class="bar-row"><span>Identifier failure</span><div class="track"><div class="fill red" style="width:21.2%"></div></div><strong>365</strong></div>
+<div class="bar-row"><span>Missed reference</span><div class="track"><div class="fill red" style="width:19.3%"></div></div><strong>331</strong></div>
+<p class="small muted">Classes overlap. “Absent from corpus” is a coverage state, not extraction failure.</p>
+</div>
+
+<div class="card span12">
+<h3>Key citation findings</h3>
+<div class="grid">
+<div class="span4"><h4>Boundary handling</h4><p>There are 766 detection errors. Several papers show extreme over-splitting or under-detection, producing the long performance tail.</p></div>
+<div class="span4"><h4>arXiv normalization</h4><p>247 identifier failures are base-equivalent arXiv IDs differing mainly by version suffix. Normalizing <span class="mono">vN</span> would remove many avoidable errors.</p></div>
+<div class="span4"><h4>Venue handling</h4><p>arXiv composite metadata accuracy is 0% because predicted venue is often blank. Venue normalization is the largest metadata defect.</p></div>
+</div>
+<div class="callout bad"><strong>Do not headline the 94.74% resolution F1 without its denominator.</strong> It covers only 78 references, with inferred labels from IDs and title matching. The other 95.66% of gold references are absent from the local corpus.</div>
+</div>
+</div>
+</section>
+
+<section id="synthesis">
+<h2>4. Synthesis-fidelity evaluation</h2>
+<p class="lead">Unverified answers are structurally well cited and about 89% of claims are fully supported. The verification layer then refuses almost everything—including most answerable questions—so it reduces rather than improves useful grounded output.</p>
+<div class="grid">
+<div class="card span3"><div class="kpi">40</div><div class="kpi-label">Questions</div><p class="small muted">Eight in each of five question types.</p></div>
+<div class="card span3"><div class="kpi">160</div><div class="kpi-label">Condition rows</div><p class="small muted">Text/graph × unverified/verified.</p></div>
+<div class="card span3"><div class="kpi">386</div><div class="kpi-label">Judged claims</div><p class="small muted">372 came from unverified answers.</p></div>
+<div class="card span3"><div class="kpi">100%</div><div class="kpi-label">Generation schema validity</div><p class="small muted">All 160 condition rows were schema-valid.</p></div>
+
+<div class="card span12">
+<h3>Condition-level results</h3>
+<div class="table-scroll"><table><thead><tr><th>Condition</th><th>Claims</th><th>Support precision</th><th>Citation valid</th><th>Citation complete</th><th>Fully grounded</th><th>Appropriate refusal*</th></tr></thead><tbody>
+<tr><td>Text, unverified</td><td>183</td><td class="best">88.95%</td><td class="best">100%</td><td class="best">100%</td><td class="best">57.5%</td><td>37.5%</td></tr>
+<tr><td>Graph, unverified</td><td>189</td><td>88.69%</td><td class="best">100%</td><td class="best">100%</td><td>50.0%</td><td>37.5%</td></tr>
+<tr><td>Text, verified</td><td>4</td><td>1.88%</td><td>2.5%</td><td>2.5%</td><td>40.0%</td><td class="best">100%</td></tr>
+<tr><td>Graph, verified</td><td>10</td><td>3.96%</td><td>5.0%</td><td>5.0%</td><td>32.5%</td><td>87.5%</td></tr>
+</tbody></table></div>
+<p class="small muted">*Appropriate refusal is evaluated on the eight insufficient-evidence questions. Verified citation/support means are zero-filled when the answer refuses and has no claims; they do not mean that surviving citations became invalid.</p>
+</div>
+
+<div class="card span6">
+<h3>Verification behavior</h3>
+<div class="bar-row"><span>Text refusals</span><div class="track"><div class="fill red" style="width:97.5%"></div></div><strong>39/40</strong></div>
+<div class="bar-row"><span>Graph refusals</span><div class="track"><div class="fill red" style="width:95%"></div></div><strong>38/40</strong></div>
+<div class="bar-row"><span>Text insufficient</span><div class="track"><div class="fill green" style="width:100%"></div></div><strong>8/8</strong></div>
+<div class="bar-row"><span>Graph insufficient</span><div class="track"><div class="fill green" style="width:87.5%"></div></div><strong>7/8</strong></div>
+<p>Across verified conditions, the judge labeled <strong>48 refusals incorrect</strong> (23 text, 25 graph). Only three verified answers remained non-refusals.</p>
+<div class="callout bad"><strong>Verification is the dominant failure.</strong> It improves refusal behavior on insufficient evidence but destroys coverage on factual, comparison, conflict, and graph-context questions.</div>
+</div>
+
+<div class="card span6">
+<h3>Unverified claim quality</h3>
+<div class="statusline"><span>Text supported claims</span><strong>163 / 183 (89.1%)</strong></div>
+<div class="statusline"><span>Text partial/indirect</span><strong>20 / 183 (10.9%)</strong></div>
+<div class="statusline"><span>Graph supported claims</span><strong>166 / 189 (87.8%)</strong></div>
+<div class="statusline"><span>Graph partial/indirect</span><strong>23 / 189 (12.2%)</strong></div>
+<div class="statusline"><span>Unsupported or contradicted</span><strong class="best">0 / 372</strong></div>
+<p class="small muted">All unverified claims had structurally valid and complete citations according to the automated evaluator. This is encouraging, but generator and judge both used Luna and need independent human validation.</p>
+</div>
+
+<div class="card span7">
+<h3>Question-type outcomes</h3>
+<div class="table-scroll"><table><thead><tr><th>Type (8 each)</th><th>Text unverified grounded</th><th>Graph unverified grounded</th><th>Text verified refusals</th><th>Graph verified refusals</th></tr></thead><tbody>
+<tr><td>Single-paper factual</td><td class="best">7/8</td><td>6/8</td><td class="delta-down">7/8</td><td class="delta-down">7/8</td></tr>
+<tr><td>Multi-paper comparison</td><td>3/8</td><td>1/8</td><td class="delta-down">8/8</td><td class="delta-down">7/8</td></tr>
+<tr><td>Conflicting evidence</td><td>3/8</td><td>3/8</td><td class="delta-down">8/8</td><td class="delta-down">8/8</td></tr>
+<tr><td>Insufficient evidence</td><td>5/8</td><td>4/8</td><td class="best">8/8</td><td>8/8 (7 correct)</td></tr>
+<tr><td>Citation-graph context</td><td>5/8</td><td class="best">6/8</td><td class="delta-down">8/8</td><td class="delta-down">8/8</td></tr>
+</tbody></table></div>
+</div>
+<div class="card span5">
+<h3>Graph and verification factors</h3>
+<div class="statusline"><span>Graph − text support precision</span><strong>+0.91 pp</strong></div>
+<div class="statusline"><span>Graph − text fully grounded</span><strong class="delta-down">−7.50 pp</strong></div>
+<div class="statusline"><span>Graph − text refusal quality</span><strong class="delta-down">−6.25 pp</strong></div>
+<div class="statusline"><span>Verification effect on grounding</span><strong class="delta-down">−17.50 pp</strong></div>
+<div class="statusline"><span>Verification effect on refusal quality</span><strong class="delta-up">+56.25 pp</strong></div>
+<p class="small muted">These are descriptive factor averages from one 40-question run; no confidence intervals or paired significance tests were exported.</p>
+</div>
+
+<div class="card span12">
+<h3>Synthesis verdict</h3>
+<div class="callout warn"><strong>Keep generation; redesign verification.</strong> The unverified pipeline produces high citation integrity and no claims labeled unsupported/contradicted, although only 50–57.5% of complete answers are fully grounded. Verification correctly blocks insufficient evidence but is far too aggressive. Use claim-level pruning or answer revision instead of whole-answer refusal, calibrate thresholds by question type, and test with an independent judge plus human audit.</div>
+</div>
+</div>
+</section>
+
+<section id="recommendations">
+<h2>Recommended next actions</h2>
+<div class="grid">
+<div class="card span6">
+<p><span class="rank">1</span><strong>Fix citation normalization before model tuning.</strong></p>
+<ul class="tight"><li>Strip arXiv version suffixes for identifier comparison.</li><li>Normalize and infer canonical venues, especially arXiv.</li><li>Improve reference boundary segmentation on the worst papers.</li></ul>
+</div>
+<div class="card span6">
+<p><span class="rank">2</span><strong>Make graph expansion selective.</strong></p>
+<ul class="tight"><li>Exclude the citing paper from results.</li><li>Prefer one-hop paths and cap graph candidates.</li><li>Repeat across seeds; cluster by citing paper and shared target.</li></ul>
+</div>
+<div class="card span6">
+<p><span class="rank">3</span><strong>Use dataset-aware retrieval.</strong></p>
+<ul class="tight"><li>SciDocs favors cheap fusion numerically.</li><li>SciFact and TREC-COVID depend on reranking.</li><li>Test a routing rule instead of forcing full hybrid everywhere.</li></ul>
+</div>
+<div class="card span6">
+<p><span class="rank">4</span><strong>Rerun performance measurements under CUDA.</strong></p>
+<ul class="tight"><li>Run BEIR by itself.</li><li>Record warm-up, GPU model, VRAM, median, p95, and repeated runs.</li><li>Keep existing quality metrics; replace only the confounded latency claims.</li></ul>
+</div>
+<div class="card span6">
+<p><span class="rank">5</span><strong>Expand final-stage citation coverage.</strong></p>
+<ul class="tight"><li>Only 4.34% of gold references have resolution labels.</li><li>Add corpus papers or independently label a stratified resolution sample.</li><li>Separate true graph insertion quality from resolution success.</li></ul>
+</div>
+<div class="card span6">
+<p><span class="rank">6</span><strong>Replace whole-answer verification refusal.</strong></p>
+<ul class="tight"><li>Revise or drop unsupported claims while retaining supported ones.</li><li>Calibrate refusal thresholds by question type and evidence coverage.</li><li>Audit a stratified sample with an independent judge and humans.</li></ul>
+</div>
+</div>
+</section>
+
+<section id="limitations">
+<h2>Methodology and limitations</h2>
+<div class="card">
+<ul class="tight">
+<li><strong>BEIR:</strong> 1,350 queries across three datasets, evaluated in three configurations. Paired tests use 10,000 query-level bootstrap samples and sign-flip permutations. Holm correction covers three datasets separately per primary metric, not every reported metric or post-hoc contrast.</li>
+<li><strong>Graph:</strong> 200 held-out citation relationships from 106 citing-paper clusters, one positive target per query, a 230-node/1,263-edge graph, and one random seed. Unjudged returned papers are not necessarily irrelevant.</li>
+<li><strong>Citation:</strong> 50 papers and 1,797 gold references. Detection matching uses identifiers and exact/fuzzy titles, so detection and field measurements are not fully independent. Field scores are conditional on matching.</li>
+<li><strong>Synthesis:</strong> 40 questions with eight per type and four conditions each. Results are descriptive: no CIs or paired tests were exported. Generator and automated judge both used GPT-5.6 Luna, creating correlated-model bias; a human or independent-model audit is required.</li>
+<li><strong>Hardware:</strong> retrieval and graph quality results are valid, but recorded latency came from CPU-only Torch under concurrent workload. The environment now has CUDA-enabled Torch, but these artifacts predate that change.</li>
+</ul>
+</div>
+</section>
+
+<div class="foot">Source directory: <span class="mono">evals/research/</span>. Consolidated from CSV, JSON, Markdown, and raw BEIR artifacts. This file intentionally distinguishes measured evidence, inferred labels, descriptive comparisons, and post-hoc analysis.</div>
+</div></main>
+</body></html>

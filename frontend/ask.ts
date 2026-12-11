@@ -1109,7 +1109,9 @@ function abortSearch(): void {
   setSearchBusy(false);
 }
 function degradationLine(diagnostics: SearchDiagnostics | null | undefined): HTMLElement | null {
-  const codes = (diagnostics && diagnostics.degradations) || [];
+  const codes = ((diagnostics && diagnostics.degradations) || []).filter(
+    (code) => code !== "graph_node_budget_reached" && code !== "rerank_cap_exceeded",
+  );
   if (!codes.length) return null;
   const notes = codes.map((code) => DEGRADATIONS[code] || channelNote(code) || code);
   return el('<div class="degrade-note mono">' + esc(notes.join(" · ")) + "</div>");

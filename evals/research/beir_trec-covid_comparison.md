@@ -1,0 +1,5 @@
+| name | benchmark | ap_at_k | ap_at_k_delta_vs_bm25 | hit_rate_at_k | hit_rate_at_k_delta_vs_bm25 | mean_latency_sec | mean_latency_sec_delta_vs_bm25 | mrr | mrr_delta_vs_bm25 | ndcg_at_k | ndcg_at_k_delta_vs_bm25 | num_queries | precision_at_k | precision_at_k_delta_vs_bm25 | recall_at_k | recall_at_k_delta_vs_bm25 | retrieval_mode |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline_bm25 | trec-covid | 0.5432 | 0.0000 | 1.0000 | 0.0000 | 0.0074 | 0.0000 | 0.7939 | 0.0000 | 0.5669 | 0.0000 | 50.0000 | 0.6400 | 0.0000 | 0.0161 | 0.0000 | baseline_bm25 |
+| ablation_no_reranker | trec-covid | 0.2798 | -0.2634 | 0.8000 | -0.2000 | 0.0457 | 0.0382 | 0.6265 | -0.1674 | 0.3357 | -0.2312 | 50.0000 | 0.3540 | -0.2860 | 0.0085 | -0.0076 | ablation_no_reranker |
+| hybrid | trec-covid | 0.6784 | 0.1352 | 1.0000 | 0.0000 | 2.1512 | 2.1438 | 0.8890 | 0.0951 | 0.6795 | 0.1127 | 50.0000 | 0.7540 | 0.1140 | 0.0187 | 0.0026 | hybrid |

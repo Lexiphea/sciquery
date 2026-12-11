@@ -1,0 +1,14 @@
+key,value
+settings,"{""sqlite_journal_mode"": ""wal"", ""data_dir"": ""data"", ""index_dir"": ""data/index"", ""paper_embedding_model"": ""sentence-transformers/allenai-specter"", ""general_embedding_model"": ""sentence-transformers/all-MiniLM-L6-v2"", ""enable_general_baseline_index"": false, ""cross_encoder_model"": ""cross-encoder/ms-marco-MiniLM-L-6-v2"", ""model_device"": ""auto"", ""cross_encoder_device"": null, ""llm_provider"": ""pi"", ""anthropic_model"": ""claude-sonnet-5"", ""openai_model"": ""gpt-4o-mini"", ""openai_timeout_seconds"": 60.0, ""pi_path"": ""pi"", ""pi_provider"": ""openai-codex"", ""pi_model"": ""gpt-5.6-luna"", ""pi_thinking_level"": ""medium"", ""pi_timeout_seconds"": 120.0, ""internal_port"": 8000, ""pi_chat_extension_path"": ""/home/lexiphea/Projects/Personal/sciquery/pi/sciquery-tools.ts"", ""pi_web_access_extension_path"": ""/home/lexiphea/.pi/agent/npm/node_modules/pi-web-access/index.ts"", ""pi_session_dir"": ""data/index/pi-sessions"", ""enable_pi_rpc_chat"": true, ""pi_rpc_max_workers"": 2, ""pi_rpc_initial_workers"": 2, ""pi_rpc_idle_seconds"": 900.0, ""startup_warmup_enabled"": false, ""chat_inline_text_max_chars"": 80000, ""synthesis_max_sources"": 10, ""synthesis_max_spans_per_source"": 3, ""synthesis_nli_enabled"": true, ""synthesis_nli_model"": ""cross-encoder/nli-deberta-v3-xsmall"", ""synthesis_nli_entailment_threshold"": 0.6, ""synthesis_nli_partial_threshold"": 0.3, ""hnsw_m"": 16, ""hnsw_ef_construction"": 200, ""hnsw_ef_search"": 100, ""embedding_target_dim"": null, ""semantic_edge_threshold"": 0.75, ""semantic_edge_top_k"": 5, ""citation_confidence_threshold"": 0.7, ""enable_reference_resolution"": true, ""resolve_references_on_upload"": false, ""enrich_metadata_on_upload"": true, ""enable_incremental_upload_indexing"": true, ""ingestion_scheduler_enabled"": false, ""ingestion_scheduler_interval_seconds"": 60, ""task_queue"": ""background"", ""alert_failure_rate_threshold"": 0.5, ""ingestion_min_request_interval_seconds"": 3.0, ""ingestion_requests_per_second"": 3.0, ""ingestion_max_attempts"": 4, ""ingestion_max_pdf_bytes"": 52428800, ""ingestion_stale_job_seconds"": 43200, ""parsing_timeout_seconds"": 120.0, ""expansion_max_papers"": 50, ""expansion_min_citation_count"": 1, ""digest_enabled"": false, ""digest_interval_hours"": 24, ""digest_categories"": """", ""digest_max_categories"": 6, ""digest_max_results_per_fetch"": 50}"
+k,10
+seed,42
+question_count,40
+text_mode,"""ablation_no_graph"""
+graph_mode,"""hybrid"""
+generator_provider,"""pi"""
+generator_model,"""gpt-5.6-luna"""
+judge_provider,"""pi"""
+judge_model,"""gpt-5.6-luna"""
+reviewer_type,"""automated_llm_judge"""
+llm_response_cache,"""evals/research/synthesis_llm_cache.json"""
+verification_off_definition,"""same generated output before support scoring and verification-triggered refusal"""

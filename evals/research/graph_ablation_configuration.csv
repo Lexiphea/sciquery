@@ -1,0 +1,22 @@
+key,value
+settings,"{""alert_failure_rate_threshold"": 0.5, ""anthropic_model"": ""claude-sonnet-5"", ""chat_inline_text_max_chars"": 80000, ""citation_confidence_threshold"": 0.7, ""cross_encoder_device"": null, ""cross_encoder_model"": ""cross-encoder/ms-marco-MiniLM-L-6-v2"", ""data_dir"": ""data"", ""digest_categories"": """", ""digest_enabled"": false, ""digest_interval_hours"": 24, ""digest_max_categories"": 6, ""digest_max_results_per_fetch"": 50, ""embedding_target_dim"": null, ""enable_general_baseline_index"": false, ""enable_incremental_upload_indexing"": true, ""enable_pi_rpc_chat"": true, ""enable_reference_resolution"": true, ""enrich_metadata_on_upload"": true, ""expansion_max_papers"": 50, ""expansion_min_citation_count"": 1, ""general_embedding_model"": ""sentence-transformers/all-MiniLM-L6-v2"", ""hnsw_ef_construction"": 200, ""hnsw_ef_search"": 100, ""hnsw_m"": 16, ""index_dir"": ""data/index"", ""ingestion_max_attempts"": 4, ""ingestion_max_pdf_bytes"": 52428800, ""ingestion_min_request_interval_seconds"": 3.0, ""ingestion_requests_per_second"": 3.0, ""ingestion_scheduler_enabled"": false, ""ingestion_scheduler_interval_seconds"": 60, ""ingestion_stale_job_seconds"": 43200, ""internal_port"": 8000, ""llm_provider"": ""anthropic"", ""model_device"": ""auto"", ""openai_model"": ""gpt-4o-mini"", ""openai_timeout_seconds"": 60.0, ""paper_embedding_model"": ""sentence-transformers/allenai-specter"", ""parsing_timeout_seconds"": 120.0, ""pi_chat_extension_path"": ""/home/lexiphea/Projects/Personal/sciquery/pi/sciquery-tools.ts"", ""pi_model"": ""gpt-5.6-luna"", ""pi_path"": ""pi"", ""pi_provider"": ""openai-codex"", ""pi_rpc_idle_seconds"": 900.0, ""pi_rpc_initial_workers"": 2, ""pi_rpc_max_workers"": 2, ""pi_session_dir"": ""data/index/pi-sessions"", ""pi_thinking_level"": ""medium"", ""pi_timeout_seconds"": 120.0, ""pi_web_access_extension_path"": ""/home/lexiphea/.pi/agent/npm/node_modules/pi-web-access/index.ts"", ""resolve_references_on_upload"": false, ""semantic_edge_threshold"": 0.75, ""semantic_edge_top_k"": 5, ""sqlite_journal_mode"": ""wal"", ""startup_warmup_enabled"": false, ""synthesis_max_sources"": 10, ""synthesis_max_spans_per_source"": 3, ""synthesis_nli_enabled"": true, ""synthesis_nli_entailment_threshold"": 0.6, ""synthesis_nli_model"": ""cross-encoder/nli-deberta-v3-xsmall"", ""synthesis_nli_partial_threshold"": 0.3, ""task_queue"": ""background""}"
+k,10
+max_pairs,200
+seed,42
+query_masking,true
+query_sampling,"""seeded sample from all accepted masked citation relationships"""
+held_out_citation_edge,true
+held_out_citation_context,true
+held_out_context_vectors,true
+mask_scope,"""all evaluated relationships removed together before retrieval"""
+topic_drift_definition,"""nDCG@10 lower than no-graph while a graph-only candidate enters the top-k"""
+graph_found_first_definition,"""no-graph Hit@10 is zero, graph Hit@10 is one, and target is graph-only"""
+graph_path_definition,"""shortest eligible path from the dense seed that produced the candidate"""
+max_hops,2
+paper_embedding_model,"""sentence-transformers/allenai-specter"""
+cross_encoder_model,"""cross-encoder/ms-marco-MiniLM-L-6-v2"""
+fusion_weights,"{""bm25"": 0.2, ""graph"": 0.3, ""semantic"": 0.5}"
+overfetch_factor,4
+max_per_paper,2
+graph_nodes,230
+graph_edges,1263

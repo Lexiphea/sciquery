@@ -161,6 +161,22 @@ it("states retrieval degradations above the results", async () => {
   expect(note).toContain("novel_code");
 });
 
+it("does not present routine search limits as errors", async () => {
+  routes({
+    "/search": () =>
+      Response.json({
+        ...SEARCH_BODY,
+        results: [],
+        diagnostics: { degradations: ["graph_node_budget_reached", "rerank_cap_exceeded"] },
+      }),
+  });
+  await startAsk();
+
+  $("#search-btn").click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("No passages matched"));
+  expect(document.querySelector(".degrade-note")).toBeNull();
+});
+
 it("discloses the retrieval breakdown per row, and only where there is one", async () => {
   routes({
     "/search": () =>

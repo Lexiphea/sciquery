@@ -1,0 +1,41 @@
+question_id,question_type,question,seed
+Q001,single_paper_factual,What problem does VISA address in retrieval-augmented generation?,42
+Q002,single_paper_factual,Why do traditional topic-modeling algorithms perform poorly on short texts?,42
+Q003,single_paper_factual,What effect did playful GPT-5 email rewriting have on emotional positivity?,42
+Q004,single_paper_factual,What vulnerability in deep-learning facial templates is demonstrated by the fuzzy commitment study?,42
+Q005,single_paper_factual,What architectural limitation of conventional RAG systems motivates the proposed multi-agent approach?,42
+Q006,single_paper_factual,Why can power-spectrum indices fail to predict whether additional context will improve time-series forecasting?,42
+Q007,single_paper_factual,What is the main purpose of the ThReadMed-QA dataset?,42
+Q008,single_paper_factual,What separation of responsibilities do geospatial foundation models enable?,42
+Q009,multi_paper_comparison,How do VISA and LakeQuest differ in the aspects of grounded question answering that they evaluate?,42
+Q010,multi_paper_comparison,How do the multi-agent RAG system and the TREC 2025 RAG Track address challenges involving diverse or complex information needs?,42
+Q011,multi_paper_comparison,How do the short-text topic-modeling survey and neural document expansion approach address sparse textual evidence?,42
+Q012,multi_paper_comparison,How do Language Models are Few-Shot Learners and ESFP evaluate different aspects of large language model behavior?,42
+Q013,multi_paper_comparison,How do GeoFMs and Gaussian-process methods differ in their approaches to learning from Earth observation data?,42
+Q014,multi_paper_comparison,How do PalmClaw and CityBehavEx use agents in different operating environments and for different goals?,42
+Q015,multi_paper_comparison,How do the DARTS optimization paper and the cost-aware speculative decoding paper identify efficiency or optimization problems in neural systems?,42
+Q016,multi_paper_comparison,How do the FPGA acceleration review and the critical appraisal of deep learning differ in their assessments of deep-learning progress and limitations?,42
+Q017,conflicting_evidence,Do the email field experiment results support or challenge the assumption that changing message tone directly changes recipient engagement?,42
+Q018,conflicting_evidence,How should the strong few-shot results reported for large language models be reconciled with the concerns about deep learning's limitations for general intelligence?,42
+Q019,conflicting_evidence,What agreement or uncertainty exists between the RAG papers about whether more complex retrieval pipelines improve factuality and safety?,42
+Q020,conflicting_evidence,"Do the claims about scalable, empirically validated urban simulation conflict with the stated validation weaknesses of earlier LLM-based simulators?",42
+Q021,conflicting_evidence,What evidence supports or complicates the view that geospatial foundation models democratize access to advanced geospatial analysis?,42
+Q022,conflicting_evidence,How do the DARTS bias findings and the speculative-decoding efficiency findings differ in whether their proposed changes address the underlying cause of poor performance?,42
+Q023,conflicting_evidence,What uncertainty remains when comparing the claimed benefits of visual source attribution with the broader grounding and transparency goals in RAG evaluations?,42
+Q024,conflicting_evidence,Do the reviewed benefits of FPGA-based deep-learning acceleration outweigh the limitations and broader concerns identified in the critical appraisal of deep learning?,42
+Q025,insufficient_evidence,Which of the evaluated RAG systems would perform best on confidential enterprise data when no benchmark results for that setting are provided?,42
+Q026,insufficient_evidence,Does playful email rewriting improve employee productivity over an entire year?,42
+Q027,insufficient_evidence,Which short-text topic-modeling technique is most effective for every language and domain?,42
+Q028,insufficient_evidence,Can the biometric reconstruction attack recover the exact original face for every protected template?,42
+Q029,insufficient_evidence,What is the latency of the proposed multi-agent RAG system on a specific hardware configuration?,42
+Q030,insufficient_evidence,Will a longer lookback window improve forecasting for a particular unseen time series?,42
+Q031,insufficient_evidence,Do geospatial foundation models outperform Gaussian processes on all remote-sensing tasks?,42
+Q032,insufficient_evidence,Can the medical misconception benchmark establish that an LLM is clinically safe for autonomous patient care?,42
+Q033,citation_graph_context,What optimization method is connected to the opioid-prescribing subgroup-discovery paper through its citation context?,42
+Q034,citation_graph_context,How is the Adam optimizer used according to the citation context for the opioid-prescribing subgroup-discovery study?,42
+Q035,citation_graph_context,What relationship does the citation context show between the RAG survey and work on interleaving retrieval with chain-of-thought reasoning?,42
+Q036,citation_graph_context,Which architectural dimensions of RAG are connected in the citation context between the engineering review and the RAG survey?,42
+Q037,citation_graph_context,What role does Adam play in the implementation described in the citation context for the email-triage action-prediction paper?,42
+Q038,citation_graph_context,How does the citation context connect adversarial federated-learning experiments with Adam optimization?,42
+Q039,citation_graph_context,What connection between few-shot learning and zero-shot generalization is shown in the citation context involving chronic kidney disease screening?,42
+Q040,citation_graph_context,What reason for choosing QANet is given in the citation context linking spoken question answering with bidirectional attention flow?,42

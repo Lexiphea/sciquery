@@ -59,6 +59,58 @@ function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+type Theme = "light" | "dark";
+const THEME_KEY = "sciquery-theme";
+function wireTheme(): void {
+  const button = $<HTMLButtonElement>("theme-toggle");
+  const label = (theme: Theme): void => {
+    button.ariaLabel = `Switch to ${theme === "dark" ? "light" : "dark"} theme`;
+  };
+  label(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  let transitioning = false;
+  button.addEventListener("click", () => {
+    if (transitioning) return;
+    const next: Theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    const apply = (): void => {
+      document.documentElement.dataset.theme = next;
+      label(next);
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch {
+        /* private mode */
+      }
+    };
+    const startViewTransition = document.startViewTransition?.bind(document);
+    if (!startViewTransition || prefersReducedMotion()) return apply();
+    const rect = button.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    transitioning = true;
+    const transition = startViewTransition(apply);
+    void transition.ready
+      .then(() => {
+        const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+        document.documentElement.animate(
+          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+          {
+            duration: 450,
+            easing: "cubic-bezier(0.2, 0, 0, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          },
+        );
+      })
+      .catch(() => {});
+    void transition.finished.then(
+      () => {
+        transitioning = false;
+      },
+      () => {
+        transitioning = false;
+      },
+    );
+  });
+}
+
 // A CSS entrance animation replays whenever its element re-enters the render
 // tree, which a hidden view does every time it is shown again — so content
 // already on screen is marked settled on the way out.
@@ -94,7 +146,14 @@ function showView(name: ViewName): void {
   };
   const startViewTransition = document.startViewTransition?.bind(document);
   if (firstView || !startViewTransition || prefersReducedMotion()) swap();
-  else startViewTransition(swap);
+  else {
+    document.documentElement.classList.add("view-switch");
+    const transition = startViewTransition(swap);
+    void transition.finished.then(
+      () => document.documentElement.classList.remove("view-switch"),
+      () => document.documentElement.classList.remove("view-switch"),
+    );
+  }
 }
 
 function wireNav(): void {
@@ -122,6 +181,7 @@ async function boot(): Promise<void> {
   read.init();
   digest.init();
   wireNav();
+  wireTheme();
   wireEscape();
   on("open-reader", (paperId) => {
     showView("read");

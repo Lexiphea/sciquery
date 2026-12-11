@@ -1,0 +1,2109 @@
+{
+  "aggregate": {
+    "counts": {
+      "total_gold_references": 1797,
+      "total_matched": 1466,
+      "total_predicted_references": 1901
+    },
+    "detection": {
+      "f1": 0.7928610059491619,
+      "f1_bootstrap_ci_95": {
+        "lower": 0.7085456816497788,
+        "upper": 0.8348847107501516
+      },
+      "precision": 0.7711730668069438,
+      "recall": 0.8158041179744018
+    },
+    "field_accuracies": {
+      "author": {
+        "accuracy": 0.9774897680763983,
+        "correct": 1433,
+        "total": 1466
+      },
+      "doi": {
+        "accuracy": 0.8811188811188811,
+        "correct": 126,
+        "total": 143
+      },
+      "title": {
+        "accuracy": 0.7728512960436562,
+        "correct": 1133,
+        "total": 1466
+      },
+      "venue_exact": {
+        "accuracy": 0.20056899004267426,
+        "correct": 282,
+        "total": 1406
+      },
+      "venue_relaxed": {
+        "accuracy": 0.6258890469416786,
+        "correct": 880,
+        "total": 1406
+      },
+      "year": {
+        "accuracy": 0.967896174863388,
+        "correct": 1417,
+        "total": 1464
+      }
+    },
+    "taxonomy_counts": {
+      "missed_reference": 331,
+      "missing_doi": 11,
+      "spurious_reference": 435,
+      "wrong_author": 33,
+      "wrong_year": 47
+    }
+  },
+  "per_paper": [
+    {
+      "f1": 0.7631578947368421,
+      "fields": {
+        "author": {
+          "accuracy": 0.9310344827586207,
+          "correct": 27,
+          "total": 29
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7241379310344828,
+          "correct": 21,
+          "total": 29
+        },
+        "venue_exact": {
+          "accuracy": 0.10344827586206896,
+          "correct": 3,
+          "total": 29
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7931034482758621,
+          "correct": 23,
+          "total": 29
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 29,
+          "total": 29
+        }
+      },
+      "num_gold": 38,
+      "num_matched": 29,
+      "num_predicted": 38,
+      "paper_id": "002ae541-0d58-4797-a410-5be66a9f5d1c",
+      "precision": 0.7631578947368421,
+      "recall": 0.7631578947368421
+    },
+    {
+      "f1": 0.607843137254902,
+      "fields": {
+        "author": {
+          "accuracy": 0.9032258064516129,
+          "correct": 28,
+          "total": 31
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7741935483870968,
+          "correct": 24,
+          "total": 31
+        },
+        "venue_exact": {
+          "accuracy": 0.3225806451612903,
+          "correct": 10,
+          "total": 31
+        },
+        "venue_relaxed": {
+          "accuracy": 0.6129032258064516,
+          "correct": 19,
+          "total": 31
+        },
+        "year": {
+          "accuracy": 0.967741935483871,
+          "correct": 30,
+          "total": 31
+        }
+      },
+      "num_gold": 40,
+      "num_matched": 31,
+      "num_predicted": 62,
+      "paper_id": "00cc0abf-5cc7-49f2-91b1-213609255e45",
+      "precision": 0.5,
+      "recall": 0.775
+    },
+    {
+      "f1": 1.0,
+      "fields": {
+        "author": {
+          "accuracy": 0.9032258064516129,
+          "correct": 28,
+          "total": 31
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.45161290322580644,
+          "correct": 14,
+          "total": 31
+        },
+        "venue_exact": {
+          "accuracy": 0.3225806451612903,
+          "correct": 10,
+          "total": 31
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7741935483870968,
+          "correct": 24,
+          "total": 31
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 31,
+          "total": 31
+        }
+      },
+      "num_gold": 31,
+      "num_matched": 31,
+      "num_predicted": 31,
+      "paper_id": "0559fdc6-8401-4e20-8fec-61c8daa3fb22",
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "f1": 0.9583333333333334,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 23,
+          "total": 23
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "title": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 23
+        },
+        "venue_exact": {
+          "accuracy": 0.7391304347826086,
+          "correct": 17,
+          "total": 23
+        },
+        "venue_relaxed": {
+          "accuracy": 0.782608695652174,
+          "correct": 18,
+          "total": 23
+        },
+        "year": {
+          "accuracy": 0.9565217391304348,
+          "correct": 22,
+          "total": 23
+        }
+      },
+      "num_gold": 24,
+      "num_matched": 23,
+      "num_predicted": 24,
+      "paper_id": "057c88d2-5380-4a4d-b3c0-d28b2b41a404",
+      "precision": 0.9583333333333334,
+      "recall": 0.9583333333333334
+    },
+    {
+      "f1": 0.7377049180327869,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 45,
+          "total": 45
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7777777777777778,
+          "correct": 35,
+          "total": 45
+        },
+        "venue_exact": {
+          "accuracy": 0.06818181818181818,
+          "correct": 3,
+          "total": 44
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7272727272727273,
+          "correct": 32,
+          "total": 44
+        },
+        "year": {
+          "accuracy": 0.9534883720930233,
+          "correct": 41,
+          "total": 43
+        }
+      },
+      "num_gold": 63,
+      "num_matched": 45,
+      "num_predicted": 59,
+      "paper_id": "05f18d00-3ad3-45c7-b6bc-7fe8b241fb6c",
+      "precision": 0.7627118644067796,
+      "recall": 0.7142857142857143
+    },
+    {
+      "f1": 0.9069767441860465,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 39,
+          "total": 39
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8717948717948718,
+          "correct": 34,
+          "total": 39
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 37
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7027027027027027,
+          "correct": 26,
+          "total": 37
+        },
+        "year": {
+          "accuracy": 0.9743589743589743,
+          "correct": 38,
+          "total": 39
+        }
+      },
+      "num_gold": 44,
+      "num_matched": 39,
+      "num_predicted": 42,
+      "paper_id": "0cdc062d-30d6-4a70-b8ad-8a1b45cd8804",
+      "precision": 0.9285714285714286,
+      "recall": 0.8863636363636364
+    },
+    {
+      "f1": 0.8923076923076922,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 29,
+          "total": 29
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.9655172413793104,
+          "correct": 28,
+          "total": 29
+        },
+        "venue_exact": {
+          "accuracy": 0.46153846153846156,
+          "correct": 12,
+          "total": 26
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8461538461538461,
+          "correct": 22,
+          "total": 26
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 29,
+          "total": 29
+        }
+      },
+      "num_gold": 30,
+      "num_matched": 29,
+      "num_predicted": 35,
+      "paper_id": "0d69e8c4-3409-449f-abcf-8f2ff373af7e",
+      "precision": 0.8285714285714286,
+      "recall": 0.9666666666666667
+    },
+    {
+      "f1": 1.0,
+      "fields": {
+        "author": {
+          "accuracy": 0.9629629629629629,
+          "correct": 26,
+          "total": 27
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.9259259259259259,
+          "correct": 25,
+          "total": 27
+        },
+        "venue_exact": {
+          "accuracy": 0.7692307692307693,
+          "correct": 20,
+          "total": 26
+        },
+        "venue_relaxed": {
+          "accuracy": 0.9615384615384616,
+          "correct": 25,
+          "total": 26
+        },
+        "year": {
+          "accuracy": 0.9629629629629629,
+          "correct": 26,
+          "total": 27
+        }
+      },
+      "num_gold": 27,
+      "num_matched": 27,
+      "num_predicted": 27,
+      "paper_id": "0e2c7793-d262-4db3-a4f7-a0d9ab2572df",
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "f1": 1.0,
+      "fields": {
+        "author": {
+          "accuracy": 0.9565217391304348,
+          "correct": 22,
+          "total": 23
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8695652173913043,
+          "correct": 20,
+          "total": 23
+        },
+        "venue_exact": {
+          "accuracy": 0.16666666666666666,
+          "correct": 3,
+          "total": 18
+        },
+        "venue_relaxed": {
+          "accuracy": 0.6666666666666666,
+          "correct": 12,
+          "total": 18
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 23,
+          "total": 23
+        }
+      },
+      "num_gold": 23,
+      "num_matched": 23,
+      "num_predicted": 23,
+      "paper_id": "0f25c4a6-7aac-40d2-8284-2572fe6297f5",
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "f1": 0.6138613861386137,
+      "fields": {
+        "author": {
+          "accuracy": 0.967741935483871,
+          "correct": 30,
+          "total": 31
+        },
+        "doi": {
+          "accuracy": 0.8695652173913043,
+          "correct": 20,
+          "total": 23
+        },
+        "title": {
+          "accuracy": 0.5806451612903226,
+          "correct": 18,
+          "total": 31
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 31
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5806451612903226,
+          "correct": 18,
+          "total": 31
+        },
+        "year": {
+          "accuracy": 0.9354838709677419,
+          "correct": 29,
+          "total": 31
+        }
+      },
+      "num_gold": 52,
+      "num_matched": 31,
+      "num_predicted": 49,
+      "paper_id": "13fdaa97-5870-4a61-864c-1e7f12a1d5c5",
+      "precision": 0.6326530612244898,
+      "recall": 0.5961538461538461
+    },
+    {
+      "f1": 1.0,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 25,
+          "total": 25
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.96,
+          "correct": 24,
+          "total": 25
+        },
+        "venue_exact": {
+          "accuracy": 0.04,
+          "correct": 1,
+          "total": 25
+        },
+        "venue_relaxed": {
+          "accuracy": 0.92,
+          "correct": 23,
+          "total": 25
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 25,
+          "total": 25
+        }
+      },
+      "num_gold": 25,
+      "num_matched": 25,
+      "num_predicted": 25,
+      "paper_id": "1465e7a1-1b01-4c5e-a985-142a29f53aab",
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "f1": 0.6,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 30,
+          "total": 30
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8,
+          "correct": 24,
+          "total": 30
+        },
+        "venue_exact": {
+          "accuracy": 0.034482758620689655,
+          "correct": 1,
+          "total": 29
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5517241379310345,
+          "correct": 16,
+          "total": 29
+        },
+        "year": {
+          "accuracy": 0.9666666666666667,
+          "correct": 29,
+          "total": 30
+        }
+      },
+      "num_gold": 34,
+      "num_matched": 30,
+      "num_predicted": 66,
+      "paper_id": "1535c01b-f375-4e7c-8ad2-f7a796f77456",
+      "precision": 0.45454545454545453,
+      "recall": 0.8823529411764706
+    },
+    {
+      "f1": 0.9295774647887323,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 33,
+          "total": 33
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8181818181818182,
+          "correct": 27,
+          "total": 33
+        },
+        "venue_exact": {
+          "accuracy": 0.12121212121212122,
+          "correct": 4,
+          "total": 33
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8484848484848485,
+          "correct": 28,
+          "total": 33
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 33,
+          "total": 33
+        }
+      },
+      "num_gold": 36,
+      "num_matched": 33,
+      "num_predicted": 35,
+      "paper_id": "155204ef-2eed-4f91-90fc-ae65298e957e",
+      "precision": 0.9428571428571428,
+      "recall": 0.9166666666666666
+    },
+    {
+      "f1": 0.9245283018867925,
+      "fields": {
+        "author": {
+          "accuracy": 0.9795918367346939,
+          "correct": 48,
+          "total": 49
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7551020408163265,
+          "correct": 37,
+          "total": 49
+        },
+        "venue_exact": {
+          "accuracy": 0.3541666666666667,
+          "correct": 17,
+          "total": 48
+        },
+        "venue_relaxed": {
+          "accuracy": 0.625,
+          "correct": 30,
+          "total": 48
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 49,
+          "total": 49
+        }
+      },
+      "num_gold": 52,
+      "num_matched": 49,
+      "num_predicted": 54,
+      "paper_id": "162d85a6-bcd9-485f-b4d3-64b417f3b379",
+      "precision": 0.9074074074074074,
+      "recall": 0.9423076923076923
+    },
+    {
+      "f1": 0.8235294117647058,
+      "fields": {
+        "author": {
+          "accuracy": 0.9523809523809523,
+          "correct": 20,
+          "total": 21
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7619047619047619,
+          "correct": 16,
+          "total": 21
+        },
+        "venue_exact": {
+          "accuracy": 0.25,
+          "correct": 5,
+          "total": 20
+        },
+        "venue_relaxed": {
+          "accuracy": 0.65,
+          "correct": 13,
+          "total": 20
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 21,
+          "total": 21
+        }
+      },
+      "num_gold": 26,
+      "num_matched": 21,
+      "num_predicted": 25,
+      "paper_id": "169ef6c4-9702-4b39-80d9-0eb53f9e7552",
+      "precision": 0.84,
+      "recall": 0.8076923076923077
+    },
+    {
+      "f1": 0.9206349206349206,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 58,
+          "total": 58
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.9655172413793104,
+          "correct": 56,
+          "total": 58
+        },
+        "venue_exact": {
+          "accuracy": 0.10526315789473684,
+          "correct": 6,
+          "total": 57
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5789473684210527,
+          "correct": 33,
+          "total": 57
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 58,
+          "total": 58
+        }
+      },
+      "num_gold": 63,
+      "num_matched": 58,
+      "num_predicted": 63,
+      "paper_id": "189947ec-4b18-4466-8830-80ad57a46c78",
+      "precision": 0.9206349206349206,
+      "recall": 0.9206349206349206
+    },
+    {
+      "f1": 0.5555555555555556,
+      "fields": {
+        "author": {
+          "accuracy": 0.8,
+          "correct": 4,
+          "total": 5
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.6,
+          "correct": 3,
+          "total": 5
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 5
+        },
+        "venue_relaxed": {
+          "accuracy": 0.4,
+          "correct": 2,
+          "total": 5
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 5,
+          "total": 5
+        }
+      },
+      "num_gold": 9,
+      "num_matched": 5,
+      "num_predicted": 9,
+      "paper_id": "19363df4-0779-409e-bee7-6e21743c344d",
+      "precision": 0.5555555555555556,
+      "recall": 0.5555555555555556
+    },
+    {
+      "f1": 0.8771929824561403,
+      "fields": {
+        "author": {
+          "accuracy": 0.98,
+          "correct": 49,
+          "total": 50
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 1,
+          "total": 1
+        },
+        "title": {
+          "accuracy": 0.94,
+          "correct": 47,
+          "total": 50
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 50
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5,
+          "correct": 25,
+          "total": 50
+        },
+        "year": {
+          "accuracy": 0.96,
+          "correct": 48,
+          "total": 50
+        }
+      },
+      "num_gold": 58,
+      "num_matched": 50,
+      "num_predicted": 56,
+      "paper_id": "1ad32581-8974-4148-88b6-68f3fbd0ed99",
+      "precision": 0.8928571428571429,
+      "recall": 0.8620689655172413
+    },
+    {
+      "f1": 0.24615384615384614,
+      "fields": {
+        "author": {
+          "accuracy": 0.625,
+          "correct": 5,
+          "total": 8
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.25,
+          "correct": 2,
+          "total": 8
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 6
+        },
+        "venue_relaxed": {
+          "accuracy": 0.16666666666666666,
+          "correct": 1,
+          "total": 6
+        },
+        "year": {
+          "accuracy": 0.75,
+          "correct": 6,
+          "total": 8
+        }
+      },
+      "num_gold": 25,
+      "num_matched": 8,
+      "num_predicted": 40,
+      "paper_id": "1c20e020-01f4-4c87-83fc-115ee46aa91e",
+      "precision": 0.2,
+      "recall": 0.32
+    },
+    {
+      "f1": 0.16,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.5,
+          "correct": 1,
+          "total": 2
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 2
+        },
+        "venue_relaxed": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "year": {
+          "accuracy": 0.5,
+          "correct": 1,
+          "total": 2
+        }
+      },
+      "num_gold": 18,
+      "num_matched": 2,
+      "num_predicted": 7,
+      "paper_id": "1f78ffc8-5d3b-43d3-9c64-60882914e9c0",
+      "precision": 0.2857142857142857,
+      "recall": 0.1111111111111111
+    },
+    {
+      "f1": 0.11428571428571428,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 1,
+          "total": 1
+        },
+        "title": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 2
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5,
+          "correct": 1,
+          "total": 2
+        },
+        "year": {
+          "accuracy": 0.5,
+          "correct": 1,
+          "total": 2
+        }
+      },
+      "num_gold": 10,
+      "num_matched": 2,
+      "num_predicted": 25,
+      "paper_id": "1f867209-bbb5-4402-80d4-ebe827b9dbac",
+      "precision": 0.08,
+      "recall": 0.2
+    },
+    {
+      "f1": 0.6470588235294117,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 11,
+          "total": 11
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7272727272727273,
+          "correct": 8,
+          "total": 11
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 10
+        },
+        "venue_relaxed": {
+          "accuracy": 0.1,
+          "correct": 1,
+          "total": 10
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 11,
+          "total": 11
+        }
+      },
+      "num_gold": 19,
+      "num_matched": 11,
+      "num_predicted": 15,
+      "paper_id": "1fb01066-3a8a-4864-8dc6-46954c5e21b3",
+      "precision": 0.7333333333333333,
+      "recall": 0.5789473684210527
+    },
+    {
+      "f1": 0.4313725490196078,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 11,
+          "total": 11
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 10,
+          "total": 10
+        },
+        "title": {
+          "accuracy": 0.2727272727272727,
+          "correct": 3,
+          "total": 11
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 11
+        },
+        "venue_relaxed": {
+          "accuracy": 0.18181818181818182,
+          "correct": 2,
+          "total": 11
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 11,
+          "total": 11
+        }
+      },
+      "num_gold": 26,
+      "num_matched": 11,
+      "num_predicted": 25,
+      "paper_id": "202d266e-d258-4a4b-8de3-6b82b08dd4fd",
+      "precision": 0.44,
+      "recall": 0.4230769230769231
+    },
+    {
+      "f1": 1.0,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 31,
+          "total": 31
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7419354838709677,
+          "correct": 23,
+          "total": 31
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 31
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5806451612903226,
+          "correct": 18,
+          "total": 31
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 31,
+          "total": 31
+        }
+      },
+      "num_gold": 31,
+      "num_matched": 31,
+      "num_predicted": 31,
+      "paper_id": "224e647a-61fe-48cd-9f6d-74106b41554c",
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "f1": 0.9444444444444444,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 34,
+          "total": 34
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8235294117647058,
+          "correct": 28,
+          "total": 34
+        },
+        "venue_exact": {
+          "accuracy": 0.06060606060606061,
+          "correct": 2,
+          "total": 33
+        },
+        "venue_relaxed": {
+          "accuracy": 0.30303030303030304,
+          "correct": 10,
+          "total": 33
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 34,
+          "total": 34
+        }
+      },
+      "num_gold": 36,
+      "num_matched": 34,
+      "num_predicted": 36,
+      "paper_id": "235e5433-3749-478d-9d6c-3aab2e911222",
+      "precision": 0.9444444444444444,
+      "recall": 0.9444444444444444
+    },
+    {
+      "f1": 0.6666666666666666,
+      "fields": {
+        "author": {
+          "accuracy": 0.8125,
+          "correct": 13,
+          "total": 16
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.9375,
+          "correct": 15,
+          "total": 16
+        },
+        "venue_exact": {
+          "accuracy": 0.75,
+          "correct": 12,
+          "total": 16
+        },
+        "venue_relaxed": {
+          "accuracy": 0.75,
+          "correct": 12,
+          "total": 16
+        },
+        "year": {
+          "accuracy": 0.9375,
+          "correct": 15,
+          "total": 16
+        }
+      },
+      "num_gold": 24,
+      "num_matched": 16,
+      "num_predicted": 24,
+      "paper_id": "23af6102-1e36-4c84-b508-2260045fc914",
+      "precision": 0.6666666666666666,
+      "recall": 0.6666666666666666
+    },
+    {
+      "f1": 0.7948717948717948,
+      "fields": {
+        "author": {
+          "accuracy": 0.967741935483871,
+          "correct": 30,
+          "total": 31
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8709677419354839,
+          "correct": 27,
+          "total": 31
+        },
+        "venue_exact": {
+          "accuracy": 0.25806451612903225,
+          "correct": 8,
+          "total": 31
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8387096774193549,
+          "correct": 26,
+          "total": 31
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 31,
+          "total": 31
+        }
+      },
+      "num_gold": 39,
+      "num_matched": 31,
+      "num_predicted": 39,
+      "paper_id": "25951f9c-5b71-4817-8872-f780635dd694",
+      "precision": 0.7948717948717948,
+      "recall": 0.7948717948717948
+    },
+    {
+      "f1": 0.9846153846153847,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 64,
+          "total": 64
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.875,
+          "correct": 56,
+          "total": 64
+        },
+        "venue_exact": {
+          "accuracy": 0.6349206349206349,
+          "correct": 40,
+          "total": 63
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8095238095238095,
+          "correct": 51,
+          "total": 63
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 64,
+          "total": 64
+        }
+      },
+      "num_gold": 65,
+      "num_matched": 64,
+      "num_predicted": 65,
+      "paper_id": "27046f00-b584-4c68-bd30-76b83b577072",
+      "precision": 0.9846153846153847,
+      "recall": 0.9846153846153847
+    },
+    {
+      "f1": 0.6231884057971014,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 43,
+          "total": 43
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "title": {
+          "accuracy": 0.9534883720930233,
+          "correct": 41,
+          "total": 43
+        },
+        "venue_exact": {
+          "accuracy": 0.13953488372093023,
+          "correct": 6,
+          "total": 43
+        },
+        "venue_relaxed": {
+          "accuracy": 0.627906976744186,
+          "correct": 27,
+          "total": 43
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 43,
+          "total": 43
+        }
+      },
+      "num_gold": 45,
+      "num_matched": 43,
+      "num_predicted": 93,
+      "paper_id": "2c6845e0-434a-40ff-903c-3b1c467f1c8d",
+      "precision": 0.46236559139784944,
+      "recall": 0.9555555555555556
+    },
+    {
+      "f1": 0.8275862068965517,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 1
+        },
+        "title": {
+          "accuracy": 0.7916666666666666,
+          "correct": 19,
+          "total": 24
+        },
+        "venue_exact": {
+          "accuracy": 0.08695652173913043,
+          "correct": 2,
+          "total": 23
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8695652173913043,
+          "correct": 20,
+          "total": 23
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 24,
+          "total": 24
+        }
+      },
+      "num_gold": 29,
+      "num_matched": 24,
+      "num_predicted": 29,
+      "paper_id": "2dfcef9d-2f65-4713-8729-6b97c5b54be0",
+      "precision": 0.8275862068965517,
+      "recall": 0.8275862068965517
+    },
+    {
+      "f1": 0.9545454545454546,
+      "fields": {
+        "author": {
+          "accuracy": 0.9523809523809523,
+          "correct": 20,
+          "total": 21
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7142857142857143,
+          "correct": 15,
+          "total": 21
+        },
+        "venue_exact": {
+          "accuracy": 0.2,
+          "correct": 3,
+          "total": 15
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8666666666666667,
+          "correct": 13,
+          "total": 15
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 21,
+          "total": 21
+        }
+      },
+      "num_gold": 22,
+      "num_matched": 21,
+      "num_predicted": 22,
+      "paper_id": "2e5f1401-c467-4aab-b4c8-9fe1316cb6fd",
+      "precision": 0.9545454545454546,
+      "recall": 0.9545454545454546
+    },
+    {
+      "f1": 0.711864406779661,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 21,
+          "total": 21
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8095238095238095,
+          "correct": 17,
+          "total": 21
+        },
+        "venue_exact": {
+          "accuracy": 0.047619047619047616,
+          "correct": 1,
+          "total": 21
+        },
+        "venue_relaxed": {
+          "accuracy": 0.47619047619047616,
+          "correct": 10,
+          "total": 21
+        },
+        "year": {
+          "accuracy": 0.9523809523809523,
+          "correct": 20,
+          "total": 21
+        }
+      },
+      "num_gold": 30,
+      "num_matched": 21,
+      "num_predicted": 29,
+      "paper_id": "320e038b-2640-47a5-89f0-986298d28928",
+      "precision": 0.7241379310344828,
+      "recall": 0.7
+    },
+    {
+      "f1": 0.8309859154929577,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 59,
+          "total": 59
+        },
+        "doi": {
+          "accuracy": 0.5,
+          "correct": 1,
+          "total": 2
+        },
+        "title": {
+          "accuracy": 0.847457627118644,
+          "correct": 50,
+          "total": 59
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 59
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5423728813559322,
+          "correct": 32,
+          "total": 59
+        },
+        "year": {
+          "accuracy": 0.9830508474576272,
+          "correct": 58,
+          "total": 59
+        }
+      },
+      "num_gold": 59,
+      "num_matched": 59,
+      "num_predicted": 83,
+      "paper_id": "3332022b-a840-43ac-b3b9-d8d0152b9c86",
+      "precision": 0.7108433734939759,
+      "recall": 1.0
+    },
+    {
+      "f1": 0.7142857142857143,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 10,
+          "total": 10
+        },
+        "doi": {
+          "accuracy": 0.75,
+          "correct": 3,
+          "total": 4
+        },
+        "title": {
+          "accuracy": 0.8,
+          "correct": 8,
+          "total": 10
+        },
+        "venue_exact": {
+          "accuracy": 0.3,
+          "correct": 3,
+          "total": 10
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5,
+          "correct": 5,
+          "total": 10
+        },
+        "year": {
+          "accuracy": 0.9,
+          "correct": 9,
+          "total": 10
+        }
+      },
+      "num_gold": 14,
+      "num_matched": 10,
+      "num_predicted": 14,
+      "paper_id": "38ab96a8-0386-4936-b09d-f32725ce4052",
+      "precision": 0.7142857142857143,
+      "recall": 0.7142857142857143
+    },
+    {
+      "f1": 0.6582278481012659,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 26,
+          "total": 26
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 19,
+          "total": 19
+        },
+        "title": {
+          "accuracy": 0.5,
+          "correct": 13,
+          "total": 26
+        },
+        "venue_exact": {
+          "accuracy": 0.12,
+          "correct": 3,
+          "total": 25
+        },
+        "venue_relaxed": {
+          "accuracy": 0.48,
+          "correct": 12,
+          "total": 25
+        },
+        "year": {
+          "accuracy": 0.9615384615384616,
+          "correct": 25,
+          "total": 26
+        }
+      },
+      "num_gold": 43,
+      "num_matched": 26,
+      "num_predicted": 36,
+      "paper_id": "38b5ba57-1151-4647-953b-5269aa4054dc",
+      "precision": 0.7222222222222222,
+      "recall": 0.6046511627906976
+    },
+    {
+      "f1": 0.32727272727272727,
+      "fields": {
+        "author": {
+          "accuracy": 0.8888888888888888,
+          "correct": 8,
+          "total": 9
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "title": {
+          "accuracy": 0.7777777777777778,
+          "correct": 7,
+          "total": 9
+        },
+        "venue_exact": {
+          "accuracy": 0.75,
+          "correct": 6,
+          "total": 8
+        },
+        "venue_relaxed": {
+          "accuracy": 0.875,
+          "correct": 7,
+          "total": 8
+        },
+        "year": {
+          "accuracy": 0.8888888888888888,
+          "correct": 8,
+          "total": 9
+        }
+      },
+      "num_gold": 46,
+      "num_matched": 9,
+      "num_predicted": 9,
+      "paper_id": "3a0dce7c-eea0-4b8e-ac7e-1ca8960983ec",
+      "precision": 1.0,
+      "recall": 0.1956521739130435
+    },
+    {
+      "f1": 0.7415730337078651,
+      "fields": {
+        "author": {
+          "accuracy": 0.9393939393939394,
+          "correct": 31,
+          "total": 33
+        },
+        "doi": {
+          "accuracy": 0.5714285714285714,
+          "correct": 4,
+          "total": 7
+        },
+        "title": {
+          "accuracy": 0.8181818181818182,
+          "correct": 27,
+          "total": 33
+        },
+        "venue_exact": {
+          "accuracy": 0.034482758620689655,
+          "correct": 1,
+          "total": 29
+        },
+        "venue_relaxed": {
+          "accuracy": 0.5517241379310345,
+          "correct": 16,
+          "total": 29
+        },
+        "year": {
+          "accuracy": 0.9090909090909091,
+          "correct": 30,
+          "total": 33
+        }
+      },
+      "num_gold": 36,
+      "num_matched": 33,
+      "num_predicted": 53,
+      "paper_id": "3a8d2789-3ce1-4c64-acad-cc25153213ec",
+      "precision": 0.6226415094339622,
+      "recall": 0.9166666666666666
+    },
+    {
+      "f1": 0.9066666666666667,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 34,
+          "total": 34
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8529411764705882,
+          "correct": 29,
+          "total": 34
+        },
+        "venue_exact": {
+          "accuracy": 0.5151515151515151,
+          "correct": 17,
+          "total": 33
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7575757575757576,
+          "correct": 25,
+          "total": 33
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 34,
+          "total": 34
+        }
+      },
+      "num_gold": 36,
+      "num_matched": 34,
+      "num_predicted": 39,
+      "paper_id": "3b230281-fa67-432d-a9b0-9be66f0a8c6c",
+      "precision": 0.8717948717948718,
+      "recall": 0.9444444444444444
+    },
+    {
+      "f1": 0.9500000000000001,
+      "fields": {
+        "author": {
+          "accuracy": 0.9736842105263158,
+          "correct": 37,
+          "total": 38
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7105263157894737,
+          "correct": 27,
+          "total": 38
+        },
+        "venue_exact": {
+          "accuracy": 0.4827586206896552,
+          "correct": 14,
+          "total": 29
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7241379310344828,
+          "correct": 21,
+          "total": 29
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 38,
+          "total": 38
+        }
+      },
+      "num_gold": 40,
+      "num_matched": 38,
+      "num_predicted": 40,
+      "paper_id": "43aa6f1d-d891-42d5-bcfe-33f032b6248a",
+      "precision": 0.95,
+      "recall": 0.95
+    },
+    {
+      "f1": 0.4615384615384615,
+      "fields": {
+        "author": {
+          "accuracy": 0.9629629629629629,
+          "correct": 26,
+          "total": 27
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 2,
+          "total": 2
+        },
+        "title": {
+          "accuracy": 0.5555555555555556,
+          "correct": 15,
+          "total": 27
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 17
+        },
+        "venue_relaxed": {
+          "accuracy": 0.17647058823529413,
+          "correct": 3,
+          "total": 17
+        },
+        "year": {
+          "accuracy": 0.7037037037037037,
+          "correct": 19,
+          "total": 27
+        }
+      },
+      "num_gold": 58,
+      "num_matched": 27,
+      "num_predicted": 59,
+      "paper_id": "43fcff04-7922-44ba-99a6-945d26b1d399",
+      "precision": 0.4576271186440678,
+      "recall": 0.46551724137931033
+    },
+    {
+      "f1": 0.9130434782608695,
+      "fields": {
+        "author": {
+          "accuracy": 0.9523809523809523,
+          "correct": 40,
+          "total": 42
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7380952380952381,
+          "correct": 31,
+          "total": 42
+        },
+        "venue_exact": {
+          "accuracy": 0.4878048780487805,
+          "correct": 20,
+          "total": 41
+        },
+        "venue_relaxed": {
+          "accuracy": 0.6097560975609756,
+          "correct": 25,
+          "total": 41
+        },
+        "year": {
+          "accuracy": 0.9285714285714286,
+          "correct": 39,
+          "total": 42
+        }
+      },
+      "num_gold": 46,
+      "num_matched": 42,
+      "num_predicted": 46,
+      "paper_id": "4459267a-77bb-4b00-85fa-cf9022593e22",
+      "precision": 0.9130434782608695,
+      "recall": 0.9130434782608695
+    },
+    {
+      "f1": 0.8405797101449276,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 29,
+          "total": 29
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.7241379310344828,
+          "correct": 21,
+          "total": 29
+        },
+        "venue_exact": {
+          "accuracy": 0.20689655172413793,
+          "correct": 6,
+          "total": 29
+        },
+        "venue_relaxed": {
+          "accuracy": 0.9310344827586207,
+          "correct": 27,
+          "total": 29
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 29,
+          "total": 29
+        }
+      },
+      "num_gold": 35,
+      "num_matched": 29,
+      "num_predicted": 34,
+      "paper_id": "445b98e1-9edb-478b-ac7e-f5aaac29fbc6",
+      "precision": 0.8529411764705882,
+      "recall": 0.8285714285714286
+    },
+    {
+      "f1": 0.9714285714285714,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 17,
+          "total": 17
+        },
+        "doi": {
+          "accuracy": 1.0,
+          "correct": 1,
+          "total": 1
+        },
+        "title": {
+          "accuracy": 0.4117647058823529,
+          "correct": 7,
+          "total": 17
+        },
+        "venue_exact": {
+          "accuracy": 0.25,
+          "correct": 4,
+          "total": 16
+        },
+        "venue_relaxed": {
+          "accuracy": 0.3125,
+          "correct": 5,
+          "total": 16
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 17,
+          "total": 17
+        }
+      },
+      "num_gold": 18,
+      "num_matched": 17,
+      "num_predicted": 17,
+      "paper_id": "4485fef9-59dd-42c5-8fd4-0a89940cafaf",
+      "precision": 1.0,
+      "recall": 0.9444444444444444
+    },
+    {
+      "f1": 0.9534883720930233,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 41,
+          "total": 41
+        },
+        "doi": {
+          "accuracy": 0.875,
+          "correct": 14,
+          "total": 16
+        },
+        "title": {
+          "accuracy": 0.4878048780487805,
+          "correct": 20,
+          "total": 41
+        },
+        "venue_exact": {
+          "accuracy": 0.12195121951219512,
+          "correct": 5,
+          "total": 41
+        },
+        "venue_relaxed": {
+          "accuracy": 0.4634146341463415,
+          "correct": 19,
+          "total": 41
+        },
+        "year": {
+          "accuracy": 0.926829268292683,
+          "correct": 38,
+          "total": 41
+        }
+      },
+      "num_gold": 43,
+      "num_matched": 41,
+      "num_predicted": 43,
+      "paper_id": "47703293-1706-47c3-82fb-2e98bb0bb852",
+      "precision": 0.9534883720930233,
+      "recall": 0.9534883720930233
+    },
+    {
+      "f1": 0.8000000000000002,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 8,
+          "total": 8
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 1.0,
+          "correct": 8,
+          "total": 8
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 8
+        },
+        "venue_relaxed": {
+          "accuracy": 0.375,
+          "correct": 3,
+          "total": 8
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 8,
+          "total": 8
+        }
+      },
+      "num_gold": 10,
+      "num_matched": 8,
+      "num_predicted": 10,
+      "paper_id": "483c82b5-75a3-4d93-a8c1-8b07a0fd68d7",
+      "precision": 0.8,
+      "recall": 0.8
+    },
+    {
+      "f1": 0.9464285714285714,
+      "fields": {
+        "author": {
+          "accuracy": 0.9811320754716981,
+          "correct": 52,
+          "total": 53
+        },
+        "doi": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 0
+        },
+        "title": {
+          "accuracy": 0.8490566037735849,
+          "correct": 45,
+          "total": 53
+        },
+        "venue_exact": {
+          "accuracy": 0.23076923076923078,
+          "correct": 12,
+          "total": 52
+        },
+        "venue_relaxed": {
+          "accuracy": 0.7692307692307693,
+          "correct": 40,
+          "total": 52
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 53,
+          "total": 53
+        }
+      },
+      "num_gold": 56,
+      "num_matched": 53,
+      "num_predicted": 56,
+      "paper_id": "485dfc7a-d193-45fb-ba3e-5f1e27ad8107",
+      "precision": 0.9464285714285714,
+      "recall": 0.9464285714285714
+    },
+    {
+      "f1": 0.9565217391304348,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 22,
+          "total": 22
+        },
+        "doi": {
+          "accuracy": 0.8461538461538461,
+          "correct": 11,
+          "total": 13
+        },
+        "title": {
+          "accuracy": 1.0,
+          "correct": 22,
+          "total": 22
+        },
+        "venue_exact": {
+          "accuracy": 0.045454545454545456,
+          "correct": 1,
+          "total": 22
+        },
+        "venue_relaxed": {
+          "accuracy": 0.4090909090909091,
+          "correct": 9,
+          "total": 22
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 22,
+          "total": 22
+        }
+      },
+      "num_gold": 23,
+      "num_matched": 22,
+      "num_predicted": 23,
+      "paper_id": "486e4372-1940-4fca-b5a3-fb09e1aa1636",
+      "precision": 0.9565217391304348,
+      "recall": 0.9565217391304348
+    },
+    {
+      "f1": 0.7647058823529412,
+      "fields": {
+        "author": {
+          "accuracy": 0.9615384615384616,
+          "correct": 25,
+          "total": 26
+        },
+        "doi": {
+          "accuracy": 0.8888888888888888,
+          "correct": 16,
+          "total": 18
+        },
+        "title": {
+          "accuracy": 0.34615384615384615,
+          "correct": 9,
+          "total": 26
+        },
+        "venue_exact": {
+          "accuracy": 0.0,
+          "correct": 0,
+          "total": 26
+        },
+        "venue_relaxed": {
+          "accuracy": 0.38461538461538464,
+          "correct": 10,
+          "total": 26
+        },
+        "year": {
+          "accuracy": 0.8461538461538461,
+          "correct": 22,
+          "total": 26
+        }
+      },
+      "num_gold": 34,
+      "num_matched": 26,
+      "num_predicted": 34,
+      "paper_id": "4a35e889-052a-49c8-ad2c-1905881c8842",
+      "precision": 0.7647058823529411,
+      "recall": 0.7647058823529411
+    },
+    {
+      "f1": 0.971830985915493,
+      "fields": {
+        "author": {
+          "accuracy": 0.9855072463768116,
+          "correct": 68,
+          "total": 69
+        },
+        "doi": {
+          "accuracy": 0.9333333333333333,
+          "correct": 14,
+          "total": 15
+        },
+        "title": {
+          "accuracy": 0.8840579710144928,
+          "correct": 61,
+          "total": 69
+        },
+        "venue_exact": {
+          "accuracy": 0.04477611940298507,
+          "correct": 3,
+          "total": 67
+        },
+        "venue_relaxed": {
+          "accuracy": 0.26865671641791045,
+          "correct": 18,
+          "total": 67
+        },
+        "year": {
+          "accuracy": 1.0,
+          "correct": 69,
+          "total": 69
+        }
+      },
+      "num_gold": 71,
+      "num_matched": 69,
+      "num_predicted": 71,
+      "paper_id": "4a4331c4-2ec9-48f1-82e3-4fd532e0f680",
+      "precision": 0.971830985915493,
+      "recall": 0.971830985915493
+    },
+    {
+      "f1": 0.7575757575757576,
+      "fields": {
+        "author": {
+          "accuracy": 1.0,
+          "correct": 25,
+          "total": 25
+        },
+        "doi": {
+          "accuracy": 0.75,
+          "correct": 3,
+          "total": 4
+        },
+        "title": {
+          "accuracy": 0.92,
+          "correct": 23,
+          "total": 25
+        },
+        "venue_exact": {
+          "accuracy": 0.041666666666666664,
+          "correct": 1,
+          "total": 24
+        },
+        "venue_relaxed": {
+          "accuracy": 0.8333333333333334,
+          "correct": 20,
+          "total": 24
+        },
+        "year": {
+          "accuracy": 0.8,
+          "correct": 20,
+          "total": 25
+        }
+      },
+      "num_gold": 35,
+      "num_matched": 25,
+      "num_predicted": 31,
+      "paper_id": "4abafacb-d438-45e7-85ef-2635f7cc5a1a",
+      "precision": 0.8064516129032258,
+      "recall": 0.7142857142857143
+    }
+  ]
+}

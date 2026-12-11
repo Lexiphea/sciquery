@@ -25,7 +25,7 @@
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   --paper: #f7f8fa;         /* alabaster lifted toward white, indigo-tinted */
   --well: #eaeaea;          /* the alabaster anchor: pdf desk, inputs, code */
@@ -92,9 +92,9 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    /* Night: the jet anchor becomes the material. The desk is jet deepened, the
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* Night: the jet anchor becomes the material. The desk is jet deepened, the
        inset well is the anchor itself, and anything that lifts off the desk
        (menus, cards, dialogs) lifts into twilight indigo. */
     --paper: #12262f;
@@ -136,7 +136,6 @@
 
     --shadow-page: 0 1px 3px rgba(3, 10, 13, 0.55), 0 6px 20px rgba(3, 10, 13, 0.4);
     --shadow-float: 0 12px 38px rgba(3, 10, 13, 0.6);
-  }
 }
 
 /* ---------- base ---------- */
@@ -203,6 +202,10 @@ a.ext { color: var(--accent); }
   border-bottom: 2px solid var(--accent);
 }
 .top-spacer { flex: 1; }
+.theme-toggle { width: 28px; height: 28px; padding: 5px; color: var(--muted); border-radius: 4px; }
+.theme-toggle:hover { color: var(--ink); background: var(--tint); }
+.theme-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+[data-theme="dark"] .theme-moon, [data-theme="light"] .theme-sun { display: none; }
 
 main { flex: 1; min-height: 0; display: flex; }
 .view { flex: 1; min-width: 0; min-height: 0; }
@@ -614,9 +617,7 @@ details.marginalia > summary:hover { color: var(--muted); }
   box-shadow: var(--shadow-page);
 }
 .pdf-page canvas { display: block; }
-@media (prefers-color-scheme: dark) {
-  .pdf-page canvas { filter: brightness(0.92); }
-}
+[data-theme="dark"] .pdf-page canvas { filter: brightness(0.92); }
 .pdf-page .page-no {
   /* Stays inside .pdf-pages' 24px side padding so fit-width never grows a
      horizontal scrollbar. */
@@ -694,11 +695,11 @@ details.marginalia > summary:hover { color: var(--muted); }
 .linkLayer a[data-link="external"]:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .linkLayer a:focus-visible { outline: 2px solid var(--jump); outline-offset: 1px; }
 .linkLayer a[data-link="external"]:focus-visible { outline-color: var(--accent); }
-@media (prefers-color-scheme: dark) {
+[data-theme="dark"] .linkLayer a:hover {
   /* The page itself stays white, so the lighter dark-mode inks need more of it. */
-  .linkLayer a:hover { background: color-mix(in srgb, var(--jump) 22%, transparent); }
-  .linkLayer a[data-link="external"]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  background: color-mix(in srgb, var(--jump) 22%, transparent);
 }
+[data-theme="dark"] .linkLayer a[data-link="external"]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 
 .reader-state {
   position: absolute; inset: 0;
@@ -1127,21 +1128,19 @@ details.marginalia > summary:hover { color: var(--muted); }
    crosses, and a dense bundle of indigo edges washes into grey mush at the
    alphas that read as "faint pencil" on paper. Node fills are deliberately
    left alone — the cluster ramp already has its own dark set. */
-@media (prefers-color-scheme: dark) {
-  .gnode text { stroke-width: calc(4px * var(--ls, 1)); }
-  /* Hull labels borrow their cluster's hue (--hl, set per hull by graph.js),
-     mixed well toward the ink so they read as tinted paper ink rather than
-     signage — and so they never read as another node label. */
-  .hull-label.terms { fill: color-mix(in srgb, var(--hl, var(--ink)) 55%, var(--ink)); }
-  .hull-label.count { fill: var(--muted); }
-  .cluster-hull { fill-opacity: 0.085; }
-  /* Lower alpha, so overlap accumulates into visible structure instead of a
-     flat wash; emphasis still lifts an edge clear of the bundle. */
-  .glink.citation { stroke-opacity: 0.3; }
-  .glink.semantic { stroke-opacity: 0.22; }
-  .glink.focus-edge { stroke-opacity: 0.9; }
-  .graph-arrowhead { fill-opacity: 0.4; }
-}
+[data-theme="dark"] .gnode text { stroke-width: calc(4px * var(--ls, 1)); }
+/* Hull labels borrow their cluster's hue (--hl, set per hull by graph.js),
+   mixed well toward the ink so they read as tinted paper ink rather than
+   signage — and so they never read as another node label. */
+[data-theme="dark"] .hull-label.terms { fill: color-mix(in srgb, var(--hl, var(--ink)) 55%, var(--ink)); }
+[data-theme="dark"] .hull-label.count { fill: var(--muted); }
+[data-theme="dark"] .cluster-hull { fill-opacity: 0.085; }
+/* Lower alpha, so overlap accumulates into visible structure instead of a
+   flat wash; emphasis still lifts an edge clear of the bundle. */
+[data-theme="dark"] .glink.citation { stroke-opacity: 0.3; }
+[data-theme="dark"] .glink.semantic { stroke-opacity: 0.22; }
+[data-theme="dark"] .glink.focus-edge { stroke-opacity: 0.9; }
+[data-theme="dark"] .graph-arrowhead { fill-opacity: 0.4; }
 
 .graph-toolbar {
   position: absolute; top: 12px; left: 12px; right: 12px; z-index: 20;
@@ -1519,11 +1518,9 @@ details.marginalia > summary:hover { color: var(--muted); }
 /* Graph node detail panel (entrance only — graph.ts owns the close). */
 .graph-panel:not([hidden]) { animation: panel-in var(--dur-2) var(--ease-out); }
 
-/* View switching: a quiet crossfade. app.ts wraps the swap in
-   document.startViewTransition() where it exists. */
-::view-transition-old(root), ::view-transition-new(root) {
-  animation-duration: var(--dur-2);
-  animation-timing-function: var(--ease-out);
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.view-switch::view-transition-old(root), html.view-switch::view-transition-new(root) {
+  animation-duration: var(--dur-2); animation-timing-function: var(--ease-out);
 }
 
 /* ---------- responsive ---------- */
@@ -1751,9 +1748,7 @@ details.marginalia > summary:hover { color: var(--muted); }
 .gnode.path-node circle { stroke: var(--accent); stroke-width: 2.5px; }
 .glink.path-edge { stroke: var(--accent); stroke-opacity: 0.95; stroke-width: 2px; }
 
-@media (prefers-color-scheme: dark) {
-  .glink.path-edge { stroke-opacity: 0.9; }
-}
+[data-theme="dark"] .glink.path-edge { stroke-opacity: 0.9; }
 
 @media (max-width: 1099px) {
   .view-graph.trace-open { grid-template-columns: minmax(0, 1fr); }

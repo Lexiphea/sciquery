@@ -6,6 +6,8 @@ const shell = readFileSync("src/sciquery/api/static/index.html", "utf8");
 beforeEach(() => {
   vi.resetModules();
   document.documentElement.innerHTML = shell;
+  localStorage.clear();
+  document.documentElement.dataset.theme = "light";
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     addEventListener: vi.fn(),
@@ -29,6 +31,20 @@ it("switches views through the browser shell navigation", async () => {
   expect(readView.hidden).toBe(false);
   expect(readButton.getAttribute("aria-current")).toBe("page");
   expect(window.location.hash).toBe("#read");
+});
+
+it("toggles and remembers the theme", async () => {
+  window.history.replaceState(null, "", "#ask");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([])));
+  await import("../frontend/app.js");
+  const button = document.querySelector<HTMLButtonElement>("#theme-toggle");
+  if (!button) throw new Error("Shell fixture is incomplete");
+
+  button.click();
+
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(button.ariaLabel).toBe("Switch to light theme");
+  expect(localStorage.getItem("sciquery-theme")).toBe("dark");
 });
 
 it("keeps user navigation made during the startup preload", async () => {

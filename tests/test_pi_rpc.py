@@ -30,6 +30,7 @@ def test_pi_rpc_uses_the_research_system_prompt(tmp_path: Path) -> None:
     prompt = command[command.index("--system-prompt") + 1]
     assert "stop gathering evidence and answer" in prompt
     assert "parallel or synonymous variants" in prompt
+    assert "every LaTeX expression in its own display-math block" in prompt
 
 
 async def test_pi_rpc_normalizes_events_and_aggregates_text(tmp_path: Path) -> None:

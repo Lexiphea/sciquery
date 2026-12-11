@@ -1274,6 +1274,13 @@ def test_lexical_support_skips_empty_span_text_and_still_finds_overlap() -> None
     assert status == "direct"
 
 
+def test_lexical_support_is_not_diluted_by_a_long_evidence_span() -> None:
+    claim = "graph retrieval improves citation recommendation"
+    span = f"{claim} " + " ".join(f"unrelated{i}" for i in range(440))
+
+    assert LexicalSupport().classify(claim, [span]) == "direct"
+
+
 def test_nli_support_short_circuits_to_lexical_when_no_spans_given() -> None:
     def boom(premise: str, hypothesis: str) -> float:
         raise AssertionError("scorer should not be called when there are no cited spans")
@@ -1356,6 +1363,13 @@ def test_citation_enforcer_has_overlap_skips_empty_source_text() -> None:
 def test_citation_enforcer_has_overlap_returns_false_when_claim_has_no_content_words() -> None:
     enforcer = CitationEnforcer()
     assert enforcer._has_overlap("[S1]", ["S1"], {"S1": "some real content here"}) is False
+
+
+def test_citation_enforcer_overlap_is_not_diluted_by_a_long_source() -> None:
+    claim = "Graph retrieval improves citation recommendation [S1]."
+    source = f"{claim} " + " ".join(f"unrelated{i}" for i in range(440))
+
+    assert CitationEnforcer()._has_overlap(claim, ["S1"], {"S1": source}) is True
 
 
 # ---------------------------------------------------------------------------

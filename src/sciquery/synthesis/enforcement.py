@@ -120,7 +120,7 @@ class CitationEnforcer:
             source_tokens = _content_words(sources_texts.get(citation_id, ""))
             if not source_tokens:
                 continue
-            if len(claim_tokens & source_tokens) / len(claim_tokens | source_tokens) >= (
+            if len(claim_tokens & source_tokens) / len(claim_tokens) >= (
                 self.overlap_threshold
             ):
                 return True

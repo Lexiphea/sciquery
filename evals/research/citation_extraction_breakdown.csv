@@ -1,0 +1,9 @@
+source_type,reference_format,reference_format_label_source,references,detected,detection_recall,metadata_accuracy,identifier_accuracy,resolution_accuracy,edge_accuracy
+arxiv,author_year,predicted_citation_marker,7,7,1.0,0.0,0.25,1.0,1.0
+arxiv,numeric,predicted_citation_marker,214,214,1.0,0.0,0.2,1.0,1.0
+arxiv,unknown,predicted_citation_marker,194,134,0.6907216494845361,0.0,0.09289617486338798,0.9523809523809523,0.9523809523809523
+doi,numeric,predicted_citation_marker,95,95,1.0,0.4421052631578947,0.8947368421052632,,
+doi,unknown,predicted_citation_marker,49,32,0.6530612244897959,0.3673469387755102,0.5510204081632653,,
+other,author_year,predicted_citation_marker,45,45,1.0,0.5777777777777777,,,
+other,numeric,predicted_citation_marker,567,567,1.0,0.6807760141093474,,1.0,1.0
+other,unknown,predicted_citation_marker,626,372,0.5942492012779552,0.41533546325878595,,0.7619047619047619,0.7619047619047619

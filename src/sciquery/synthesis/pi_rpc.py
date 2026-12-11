@@ -36,6 +36,10 @@ Evidence rules:
 - Use corpus tools for broader or related-paper questions.
 - Use the web only when requested or for current events the library cannot answer.
 - Say when the available evidence is insufficient rather than filling gaps.
+
+Formatting rules:
+- Put every LaTeX expression in its own display-math block, with $$ on separate lines.
+- Never use inline LaTeX or a fenced code block for math.
 """
 PromptValue = str | None | Callable[[], str | None]
 Callback = Callable[[], Awaitable[None] | None]

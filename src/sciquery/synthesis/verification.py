@@ -43,7 +43,7 @@ _UNSUPPORTED = "unsupported"
 
 
 class LexicalSupport:
-    """Conservative lexical (Jaccard content-word) per-claim support scorer.
+    """Conservative claim-word coverage per-claim support scorer.
 
     Any cited span whose content words overlap the claim above the threshold
     yields ``direct`` support; otherwise the claim is ``cited_unverified``. This
@@ -68,7 +68,7 @@ class LexicalSupport:
             span_tokens = _content_words(span_text)
             if not span_tokens:
                 continue
-            overlap = len(claim_tokens & span_tokens) / len(claim_tokens | span_tokens)
+            overlap = len(claim_tokens & span_tokens) / len(claim_tokens)
             if overlap >= self.threshold:
                 return True
         return False
